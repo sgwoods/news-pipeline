@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import re
 import datetime as dt
+import os
 import sys
 from pathlib import Path
 
@@ -1361,7 +1362,7 @@ def cmd_runner(cfg: dict, argv: list) -> int:
     from pipeline.releaser import run_in_progress
     sub, rest = (argv or ["status"])[0], (argv or [])[1:]
     local = {"rehearsal-record": lambda a: (print("rehearsal passed:", runner.record_rehearsal(ROOT, devenv.dev_path(ROOT, cfg))) or 0),
-             "wake-schedule": lambda a: _wake_schedule(),
+             "wake-schedule": lambda a: _wake_schedule(cfg),
              "verify": lambda a: _runner_verify(cfg),
              "release": lambda a: cmd_release(cfg, a),
              "rollback": lambda a: cmd_release(cfg, a, rollback=True),
@@ -1389,11 +1390,26 @@ def cmd_runner(cfg: dict, argv: list) -> int:
         runner.notify_mac(title, text, sound)
         if not title.startswith("approval waiting"):              # the approval itself is the ntfy message
             ntfy.notify(cfg, f"AI Briefing · {title}", text)
+    from pipeline import clock as _clock          # the queue's windows follow the schedule's zone too (11-23)
     r = runner.Runner(ROOT, devenv.dev_path(ROOT, cfg), local, busy=lambda: run_in_progress(ROOT), slot=_release_slot(cfg),
+                      now=lambda: _clock.now(cfg),
                       summary=lambda job: _runner_summary(cfg, job), notify=notify,
                       sent_today=lambda: dt.date.today().isoformat() in sent_days(ROOT),
                       key=runner.approval_key if sys.platform == "darwin" else None, phone=phone)
     if sub == "tick":
+        import signal                                    # 11-20: a tick that hung on the network froze the queue for
+        tick_cap = int((cfg.get("runner") or {}).get("tick_max_minutes", 20))   # 10+ min: launchd starts no second
+        # instance while one is alive. A tick that does no job work exits in seconds; one running a job may take
+        # long (a ship ~25 min), so the cap applies only until a job starts (the Runner clears it).
+
+        def _too_long(signum, frame):
+            print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} tick: no job started after {tick_cap} min; giving up this tick")
+            sys.stdout.flush()
+            os._exit(124)
+        if hasattr(signal, "SIGALRM"):
+            signal.signal(signal.SIGALRM, _too_long)
+            signal.alarm(tick_cap * 60)
+            r.on_job_start = lambda: signal.alarm(0)
         for line in r.tick():
             print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {line}")
         _drive_tick(cfg)
@@ -2846,7 +2862,14 @@ def _wait_live(cfg: dict, day: str) -> bool:
     page Pages had failed to build, and the site served the day before for 9 hours)."""
     try:
         from pipeline import publish
-        return publish.wait_live(cfg, day, timeout=int((cfg.get("publish") or {}).get("wait_live_seconds", 300)))
+        timeout = int((cfg.get("publish") or {}).get("wait_live_seconds", 300))
+        if publish.wait_live(cfg, day, timeout=timeout):
+            return True
+        if not wait_for_network(minutes=1):      # 11-18: the connection dropped between the push and the check;
+            print("site check: no network; waiting for it before deciding")       # that is not a failed build
+            if wait_for_network(minutes=int((cfg.get("publish") or {}).get("retry_minutes", 120))):
+                return publish.wait_live(cfg, day, timeout=timeout)
+        return False
     except Exception as e:  # noqa: BLE001 - a broken check never blocks the email, a failed build does
         print(f"site check skipped: {e}")
         return True
@@ -3048,14 +3071,17 @@ def cmd_review(cfg: dict, argv: list) -> int:
     return 0
 
 
-def _wake_schedule() -> int:
-    """Wake (or power on) this Mac at 23:25 every day for the overnight runs. pmset needs an administrator: macOS asks
+def _wake_schedule(cfg: dict | None = None) -> int:
+    """Wake (or power on) this Mac before the first overnight run every day. pmset needs an administrator: macOS asks
     for the password in its own dialog; the pipeline never sees it. The overnight job then keeps it awake to 05:45."""
     import subprocess
     if sys.platform != "darwin":
         print("wake schedule: macOS only")
         return 1
-    script = 'do shell script "pmset repeat wakeorpoweron MTWRFSU 23:25:00" with administrator privileges'
+    cfg = cfg or load_config()
+    from pipeline import clock
+    at = clock.wake_at(cfg)                       # 11-21: in the Mac's own clock, from the Toronto schedule
+    script = f'do shell script "pmset repeat wakeorpoweron MTWRFSU {at}" with administrator privileges'
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
     if r.returncode:
         print("wake schedule not set:", (r.stderr or r.stdout).strip()[:200])
@@ -3227,8 +3253,29 @@ def cmd_advance(cfg: dict) -> int:
     return 0
 
 
+def _claude_probe(cfg: dict) -> bool:
+    """The evening login check for `claude -p` (11-30). False = tomorrow's edition would ship without its editor."""
+    try:
+        from pipeline import llm as _llm
+        b = _llm.for_stage(cfg, "editorial")
+        if not hasattr(b, "probe"):
+            return True
+        r = b.probe()
+    except Exception as e:  # noqa: BLE001
+        print(f"Claude check skipped: {e}"[:160])
+        return True
+    if r["ok"]:
+        print(f"Claude CLI: answering ({r['ms']} ms)")
+        return True
+    print(f"Claude CLI: NOT answering: {r['detail']}")
+    _notify("News pipeline: Claude Code needs a login", f"claude -p says: {r['detail'][:120]}. Run: claude /login")
+    _alert(cfg, "claude", detail=r["detail"])
+    return False
+
+
 def cmd_preflight(cfg: dict) -> int:
     """./np preflight: the evening check: would tomorrow's run be allowed to publish and email? (notifies if not)"""
+    _claude_probe(cfg)
     from pipeline import release
     ok, why = release.check_approval(ROOT)
     if ok:
@@ -3268,8 +3315,9 @@ def cmd_daily(cfg: dict) -> int:
     if done:
         print(f"Today's briefing already produced by run {done[-1]['run_id']}.")
         return _retry_outbound(cfg, today)
-    if not wait_for_network(minutes=int((cfg.get("schedule") or {}).get("wait_for_network_minutes", 10))):
-        msg = "News run skipped: no network (Mac offline?). The next scheduled retry will try again."
+    wait_min = int((cfg.get("schedule") or {}).get("wait_for_network_minutes", 75))   # 11-20: 10 min skipped three
+    if not wait_for_network(minutes=wait_min):                                          # runs; the edition was 4.5 h late
+        msg = f"News run skipped: no network for {wait_min} min (Mac offline?). The next scheduled retry will try again."
         print(msg)
         if sys.platform == "darwin":
             subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "News pipeline"'], capture_output=True)
@@ -3582,6 +3630,7 @@ def main() -> int:
     ap.add_argument("--pronounce", nargs="*", metavar="ARG", help="lint [DAYS]: words the voice may have garbled")
     ap.add_argument("--rescue", nargs="*", metavar="ARG", help="DAY ITEM_ID: analyse a filter-dropped item now and keep it")
     ap.add_argument("--health", action="store_true", help="the system status board: what is live and what is broken")
+    ap.add_argument("--awake-until", action="store_true", help="Mac-local HH:MM the overnight job keeps the Mac awake to (np)")
     ap.add_argument("--brand", nargs="*", metavar="ARG", help="show | build [--covers]: the brand template (brand/brand.yaml)")
     ap.add_argument("--slack-post", nargs="*", metavar="ARG", help="preview DAY | send DAY: the morning post in the team channel")
     ap.add_argument("--positions", nargs="*", metavar="ARG", help="list | score [DAY]: the house-view calls ledger")
@@ -3691,6 +3740,10 @@ def main() -> int:
         return cmd_schedule(cfg, [])
     if args.jev is not None:
         return cmd_jev(cfg, args.jev or ["report"])
+    if args.awake_until:
+        from pipeline import clock
+        print(clock.awake_until(cfg))
+        return 0
     if args.health:
         from pipeline import health
         b = health.board(ROOT, cfg)

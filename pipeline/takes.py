@@ -29,7 +29,7 @@ LABEL = "Steven's take"
 TOKEN_MARK = "__OWNERT__"          # where the mail script puts Steven's signed takes token (owner sends only)
 DIR = "data/takes"
 SLACK = "data/takes/slack.jsonl"
-_SLOT = re.compile(r"^\s*(?:take\s*)?([0-9]{1,2}|[TtDdWw])\s*[:.)\-–]\s*(.*\S)?\s*$")
+_SLOT = re.compile(r"^\s*(?:take\s*)?([0-9]{1,2}|[TtDdWwNn])\s*[:.)\-–]\s*(.*\S)?\s*$")   # N: notes for the editor (deep dive)
 _DONE = re.compile(r"^\s*(done|that's it|thats it|send it)\s*[.!]*\s*$", re.I)
 _SKIP = re.compile(r"^\s*(skip|no takes|none)\s*[.!]*\s*$", re.I)
 _NAMED = re.compile(r"^\s*(worth knowing|top of mind|(?:the )?day overall|the day|must read\s*#?\s*(\d{1,2}))"
@@ -485,8 +485,9 @@ def parse(text: str) -> dict:
     return {"takes": {k: tidy(v) for k, v in takes.items() if tidy(v)}, "done": done, "skip": skip, "facts": facts}
 
 
-def fetch_replies(root: Path, cfg: dict, day: str, log=print) -> list:
-    """Owner replies to today's takes email, oldest first: [{received, takes, done, skip}]. Read-only."""
+def fetch_replies(root: Path, cfg: dict, day: str, log=print, needle: str = "") -> list:
+    """Owner replies to today's takes email, oldest first: [{received, takes, done, skip}]. Read-only.
+    needle: match another thread instead (the deep-dive draft email: dd_subject(day))."""
     import email
     import email.utils
     from . import feedback, mailsource
@@ -508,7 +509,10 @@ def fetch_replies(root: Path, cfg: dict, day: str, log=print) -> list:
             raw = msg_data[0][1]
             msg = email.message_from_bytes(raw)
             subj = _hdr(msg, "Subject")
-            if "your takes" not in subj.lower() or subject(day).split("· ", 2)[-1].lower() not in subj.lower():
+            if needle:
+                if needle.lower() not in subj.lower():
+                    continue
+            elif "your takes" not in subj.lower() or subject(day).split("· ", 2)[-1].lower() not in subj.lower():
                 continue
             addr = email.utils.parseaddr(_hdr(msg, "From"))[1].lower()
             if addr not in editor:
@@ -539,7 +543,7 @@ def fetch_site(cfg: dict, day: str) -> list:
             out.append({"received": str(x.get("at", "")), "takes": {}, "done": True, "skip": False, "via": "site"})
             continue
         slot = str(x.get("slot", "")).upper()
-        if re.fullmatch(r"\d{1,2}|T|W", slot) and str(x.get("text", "")).strip():
+        if re.fullmatch(r"\d{1,2}|T|W|D|N", slot) and str(x.get("text", "")).strip():
             out.append({"received": str(x.get("at", "")), "takes": {slot: tidy(str(x["text"]))}, "done": False,
                         "skip": False, "via": "site"})
     return out
@@ -671,6 +675,7 @@ def collect(root: Path, cfg: dict, day: str, replies: list | None = None, log=pr
     if st.get("skip"):
         merged = {}
     published, held, unknown = [], [], []
+    merged = {k: v for k, v in merged.items() if k not in dict(DD_SLOTS)}   # D/N belong to the deep dive (11-20)
     for k, text in sorted(merged.items()):
         s = by_slot.get(k)
         if not s:
@@ -738,14 +743,24 @@ def wait(root: Path, cfg: dict, day: str, log=print, now=None, sleep=time.sleep,
     if now is None:
         from .clock import now as _now
         now = lambda: _now(cfg)  # noqa: E731
-    fetch = fetch or (lambda: (_slack_refresh(root, cfg, log), fetch_all(root, cfg, day, log))[1])
+    seen = {}                                    # 11-18: a network outage during the hold wrote the same four
+                                                 # errors every poll; say each once, then count
+
+    def quiet(msg):
+        key = str(msg)[:80]
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 1:
+            log(msg)
+        elif seen[key] % 10 == 0:
+            log(f"{msg[:100]} (x{seen[key]}, still trying)")
+    fetch = fetch or (lambda: (_slack_refresh(root, cfg, quiet), fetch_all(root, cfg, day, quiet))[1])
     end = _cutoff(cfg, day, root)
     replies = []
     while True:
         try:
             replies = fetch()
         except Exception as e:  # noqa: BLE001
-            log(f"takes: mailbox read failed ({e}); trying again")
+            quiet(f"takes: mailbox read failed ({e}); trying again")
         new_end = _cutoff(cfg, day, root)        # the morning check can extend it mid-hold
         if new_end != end:
             log(f"takes: cutoff moved to {new_end:%H:%M} ({state(root, day).get('cutoff_extended_why', '')})")
@@ -863,3 +878,153 @@ def left_out_lines(root: Path, day: str, n: int = 5) -> list:
     recs = read_jsonl(p)
     sel = (recs[-1].get("selection") or {}) if recs else {}
     return [f"{x.get('headline', '')} · {x.get('why', '')}".strip(" ·") for x in (sel.get("left_out") or [])[:n]]
+
+
+# ---------------------------------------------------------------- the deep-dive draft (Steven, 2026-11-20)
+# The evening email about tomorrow's deep dive used to be a link to the Google Doc. It now mirrors the daily takes
+# email: the whole draft in the email, section by section, two slots at the end (D: your take, read after the
+# episode; N: notes for the editor, the morning run revises the draft from them), "Add" buttons that open a reply
+# with the slot filled in, the same one-page review form, and the Doc kept for reading and for talking it through
+# with Claude in the car (CarPlay): whatever is in the Doc's two sections is read too. Latest input wins per slot.
+DD_SLOTS = (("D", "Your take on this deep dive"), ("N", "Notes for the editor"))
+
+
+def dd_subject(day: str) -> str:
+    d = dt.date.fromisoformat(day)
+    return f"AI Briefing · your take on tomorrow's deep dive · {d.strftime('%a %b')} {d.day}"
+
+
+def _dd_reply_link(cfg: dict, day: str, slot: str) -> str:
+    from urllib.parse import quote
+    from .mailsource import mcfg
+    to = mcfg(cfg).get("account") or ""
+    return f"mailto:{to}?subject={quote('Re: ' + dd_subject(day))}&body={quote(slot + ': ')}"
+
+
+def dd_sections(root: Path, cfg: dict, day: str) -> list:
+    """[(label, html, text lines)] of tomorrow's draft: the summary, each article section, the fact-check items."""
+    from . import deepdive, mailer
+    esc = htmllib.escape
+    P = 'style="margin:0 0 8px;font-size:15px;line-height:1.55;color:#111827"'
+    out = []
+    notes_p = root / deepdive.DIR / f"{day}.md"
+    if notes_p.exists():
+        head = notes_p.read_text("utf-8").partition("## Sources")[0]
+        paras = [x.strip() for x in head.split("\n\n") if x.strip() and not x.startswith("#") and not x.startswith("*AI Briefing")]
+        summary = next((x for x in paras if not x.startswith("**Why today")), "")   # "Why today" is an article section
+        if summary:
+            out.append(("In one paragraph", f"<p {P}>{_li(summary)}</p>", ["In one paragraph", "   " + mailer._strip_md(summary)]))
+    for sec in re.split(r"(?m)^## ", deepdive.written_md(root, day, cfg))[1:]:
+        name, _, text = sec.partition("\n")
+        text = text.strip()
+        if not text:
+            continue
+        html = "".join(f"<p {P}>{_li(x.strip())}</p>" for x in text.split("\n\n") if x.strip())
+        out.append((name.strip(), html, [name.strip()] + ["   " + mailer._strip_md(x.strip()) for x in text.split("\n\n") if x.strip()]))
+    try:
+        from .audit import load_deepdive_check
+        held = load_deepdive_check(root, day).get("held") or []
+    except Exception:  # noqa: BLE001
+        held = []
+    if held:
+        lis = "".join(f'<li style="margin:0 0 6px;font-size:14px;line-height:1.5">{esc(h.get("claim", "")[:240])} '
+                      f'<span style="color:#6b7280">({esc(h.get("verdict", ""))}: {esc(h.get("why", "")[:160])})</span></li>' for h in held[:10])
+        out.append(("Fact check: please look", f'<ul style="margin:6px 0 0;padding-left:20px">{lis}</ul>'
+                    f'<p {P} style="color:#6b7280;font-size:13px">Say in your notes (N) what to keep, change or cut; otherwise the morning run checks it again.</p>',
+                    ["Fact check: please look"] + [f"   - {h.get('claim', '')[:240]} ({h.get('verdict', '')})" for h in held[:10]]))
+    return out
+
+
+def build_dd_email(root: Path, cfg: dict, day: str, title: str, doc: str = "", review: bool = True) -> dict:
+    """Tomorrow's deep-dive draft, read in the email, with the two slots at the end (see DD_SLOTS)."""
+    esc = htmllib.escape
+    P = 'style="margin:0 0 8px;font-size:15px;line-height:1.55;color:#111827"'
+    intro = (f"Tomorrow's deep dive is drafted. Read it here, then add your take (D) — your words, read after the "
+             f"episode — and any notes for the editor (N): the 05:00 run revises the draft from your notes, checks it "
+             f"again and records it with your take. Reply, use the one-page form, or write in the Google Doc (talk it "
+             f"through with Claude in the car if you like): the latest words for each slot win. Nothing needed: the "
+             f"draft airs as it stands.")
+    btn = lambda slot, label: (f'<p style="margin:10px 0 0"><a href="{esc(_dd_reply_link(cfg, day, slot), quote=True)}" '  # noqa: E731
+                               f'style="display:inline-block;padding:8px 14px;border-radius:999px;background:#2563eb;color:#fff;'
+                               f'text-decoration:none;font-size:14px">✍ {esc(label)} ({esc(slot)})</a></p>')
+    review_url = f"{SCRIPT_MARK}?action=review&d={day}&t={TOKEN_MARK}"
+    H = ['<div style="max-width:660px;margin:0 auto;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">',
+         f'<div style="font-size:19px;font-weight:600;margin:0 0 8px">{esc(title)}</div>', f'<p {P}>{esc(intro)}</p>']
+    L = [dd_subject(day), "", title, "", intro, ""]
+    if review:
+        H.append(f'<p {P}><a href="{review_url}" style="display:inline-block;padding:8px 14px;border-radius:999px;'
+                 f'background:#111827;color:#fff;text-decoration:none">✍ Type your take and notes on one page</a></p>')
+        L += [f"Type your take and notes on one page (private link): {review_url}", ""]
+    if doc:
+        H.append(f'<p {P}><a href="{esc(doc, quote=True)}">Open the Google Doc</a> (Briefings folder in Drive; the two '
+                 f'sections at the end are read by the morning run too).</p>')
+        L += [f"Google Doc: {doc}", ""]
+    for label, body, text in dd_sections(root, cfg, day):
+        H.append(f'<div {CARD}><div {HEAD}>{esc(label)}</div>{body}</div>')
+        L += text + [""]
+    for slot, label in DD_SLOTS:
+        H.append(f'<div {CARD}><div {HEAD}>{esc(slot)} · {esc(label)}</div>{btn(slot, "Add " + label.lower())}</div>')
+    H.append('<p style="color:#6b7280;font-size:13px">Or reply to this email: "D: your take" and/or "N: notes for the '
+             'editor", then "done" if you like.</p></div>')
+    L += ["Reply with:", "D: your take (read after the episode)", "N: notes for the editor (what to change)", ""]
+    return {"subject": dd_subject(day), "text": "\n".join(L), "html": "".join(H)}
+
+
+def dd_review_page(root: Path, cfg: dict, day: str, title: str) -> str:
+    """The draft with two boxes at the end, served by the mail script like the edition's review page."""
+    from . import mailer
+    esc = htmllib.escape
+    cards = []
+    for label, body, _ in dd_sections(root, cfg, day):
+        body = re.sub(r"<a\s+href=", '<a target="_blank" rel="noopener" href=', mailer.defuse(body))
+        cards.append(f'<div {CARD}><div {HEAD}>{esc(label)}</div>{body}</div>')
+    for slot, label in DD_SLOTS:
+        cards.append(f'<div {CARD}><div {HEAD}>{esc(slot)} · {esc(label)}</div>'
+                     f'<label style="display:block;margin:10px 0 4px;font-size:13px;color:#6b7280">{esc(label)} ({esc(slot)}) '
+                     f'<span class="st" data-slot="{esc(slot)}" style="color:#059669"></span></label>'
+                     f'<textarea name="s_{esc(slot)}" data-slot="{esc(slot)}" rows="4" style="width:100%;box-sizing:border-box;font:inherit;'
+                     f'font-size:15px;padding:8px;border:1px solid #cbd5e1;border-radius:8px"></textarea></div>')
+    return (f'<div style="background:#f3f4f6;min-height:100%;padding:16px 10px;font-family:-apple-system,Segoe UI,'
+            f'Helvetica,Arial,sans-serif"><div style="max-width:660px;margin:0 auto">'
+            f'<h1 style="font-size:20px;margin:0 0 6px;color:#111827">Tomorrow\'s deep dive · {esc(day)}</h1>'
+            f'<p style="margin:0 0 4px;color:#111827;font-size:16px;font-weight:600">{esc(title)}</p>'
+            f'<p style="margin:0 0 12px;color:#374151;font-size:14px">Private draft. Read, then write your take (D) and any '
+            f'notes for the editor (N) at the end; Submit once. The 05:00 run takes what is there.</p>'
+            f'<form method="post" action="{SCRIPT_MARK}" target="_top">'
+            f'<input type="hidden" name="action" value="takes"><input type="hidden" name="t" value="{PAGE_TOKEN}">'
+            f'<input type="hidden" name="d" value="{esc(day)}">{"".join(cards)}'
+            f'<div style="position:sticky;bottom:0;padding:12px;background:#111827;border-radius:12px">'
+            f'<button type="submit" style="padding:8px 16px;border-radius:999px;border:0;background:#2563eb;color:#fff;font-size:15px">Submit</button>'
+            f'<div style="color:#9ca3af;font-size:12px;margin-top:6px">Each box is saved as you type; Submit sends both.</div>'
+            f'</div></form></div></div>' + AUTOSAVE_JS.replace("__DAY__", esc(day)))
+
+
+def upload_dd_review(root: Path, cfg: dict, day: str, title: str) -> bool:
+    from . import mailer
+    html = dd_review_page(root, cfg, day, title).replace(SCRIPT_MARK, "{{SCRIPT}}").replace(PAGE_TOKEN, "{{T}}")
+    try:
+        return bool(mailer.call(cfg, "setreview", d=day, html=html).get("ok"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def fetch_dd_feedback(root: Path, cfg: dict, day: str, log=print) -> dict:
+    """{"take", "notes"} for DAY's draft from the email thread (D:/N: lines) and the one-page form; '' where none.
+    The latest words win per slot; notes from several messages are joined."""
+    rows = []
+    try:
+        rows += fetch_replies(root, cfg, day, log, needle=dd_subject(day))
+    except Exception as e:  # noqa: BLE001
+        log(f"deep dive: mailbox read failed ({e})"[:200])
+    try:
+        rows += fetch_site(cfg, day)
+    except Exception as e:  # noqa: BLE001
+        log(f"deep dive: form read failed ({e})"[:200])
+    take, notes = "", []
+    for r in sorted(rows, key=lambda r: str(r.get("received", ""))):
+        tk = r.get("takes") or {}
+        if tk.get("D"):
+            take = tk["D"]
+        if tk.get("N"):
+            notes.append(tk["N"])
+    return {"take": take, "notes": " ".join(notes).strip()}

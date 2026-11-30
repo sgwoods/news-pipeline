@@ -205,6 +205,27 @@ class ClaudeCode(Backend):
             args += ["--model", self.model]
         return args
 
+    def probe(self) -> dict:
+        """One tiny call: {"ok", "detail", "ms"}. The evening preflight runs it so an expired login is caught the
+        night before, not nine days after (11-22 → 11-30: "OAuth session expired and could not be refreshed")."""
+        import tempfile
+        import time
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run([self.cmd, "-p", "--output-format", "json", "--disallowedTools", self.DISALLOWED,
+                                *(["--model", self.model] if self.model else [])],
+                               input="reply with the single word ok", capture_output=True, text=True, timeout=120,
+                               cwd=tempfile.gettempdir(), env=self.safe_env())
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "detail": f"{type(e).__name__}: {e}"[:200], "ms": int((time.monotonic() - t0) * 1000)}
+        try:
+            j = json.loads(r.stdout)
+        except ValueError:
+            j = {}
+        ok = r.returncode == 0 and not j.get("is_error") and "ok" in str(j.get("result", "")).lower()
+        detail = str(j.get("result") or (r.stderr or r.stdout)[:200]).strip()[:200]
+        return {"ok": ok, "detail": detail, "ms": int((time.monotonic() - t0) * 1000)}
+
     def complete(self, system, user, json_mode=True, max_tokens=None):
         args = self.build_args(system)
         # Run outside the project folder so the CLI doesn't load this repo's CLAUDE.md as context.
@@ -212,7 +233,13 @@ class ClaudeCode(Backend):
         r = subprocess.run(args, input=user, capture_output=True, text=True, timeout=self.timeout,
                            cwd=tempfile.gettempdir(), env=self.safe_env())
         if r.returncode != 0:
-            raise LLMError(f"claude -p failed ({r.returncode}): {(r.stderr or r.stdout)[:300]}")
+            why = (r.stderr or r.stdout or "").strip()
+            try:                                     # the CLI's JSON carries the reason in "result" (11-23..29:
+                j = json.loads(r.stdout)             # six days of "stop_sequence … cost 0" hid a login/limit message)
+                why = str(j.get("result") or j.get("error") or why)
+            except (ValueError, AttributeError):
+                pass
+            raise LLMError(f"claude -p failed ({r.returncode}): {why[:300]}")
         try:
             return json.loads(r.stdout).get("result", "")
         except json.JSONDecodeError:

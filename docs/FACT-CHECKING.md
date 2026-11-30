@@ -36,7 +36,7 @@ Every step runs in the morning run, before the email and the audio.
 | Cut or flag | `factcheck.check` | If a figure is still untraced, the sentence is cut in factual sections (day in brief, Top of mind, What happened, Worth knowing, In brief, Recommended reading). In headlines and analysis (Evidence check, Our read, views, Open questions) it's flagged in the run log only. |
 | Number check | `pipeline/numbers.py` | A stated difference that doesn't add up is corrected. Changes and near-twin figures are flagged. |
 | Quotes | `stages.verify_quotes` | Words in quotation marks must appear word for word in the source material. If they don't, the quotation marks come off and the words stay as a paraphrase. |
-| Speech | `pipeline/speech.py` | Prices, rates, ranges and model sizes are spoken correctly ("two dollars for input and ten for output"). Model and chip names are said the way people say them (GPT-4o "four-oh", GB300 "G B three hundred"), and a comma after a number is kept as a pause, not read as a thousands separator (v0.2.56). |
+| Speech | `pipeline/speech.py` | Prices, rates, ranges and model sizes are spoken correctly ("two dollars for input and ten for output"). Model and chip names are said the way people say them (GPT-4o "four-oh", GB300 "G B three hundred"), and a comma after a number is kept as a pause, not read as a thousands separator (v0.2.56). Acronyms of 3-4 letters that start with A are spelled out with "Ay" (AMD "Ay M D") so the voice doesn't read the A as the article; "AI" is left alone (v0.2.61). |
 
 ## 4. The lines readers see first (deep dives since v0.1.9, the daily briefing since v0.1.14)
 Summaries and "Why today" lines, and the daily briefing's day in brief and Top of mind, appear in the email, on the

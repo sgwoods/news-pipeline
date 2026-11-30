@@ -359,7 +359,7 @@ class SitePageAndScript(unittest.TestCase):
         self.assertIn("esc_(String(p.t))", get[:get.index("createHtmlOutput")])
         auth = gs.index("if (!authed_(p)) return json_")
         self.assertGreater(gs.index("if (p.action === 'setreview')"), auth)                   # upload: key only
-        self.assertIn("/^s_(\\d{1,2}|T|W)$/i", gs)                                             # the page's boxes
+        self.assertIn("/^s_(\\d{1,2}|T|W|D|N)$/i", gs)                                             # the page's boxes
 
     def test_review_page_has_a_box_per_section_autosave_and_outside_links(self):
         # 10-29: Steven lost a page of typed takes by tapping a source link. Links open in a new tab, boxes autosave.
@@ -408,3 +408,38 @@ class SitePageAndScript(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeepDiveDraftEmail(unittest.TestCase):
+    """11-20: the evening deep-dive email mirrors the takes email: the draft in the mail, D/N slots, form, Doc."""
+    def setUp(self):
+        from pipeline import deepdive
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / deepdive.DIR).mkdir(parents=True)
+        (self.root / deepdive.DIR / "2026-11-21.md").write_text(
+            "# Deep dive: Testing Agents\n\n*AI Briefing · 2026-11-21*\n\nAgents need tests. Here is why.\n\n**Why today.** Because.\n\n## Sources\n\n- [A](https://a.example)\n")
+        (self.root / deepdive.DIR / "2026-11-21.script.md").write_text(
+            "## opener\n\nHello.\n\n## why_today\n\nA benchmark landed.\n\n## plainly\n\nIt grades agents on raw experiments.\n\n## outro\n\nBye.\n")
+
+    def test_email_has_the_draft_the_two_slots_and_every_route(self):
+        m = takes.build_dd_email(self.root, {"paths": {"briefings": "briefings"}}, "2026-11-21", "Testing Agents", doc="https://docs.google.com/d/x", review=True)
+        self.assertEqual(m["subject"], "AI Briefing · your take on tomorrow's deep dive · Sat Nov 21")
+        for needle in ("Agents need tests", "A benchmark landed", "It grades agents", "D · Your take on this deep dive",
+                       "N · Notes for the editor", "action=review&d=2026-11-21", "docs.google.com/d/x", "mailto:"):
+            self.assertIn(needle, m["html"], needle)
+        self.assertIn("D: your take", m["text"])
+        labels = [s[0] for s in takes.dd_sections(self.root, {}, "2026-11-21")]
+        self.assertEqual(labels, ["In one paragraph", "Why today", "Plainly"])
+        page = takes.dd_review_page(self.root, {}, "2026-11-21", "Testing Agents")
+        self.assertIn('name="s_D"', page); self.assertIn('name="s_N"', page); self.assertIn("__T__", page)
+
+    def test_feedback_merges_replies_and_form_latest_wins(self):
+        replies = [{"received": "2026-11-20T18:00:00", "takes": {"D": "First take.", "N": "Cut the Snowflake line."}, "done": False, "skip": False},
+                   {"received": "2026-11-20T19:00:00", "takes": {"D": "Better take."}, "done": False, "skip": False}]
+        site = [{"received": "2026-11-20T18:30:00", "takes": {"N": "Add the Palantir figure."}, "done": False, "skip": False, "via": "site"},
+                {"received": "2026-11-20T18:31:00", "takes": {"1": "a daily take, not ours"}, "done": False, "skip": False, "via": "site"}]
+        with mock.patch.object(takes, "fetch_replies", lambda *a, **k: replies), mock.patch.object(takes, "fetch_site", lambda *a, **k: site):
+            fb = takes.fetch_dd_feedback(self.root, {}, "2026-11-21", log=lambda *a: None)
+        self.assertEqual(fb["take"], "Better take.")
+        self.assertEqual(fb["notes"], "Cut the Snowflake line. Add the Palantir figure.")
+        self.assertEqual(takes.parse("D: my take\nN: shorten the middle\ndone")["takes"], {"D": "my take", "N": "shorten the middle"})

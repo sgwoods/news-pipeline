@@ -503,6 +503,7 @@ class Runner:
                  busy=None, summary=None, sent_today=None, key=None, phone=None, slot=None):
         self.root, self.dev, self.local = root, dev, local
         self.now = now or dt.datetime.now
+        self.on_job_start = lambda: None                   # the tick's watchdog is cleared once real work begins (11-20)
         self.ask, self.notify = ask, notify
         self.busy = busy or (lambda: False)               # a production run in progress
         self.summary = summary or (lambda job: "")
@@ -725,6 +726,7 @@ class Runner:
         return code
 
     def _run_steps(self, job: dict, steps: list, start: int, log: Path) -> int:
+        self.on_job_start()                                # real work begins: the tick's watchdog stands down
         for i, step in enumerate(steps[start:], start):
             code = self._step(job, i, step, log)
             job.setdefault("steps", []).append({"step": i, "what": " ".join(argv_for(step[1], job["args"]))[:200],

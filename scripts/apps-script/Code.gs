@@ -628,14 +628,14 @@ function doPost_(e) {
     if (!validDay_(p.d)) return page_('That didn\'t work', '<p>Unknown day.</p>');
     var tk = {};
     try { tk = JSON.parse(String(p.takes || '{}')); } catch (err) { tk = {}; }
-    Object.keys(p).forEach(function (k) { if (/^s_(\d{1,2}|T|W)$/i.test(k) && String(p[k]).trim()) tk[k.slice(2)] = p[k]; });
+    Object.keys(p).forEach(function (k) { if (/^s_(\d{1,2}|T|W|D|N)$/i.test(k) && String(p[k]).trim()) tk[k.slice(2)] = p[k]; });   // D/N: the deep dive's take and notes (11-20)
     var sh = tab_(TSHEET, THEAD), n = 0, done = String(p.done || '') === '1', at = isoStr_(new Date());
     var put = function (row) {                       // as text: Sheets would turn "2026-10-25" into a date cell
       sh.getRange(sh.getLastRow() + 1, 1, 1, THEAD.length).setNumberFormat('@').setValues([row.map(safeCell_)]);
     };
     Object.keys(tk).slice(0, 20).forEach(function (k) {
       var slot = String(k).toUpperCase().slice(0, 2), text = clean_(tk[k], 1500);
-      if (!/^(\d{1,2}|T|W)$/.test(slot) || !text) return;
+      if (!/^(\d{1,2}|T|W|D|N)$/.test(slot) || !text) return;
       put([at, String(p.d), slot, text, '']);
       n++;
     });

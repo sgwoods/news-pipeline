@@ -30,3 +30,19 @@ class Clock(unittest.TestCase):
         note = clock.mismatch(cfg)
         # the test machine may or may not be in Toronto: either no note, or one that names the zone
         self.assertTrue(note == "" or "America/Toronto" in note)
+
+
+class MacLocalTimes(unittest.TestCase):
+    """11-21: wake and caffeinate windows speak the Mac's clock, derived from the Toronto schedule."""
+    def test_awake_until_and_wake_at_follow_the_zone(self):
+        cfg = {"schedule": {"timezone": "America/Toronto", "overnight": ["23:30"]}, "takes": {"cutoff": "09:15"}}
+        import datetime as dt
+        here = dt.datetime.now().astimezone().utcoffset()
+        from zoneinfo import ZoneInfo
+        there = dt.datetime.now(ZoneInfo("America/Toronto")).utcoffset()
+        shift = int((here - there).total_seconds() // 60)             # e.g. -60 on a Costa Rica Mac
+        exp = (dt.datetime.combine(dt.date.today(), dt.time(10, 0)) + dt.timedelta(minutes=shift)).strftime("%H:%M")
+        self.assertEqual(clock.awake_until(cfg), exp)
+        exp_w = (dt.datetime.combine(dt.date.today(), dt.time(23, 25)) + dt.timedelta(minutes=shift)).strftime("%H:%M") + ":00"
+        self.assertEqual(clock.wake_at(cfg), exp_w)
+        self.assertEqual(clock.awake_until({"takes": {"cutoff": "09:15"}}), "10:00")       # no zone: the Mac's clock

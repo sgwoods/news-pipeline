@@ -629,27 +629,20 @@ def draft_tomorrow(root: Path, cfg: dict, log=print) -> dict:
         log(f"draft doc not saved: {e}"[:200])
     try:
         from . import ntfy
-        ntfy.notify(cfg, "AI Briefing · tomorrow's deep dive", f"{rec.get('title')}: the draft is in Drive. Read it on "
-                    "the way home; add your take and any notes for the editor at the end.", click=out.get("doc", ""),
+        ntfy.notify(cfg, "AI Briefing · tomorrow's deep dive", f"{rec.get('title')}: the draft is in your email and in "
+                    "Drive. Reply with your take (D) and notes (N), use the one-page form, or talk it through in the Doc.",
+                    click=out.get("doc", ""),
                     tags=("notebook",), root=root)
     except Exception:  # noqa: BLE001
         pass
-    try:
-        from . import mailer
+    try:                                         # the draft itself in the email, with the take/notes slots (11-20)
+        from . import mailer, takes
         to = mailer.ecfg(cfg).get("test_to")
-        if to and out.get("doc"):
-            esc = __import__("html").escape
-            mailer.call(cfg, "send", to=to, subject=f"AI Briefing · Tomorrow's deep dive draft: {rec.get('title', '')[:80]}",
-                        text=f"Tomorrow's deep dive is drafted: {rec.get('title')}\n\nRead it in Drive: {out['doc']}\n\n"
-                             "At the end of the Doc: 'Steven's take' (your words, read after the episode) and 'Notes for "
-                             "the editor' (what to change; the morning run revises the draft). Write 'done' when finished, "
-                             "or just stop: the 05:00 run takes what is there.",
-                        html=f"<p style='font:16px sans-serif'>Tomorrow's deep dive is drafted: <b>{esc(rec.get('title', ''))}</b></p>"
-                             f"<p><a href='{esc(out['doc'])}' style='display:inline-block;padding:10px 18px;border-radius:999px;"
-                             f"background:#3e7e8a;color:#fff;text-decoration:none;font:600 15px sans-serif'>Read it in Drive</a></p>"
-                             "<p style='font:14px sans-serif;color:#555'>At the end of the Doc: <b>Steven's take</b> (your words, read after the "
-                             "episode) and <b>Notes for the editor</b> (what to change; the morning run revises the draft). Write "
-                             "\"done\" when finished, or just stop: the 05:00 run takes what is there.</p>")
+        if to:
+            review = takes.upload_dd_review(root, cfg, target, rec.get("title", ""))
+            m = takes.build_dd_email(root, cfg, target, rec.get("title", ""), doc=out.get("doc", ""), review=review)
+            mailer.call(cfg, "send", to=to, subject=m["subject"], text=takes._fill(m["text"]), html=takes._fill(m["html"]))
+            out["email"] = True
     except Exception as e:  # noqa: BLE001
         log(f"draft email not sent: {e}"[:200])
     return out
@@ -690,6 +683,15 @@ def apply_draft_feedback(root: Path, cfg: dict, day: str, log=print) -> dict:
     if rec.get("status") != "written" or not rec.get("draft"):
         return {}
     fb = drivedocs.fetch_deepdive_draft(root, cfg, day, log)
+    try:                                         # the email thread and the one-page form too (11-20): latest wins
+        from . import takes
+        more = takes.fetch_dd_feedback(root, cfg, day, log)
+        if more.get("take"):
+            fb["take"] = more["take"]
+        if more.get("notes"):
+            fb["notes"] = (fb.get("notes", "") + " " + more["notes"]).strip()
+    except Exception as e:  # noqa: BLE001
+        log(f"deep dive: email/form feedback not read ({e})"[:200])
     out = {"take": False, "revised": False}
     qid = (rec.get("pick") or {}).get("queue_id")
     if fb.get("take") and qid:

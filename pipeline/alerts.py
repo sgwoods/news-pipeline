@@ -54,6 +54,11 @@ KINDS = {
               "This is a machine check: it can miss speech that follows a sound or music, so listen before acting.",
               ['Listen at the timestamp below', 'if it really is missing or garbled, tell Claude "the listen check '
                'failed" in the chat: it can re-voice the day from the same script']),
+    "claude": ("Claude Code is not answering: tomorrow's edition would ship without its editor",
+               "The evening check asked headless Claude Code (`claude -p`) for one word and got an error (details below). "
+               "Until it answers, the run still ships, but with mechanical selection, no editorial, no deep dive.",
+               ['On the Mac: open Terminal, run `claude /login`, sign in, then `claude -p "say ok"` to confirm',
+                'the Home status board shows a red "Claude CLI" tile until the next run succeeds']),
     "morning": ("The morning rebuild failed; the 05:00 edition stands",
                 "The 08:00 check found news that would change the lead and tried to rebuild the edition before the "
                 "cutoff, but the rebuild failed. The edition written at 05:00 goes out as planned (details below).",

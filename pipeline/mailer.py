@@ -84,11 +84,25 @@ def call(cfg: dict, action: str, _alert: bool = False, **params) -> dict:
         except ReleaseBlocked as e:
             raise MailError(str(e)) from e
     import httpx
+    # A send to the whole list takes the script a while, and on a slow connection the answer took over 180 s
+    # (11-23, 11-27: the site went live, the email "timed out" and was never retried). Sends get a longer wait,
+    # and reads are retried once; a send is never retried blind (the script may have sent).
+    timeout = 600 if action == "send" else 180
     try:
         r = httpx.post(ecfg(cfg)["script_url"], data={"action": action, "key": key(), **params},
-                       follow_redirects=True, timeout=180)
+                       follow_redirects=True, timeout=timeout)
     except Exception as e:  # noqa: BLE001
-        raise MailError(f"script call {action} failed: {type(e).__name__}: {e}"[:300]) from e
+        if action in READ_ACTIONS:
+            import os
+            import time
+            time.sleep(0 if os.environ.get("NP_TESTING") else 20)
+            try:
+                r = httpx.post(ecfg(cfg)["script_url"], data={"action": action, "key": key(), **params},
+                               follow_redirects=True, timeout=timeout)
+            except Exception as e2:  # noqa: BLE001
+                raise MailError(f"script call {action} failed: {type(e2).__name__}: {e2}"[:300]) from e2
+        else:
+            raise MailError(f"script call {action} failed: {type(e).__name__}: {e}"[:300]) from e
     try:
         out = r.json()
     except ValueError:

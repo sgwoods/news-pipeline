@@ -6,6 +6,41 @@ together as a release (docs/plans/release-process.md).
 
 
 ## Unreleased
+- Docs: ARCHITECTURE, FACT-CHECKING and the daily-run diagram brought up to v0.2.63: schedule in Eastern via
+  `schedule.timezone` (`clock.py`), stay-awake window and wake time, 75-min network wait, morning check agent,
+  publish retries and push timeout, runner tick watchdog, `morning-check` and `rescue-item` recipes, A-acronym
+  spelling, listen-check name candidates; the diagram shows Claude's selection step.
+- Docs: ARCHITECTURE: the Claude CLI status tile and clock handling on the status board, email send wait and
+  read retry, run-queue windows in `schedule.timezone`.
+
+## v0.2.63-beta · 2026-11-30
+- Evening preflight probes `claude -p` with a one-word call and alerts (Mac notification + email) when it fails;
+  the root cause of 11-22 → 11-30 was "OAuth session expired and could not be refreshed" — a `claude /login`.
+- **Claude CLI tile on the status board**: when `claude -p` fails, the edition still ships degraded (mechanical
+  selection, no editorial, no deep dive) and until now nothing said so. 11-22 → 11-29: every daily run failed its
+  Claude stages (cost 0, "stop_sequence": a login or usage-limit answer) and the alert never came. The error now
+  carries the CLI's own message instead of the JSON preamble.
+- Email send: the mail script gets 600 s (was 180: on 11-23 and 11-27 the site went live, the send "timed out" and
+  the edition was never emailed); read calls are retried once; a send is never retried blind.
+- Status board and run queue read the clock in `schedule.timezone` (the Mac moved to Stockholm on 11-22: Home said
+  "no run today; due at 05:00" at 07:50 local, and the queue's morning window would have shifted by five hours).
+  Record ages still use the Mac's clock, which is what stamps them.
+- The overnight caffeinate window and the pmset wake schedule follow `schedule.timezone`, converted to the Mac's own
+  clock (awake until the cutoff + 45 min; wake 5 min before the first overnight slot): on 11-21 the Mac slept through
+  the 05:00 Toronto run because both were written for a Toronto-clocked Mac. `./np --awake-until`.
+- Deep-dive draft email in the takes-email format (Steven, 11-20): the draft in the mail, section by section; two
+  slots at the end, D (your take) and N (notes for the editor), each with an "Add" button that opens a reply; the
+  one-page form with two boxes; the Google Doc kept (CarPlay: talk it through with Claude, which writes the Doc's
+  two sections). The morning run merges reply, form and Doc; the latest words win. Mail script: `takes` accepts
+  D and N — deploy it after the release (Queue → deploy-mailer).
+- Run-queue tick watchdog: a tick that starts no job within 20 min (`runner.tick_max_minutes`) exits, so a hang on
+  the network can no longer freeze the queue (11-20: frozen 10:14 → jobs deferred for good until a process kill).
+- A scheduled run due while the Mac is offline now waits up to 75 min for the network and starts the moment it is
+  back (`schedule.wait_for_network_minutes`, was 10): on 11-20 three runs skipped and the edition was 4.5 h late.
+- Hold: a network error repeated every poll (11-18: four lines x 12) is logged once, then every tenth time.
+- Site check after a publish: when the site isn't live because the connection dropped, wait for the network and
+  check again before holding the email as "not live".
+- Push timeout 35 min (was 20): real pushes took 12-15 min on hotel Wi-Fi. Name check skips "AI-…" compounds.
 
 ## v0.2.62-beta · 2026-11-18
 - Publish retries through a flaky connection: a push that fails is retried every 10 min for up to 2 h

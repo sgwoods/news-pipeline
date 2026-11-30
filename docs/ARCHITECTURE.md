@@ -13,7 +13,7 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.62-beta (2026-11-18)
+- **Release:** v0.2.63-beta (2026-11-30)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
 - **Modules:** 93 in `pipeline/`
@@ -65,11 +65,11 @@ _Generated at build time._
 | first lines | The day in brief, Top of mind, deep-dive summaries, "Why today" and Agenda lines checked against the checked body and the item's own source; "not disclosed" claims compared with the last 14 editions; after the deep dive is written, the briefing is aligned with it (no story twice, no contradictions). | `consistency.py` |
 | deep dive | A second segment on the day's focal topic, from a queue the owner curates; its script is fact checked turn by turn before it is recorded. | `deepdive.py`, `audit.py` |
 | takes | A private email asks the owner for takes; the edition waits until the cutoff (09:15) or "done"; clean takes go into the site, email and audio. | `takes.py` |
-| morning check | At 08:00, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. | `morning.py` |
-| audio | The script becomes speech: a cold open with the lead story's sharpest line, pronunciations and a lint for words the voice may garble, loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. | `audio.py`, `speech.py` |
+| morning check | At 08:00, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. It has its own launchd agent: at 08:00 the daily agent is still holding the edition. | `morning.py` |
+| audio | The script becomes speech: a cold open with the lead story's sharpest line, pronunciations and a lint for words the voice may garble, acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. | `audio.py`, `speech.py` |
 | release gate | Tests, a secret scan, privacy invariants, approval of security-sensitive changes. | `release.py` |
-| publish | The static site, RSS and the podcast feed, after a privacy scan (a link carrying a credential, such as a token or signed link, blocks it); then a wait until the pages answer. If today's page still isn't served, the GitHub Pages build is checked, an errored build is rebuilt once, and the email is held with an alert rather than sending dead links. | `site.py`, `publish.py`, `episodes.py` |
-| email | The edition to subscribers through an Apps Script mailer, only once the site is live. | `mailer.py` |
+| publish | The static site, RSS and the podcast feed, after a privacy scan (a link carrying a credential, such as a token or signed link, blocks it); then a wait until the pages answer. If today's page still isn't served, the GitHub Pages build is checked, an errored build is rebuilt once, and the email is held with an alert rather than sending dead links. A push still going after 35 min is cut and retried once; a publish that fails on the network is retried every 10 min for up to 2 h, and a connection lost before the live check is waited out, not taken for a failed build. | `site.py`, `publish.py`, `episodes.py` |
+| email | The edition to subscribers through an Apps Script mailer, only once the site is live. A send gets up to 10 min to answer and is never retried blind (the script may have sent); read calls are retried once. | `mailer.py` |
 | hub status | The project's status file and page on the public project hub. | `hub.py` |
 | afterwards | Source labels in the mailbox, reader feedback collected and triaged, a quality scorecard, a private backup. | `mailsource.py`, `feedback.py`, `quality.py`, `publish.py` |
 
@@ -117,14 +117,14 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   seconds" with the diligence question replaces the day in brief and Top of mind; every reader of the markdown sees
   it in the classic shape through one function.
 - **Tuning** (`tuning.py`, `profiles/`): named presets for lengths, sections and tone, edited from the dashboard.
-- **Status board** (`health.py`): what is live and what is broken, one tile per link in the chain, from the records the Mac keeps; top of Home, `./np health`, one line after the morning run.
+- **Status board** (`health.py`): what is live and what is broken, one tile per link in the chain, from the records the Mac keeps; top of Home, `./np health`, one line after the morning run. The day is read in `schedule.timezone`; record ages use the Mac's clock, which stamps them. A Claude CLI tile turns red when the last run's Claude stages failed (`claude -p`; the edition then ships without Claude's selection, editorial or deep dive) and shows the CLI's own error, usually a login or usage limit.
 - **Dashboard** (`dashboard/`): a local Flask app on 127.0.0.1 for sources, watchlist, tuning, takes, feedback, selection (why each story was picked, what was left out, what the filter kept without the model, rescued or dropped, with a one-click rescue that analyses a dropped item now: `./np rescue DAY ID`),
   runs, quality and control. It's never exposed to the internet.
   Its home screen (`home.py`, v0.2.48) leads with what needs Steven, today's edition (run, site, email, Slack, takes,
   corrections), tomorrow's deep dive and health (critic score against the field, release, failing sources); the
   other pages sit in five menus (Today, Editions, Sources, Audience, System). The old status page is /status.
 - **Services** (`service.py`): launchd agents for the daily run, the evening preflight, the dashboard, the run queue,
-  the advance deep dive, the overnight analysis and the nightly rehearsal (`./np service status` lists them all).
+  the advance deep dive, the overnight analysis, the nightly rehearsal and the morning check (`./np service status` lists them all).
 - **Local ports** (`localport.py`): the shared localhost agreement: dashboard ports 8770-8779 (default 8775), one copy at a time via `~/.config/news-pipeline/server.json` and `/whoami`, the `~/.config/local-ports.tsv` registry, `./np dash --status`.
 - **Craft** (`craft.py`): pace, paragraphs, long sentences, repeated phrases and filler, measured for our editions and the benchmark newsletters; the daily craft checks and the Quality page table.
 - **Tighten** (`tighten.py`): splits long sentences and varies over-used phrases after writing; every rewrite is checked by code to keep numbers, citations, quotations and names.
@@ -144,7 +144,7 @@ Smaller pieces:
 | Sources | `sources.py` (resolve and verify feeds for tracked people), `suggest.py` (source suggestions), `xsource.py` (X accounts and the members of named X lists through RSS: public mirrors or a local RSS generator, never the paid API; `./np x probe`), `xdigest.py` (a weekly X digest by web search for accounts no mirror reaches), `linkedin.py` (the owner's own posts from LinkedIn's export), `record.py` (the owner's public record) |
 | Owner touchpoints | `editor_note.py` (the owner's private evening note), `alerts.py` (an action-needed email when an edition can't go out), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
 | Quality | `review.py` (the weekly review, from local files only), `critic.py` (the weekly critic email: scores against ten benchmark shows, charts, suggestions; owner only), `trends.py` (running line charts on the dashboard's Quality page: every show's rubric score by week, and our daily edition metrics) |
-| Settings and time | `owner.py` (who runs this instance), `settings.py` (edit single config values without disturbing comments), `schedule.py` (when scheduled jobs actually run, by the local clock) |
+| Settings and time | `owner.py` (who runs this instance), `settings.py` (edit single config values without disturbing comments), `schedule.py` (when scheduled jobs actually run), `clock.py` (the zone they run in: `schedule.timezone`, Eastern wherever the Mac is; it also turns those times into the Mac's own clock for the wake schedule and the stay-awake window) |
 | Public surfaces | `version.py` (the running version), `docs.py` (these pages on the site), `scrub.py` (scrubbing shared by the public code export and the docs; local addresses become plain words on public pages) |
 | Run queue | `runner.py` (jobs from the chat, run on the Mac), `presence.py` (is a person here to approve) |
 | Owner's voice | `takes.py` (the owner's takes: private email, Slack words, privacy hold, wait, audio) |
@@ -282,13 +282,14 @@ rollback), `release.py` (the gate).
 
 From v0.1.12 the owner can run releases and fixes from the Claude chat instead of a terminal (`runner.py`,
 docs/plans/run-queue.md). Claude writes a job file naming a recipe and its arguments. A launchd agent on the Mac
-runs only allowlisted recipes, with validated arguments, as argument lists rather than shell text. There are
-three tiers:
+runs only allowlisted recipes, with validated arguments, as argument lists rather than shell text. A tick that
+has not started a job after 20 minutes (say, hung on the network) exits, so it can't freeze the queue
+(`runner.tick_max_minutes`). The queue's time windows are read in `schedule.timezone`, like the schedule. There are three tiers:
 
 | Tier | Recipes | Runs when |
 |---|---|---|
-| auto | `tests`, `sync`, `preview`, `compare`, `doctor`, `gate`, `verify`, `consistency`, `critic-email`, `takes-test`, `takes-check`, `takes-sync`, `drive-save`, `mailer-status`, `audio-check`, `audit`, `audit-deepdive`, `positions-score`, `x-probe`, `advance`, `remaster`, `deepdive-rebuild`, `rehearse`, `say-compare`, `ntfy-test`, `jev-report`, `slack-card` | at once |
-| chat | `correct`, `publish`, `restore`, `takes-done`, `takes-apply`, `send-held`, `source-add`, `mailer-setup`, `setup`, `email-remind`, `email-remove`, `service-install`, `wake-schedule`, the special-edition steps (`special-draft`, `special-revise`, `special-decide`, `special-release`, `special-slack`) and the Slack posts (`slack-post`, `slack-deepdive`, `slack-promo`, `slack-archive`) | the job quotes the owner's yes from the chat |
+| auto | `tests`, `rescue-item`, `sync`, `preview`, `compare`, `doctor`, `gate`, `verify`, `consistency`, `critic-email`, `takes-test`, `takes-check`, `takes-sync`, `drive-save`, `mailer-status`, `audio-check`, `audit`, `audit-deepdive`, `positions-score`, `x-probe`, `advance`, `remaster`, `deepdive-rebuild`, `rehearse`, `say-compare`, `ntfy-test`, `jev-report`, `slack-card` | at once |
+| chat | `correct`, `morning-check`, `publish`, `restore`, `takes-done`, `takes-apply`, `send-held`, `source-add`, `mailer-setup`, `setup`, `email-remind`, `email-remove`, `service-install`, `wake-schedule`, the special-edition steps (`special-draft`, `special-revise`, `special-decide`, `special-release`, `special-slack`) and the Slack posts (`slack-post`, `slack-deepdive`, `slack-promo`, `slack-archive`) | the job quotes the owner's yes from the chat |
 | mac | `ship`, `release`, `rollback`, `approve`, `install-hooks`, `phone-setup`, `ntfy-setup`, `slack-setup`, `jev-setup`, `push-code` (the public code push), `deploy-mailer` | for `ship` and `release` only (v0.2.37), the owner's yes quoted from the chat when the task starts, once tests and the soak pass; otherwise the owner clicks Approve in a dialog on the Mac, or on his phone (below) (also early, while the morning run is still going: the job then runs as soon as the edition is out); a ship's Approve also covers the public code export and the mail-script deploy |
 
 The click grants presence in memory for that job's approved steps only (`presence.py`). Apart from the quoted
@@ -327,16 +328,20 @@ queue.
   like code.
 
 ## Operations
-- **Schedule:** the night does most of the work (v0.2.53). Overnight analysis at 23:30, 01:30 and 03:30 fetches,
+- **Schedule:** times are Eastern (`schedule.timezone`, v0.2.61) wherever the Mac is: launchd fires every half hour
+  by the Mac's clock and the hour is checked in that zone. The night does most of the work (v0.2.53). Overnight analysis at 23:30, 01:30 and 03:30 fetches,
   filters, ranks and critiques items as they arrive (the 03:30 slot also checks the day's deep-dive draft), and the
-  Mac is kept awake until 05:45; the 05:00 run reads the last hour and writes, with two retries. A retry skips work
-  already done. When takes are on, the
+  Mac is kept awake until 45 minutes after the takes cutoff; the 05:00 run reads the last hour and writes, with two
+  retries. A run due while the Mac is offline waits up to 75 minutes for the network, then starts at once. A retry
+  skips work already done. At 08:00 the morning check looks for news that would change the held edition. When takes are on, the
   edition is built early and held until the cutoff (09:15) or the owner's "done"; retries at 09:30, 10:30 and
   12:00 send a held edition if the Mac was offline at the cutoff. An evening preflight (21:00 and
-  23:00) checks that tomorrow's release is approved. The `wake-schedule` job wakes the Mac at 23:25.
+  23:00) checks that tomorrow's release is approved. The `wake-schedule` job wakes the Mac at 23:25 Eastern, written in the Mac's own clock.
 - **Hearing what was published (v0.2.17):** after the email, the pipeline reads the public podcast feed, downloads
   the day's episode, transcribes it locally with Whisper and compares it with the script it was voiced from
-  (`listen.py`). A section that wasn't heard (low coverage) sends one action-needed email. The transcript is kept
+  (`listen.py`). A section that wasn't heard (low coverage) sends one action-needed email. Names in the script
+  that the transcript doesn't contain are listed on the Quality page as candidates to audition and add to the
+  pronunciations. The transcript is kept
   in `data/transcripts/` and published with the next publish: a WebVTT file next to the episode, a
   `podcast:transcript` tag in the feed and a link on the day's page. `./np audio-check [DAY]` (run queue: `audio-check`).
 - **Copies in Drive (v0.2.11):** the edition and the deep dive are also written as Google Docs to the mailer

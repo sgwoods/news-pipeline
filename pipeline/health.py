@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from pathlib import Path
 
 OK, WARN, BAD, OFF = "ok", "warn", "bad", "off"
@@ -33,12 +34,14 @@ def _hm(ts: str) -> str:
     return (ts or "")[11:16]
 
 
-def _age_min(ts: str, now: dt.datetime) -> float | None:
+def _age_min(ts: str, mac_now: dt.datetime) -> float | None:
+    """Minutes since a record's timestamp. Records are stamped in the Mac's clock, so they are compared with the
+    Mac's clock (mac_now), whatever zone the schedule runs in (11-23: Stockholm Mac, Toronto schedule)."""
     try:
         t = dt.datetime.fromisoformat(ts).replace(tzinfo=None)
     except (TypeError, ValueError):
         return None
-    return (now.replace(tzinfo=None) - t).total_seconds() / 60
+    return (mac_now.replace(tzinfo=None) - t).total_seconds() / 60
 
 
 def tile(name: str, state: str, note: str = "", at: str = "", href: str = "", action: dict | None = None) -> dict:
@@ -46,7 +49,10 @@ def tile(name: str, state: str, note: str = "", at: str = "", href: str = "", ac
 
 
 def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
-    now = now or dt.datetime.now()
+    mac_now = now or dt.datetime.now()           # records and file times are in the Mac's clock
+    if now is None:                              # the schedule is read in its own zone (schedule.timezone) (11-23)
+        from .clock import now as _now
+        now = _now(cfg)
     today = now.date().isoformat()
     tiles = []
     runs = [r for r in _jsonl(root / "data" / "runs.jsonl") if not r.get("experiment")]
@@ -62,7 +68,7 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
         st = f["stages"]["fetch"]
         per = st.get("per_source") or []
         failed = [s.get("person") for s in per if s.get("status") != "ok"]
-        age = _age_min(f.get("ended") or f.get("started", ""), now)
+        age = _age_min(f.get("ended") or f.get("started", ""), mac_now)
         if per and len(failed) >= max(3, len(per) // 2):
             tiles.append(tile("Ingestion", BAD, f"{len(failed)} of {len(per)} sources failed on the last fetch"
                               + (" (network?)" if len(failed) == len(per) else ""), _hm(f.get("started", "")), "/sources"))
@@ -115,7 +121,7 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
                           {"recipe": "send-held", "label": "Send it"}))
     else:
         rel = tstate.get("released_at", "")
-        age = _age_min(rel, now) if rel else None
+        age = _age_min(rel, mac_now) if rel else None
         tiles.append(tile("Edition", BAD if age is not None and age > 20 else WARN, "built but not published",
                           _hm(rel), "/briefings", {"recipe": "send-held", "label": "Send it"}))
 
@@ -137,12 +143,12 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
 
     # --- Runner: the queue's heartbeat
     q = _json(root / "data" / "queue" / "status.json", {})
-    age = _age_min(q.get("at", ""), now)
+    age = _age_min(q.get("at", ""), mac_now)
     # idle, the runner's tick writes status.json only every ~20 min (np: the Drive takes check); a job lands within a
     # minute. So the heartbeat is "under 30 min", not "under 5" (11-15/16: two false alarms from the first version).
     dd = root / "data" / "state" / "drive-docs.json"
     if dd.exists():
-        hb = (now.replace(tzinfo=None) - dt.datetime.fromtimestamp(dd.stat().st_mtime)).total_seconds() / 60
+        hb = (mac_now - dt.datetime.fromtimestamp(dd.stat().st_mtime)).total_seconds() / 60
         age = min(age, hb) if age is not None else hb
     failed_jobs = [j for j in (q.get("last") or [])[:5] if j.get("status") not in ("ok", None)]
     if age is None:
@@ -208,6 +214,27 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
         tiles.append(tile("Special", OK if x["status"] in ("released", "recorded") or x["emailed"] else WARN,
                           f"{x['status']}: {x['title'][:60]}" + (" · emailed" if x["emailed"] else ""), "", "/deep-dives"))
 
+    # --- Claude CLI: the Claude stages (critique, cluster, selection, editorial, deep dive) run through `claude -p`;
+    # when it fails the edition still ships, degraded (mechanical selection, no editorial, no deep dive), and
+    # nothing said so for six days (11-23 → 11-29). Any "claude -p failed" in the last run's stage errors is red.
+    recent = [r for r in runs if r.get("kind") != "overnight"][-1:] or runs[-1:]
+    claude_errs = [e for r in recent for st in (r.get("stages") or {}).values() for e in (st.get("errors") or [])
+                   if "claude -p failed" in str(e)]
+    if claude_errs:
+        def _bad(r):
+            return any("claude -p failed" in str(e) for st in (r.get("stages") or {}).values() for e in (st.get("errors") or []))
+        first = {}
+        for r in reversed([x for x in runs if x.get("kind") != "overnight"]):   # the current streak of failing editions
+            if _bad(r):
+                first = r
+            else:
+                break
+        why = re.sub(r"^.*claude -p failed \(\d+\): ", "", str(claude_errs[0]))[:90]
+        tiles.append(tile("Claude CLI", BAD, f"claude -p failing since {str(first.get('day', ''))[5:]}: {why}", "", "/runs",
+                          {"href": "/runs", "label": "Open Claude Code on the Mac and log in; check the usage limit"}))
+    else:
+        tiles.append(tile("Claude CLI", OK, "answering", "", "/runs"))
+
     # --- Clock: the Mac's zone vs schedule.timezone (Steven travelling, 11-11)
     try:
         from . import clock
@@ -226,7 +253,7 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
     elif warns:
         headline = f"All running; {len(warns)} to watch: " + ", ".join(t["name"] for t in warns)
     else:
-        headline = f"All well as of {now:%H:%M}"
+        headline = f"All well as of {mac_now:%H:%M}"
     return {"tiles": tiles, "problems": len(problems), "warnings": len(warns), "headline": headline,
             "at": now.isoformat(timespec="seconds")}
 

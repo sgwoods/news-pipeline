@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 
-PUSH_TIMEOUT = 20 * 60        # a push that is still going after this (slow uplink, hung DNS) is cut and retried (11-18)
+PUSH_TIMEOUT = 35 * 60        # a push still going after this is cut and retried (11-18); legitimate pushes took 12-15 min on hotel Wi-Fi (11-19/20)
 
 
 def _run(args, cwd=None, check=True, timeout=None):

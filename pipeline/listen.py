@@ -232,8 +232,8 @@ def names_check(spoken: str, heard: str, table: dict | None = None) -> list:
             continue
         toks = _words(w)
         heard_as = repl.get(toks[0], "") if toks else ""
-        if not heard_as or len(heard_as.split()) > 3 or real.lower() in seen or w.startswith(("I'", "I’")):
-            continue
+        if not heard_as or len(heard_as.split()) > 3 or real.lower() in seen or w.startswith(("I'", "I’", "AI-")):
+            continue                                           # "AI-driven" etc.: the voice says AI fine; alignment noise
         ratio = difflib.SequenceMatcher(None, norm(real), norm(heard_as)).ratio()
         split_acronym = _ACRONYM.match(real) and " " in heard_as         # "a md": the letters were not said as a unit
         if ratio >= 0.9 and not split_acronym:                 # the same sound, spelled Whisper's way (Clearlake / clear lake)

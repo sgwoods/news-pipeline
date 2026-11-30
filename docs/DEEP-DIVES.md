@@ -65,6 +65,13 @@ at inference time), a change in the trajectory of the field, or a story that has
   "<day> · Deep dive · <title> (draft)" with a nudge and an email. Two boxes at the end: **Steven's take** (read
   verbatim after the episode) and **Notes for the editor** (what to change). At 05:00 the take goes in and notes make
   the writer revise the draft, which is checked again; then it is voiced and shipped. Only the two boxes are read.
+- **The draft email mirrors the takes email** (v0.2.63, Steven 11-20): the evening email carries the whole draft
+  section by section, then two slots — **D** (your take, read after the episode) and **N** (notes for the editor) —
+  with "Add" buttons that open a reply with the slot filled in, the same one-page form as the morning takes
+  (`action=review&d=<day>`), and the Google Doc link. The 05:00 run reads all three (reply thread, form, the Doc's two
+  sections); the latest words win per slot, notes are joined. The Doc stays the route for the car: open it and talk
+  it through with Claude, which writes into the two sections. The mail script's `takes` action accepts D and N
+  (deploy it after the release: Queue → deploy-mailer).
 - **Takes edited in the Doc** (v0.2.25): after publication, a changed take in the deep-dive Doc re-records the deep
   dive and re-publishes its episode within 20 minutes; no email is re-sent.
 - **Readers suggest topics** (v0.2.29): a link in the email and on every deep-dive page; suggestions enter the queue
