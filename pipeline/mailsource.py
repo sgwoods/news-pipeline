@@ -173,7 +173,7 @@ def auto_add(root: Path, addr: str, display: str, subject: str, day: str, cfg_m:
     AUTO-ADDED with scrutiny on until Steven reviews it. Returns the new entry, or None (not eligible / known)."""
     import yaml
     a = (addr or "").lower().strip()
-    if not auto_ok(a, cfg_m) or match_sender(a, load_newsletters(root), subject) is not None:
+    if not auto_ok(a, cfg_m) or match_sender(a, load_newsletters(root), subject, display) is not None:
         return None
     rows = _load_auto(root)
     known = load_newsletters(root)
@@ -239,14 +239,17 @@ def load_newsletters(root: Path) -> list:
                     "web": str(r.get("web") or ""), "tier": str(r.get("tier") or "follow"),
                     "scrutiny": bool(r.get("scrutiny")), "flags": [str(x) for x in (r.get("flags") or [])],
                     "bias": " ".join(str(r.get("bias") or "").split()), "note": str(r.get("note") or ""),
-                    "subject": str(r.get("subject") or ""), "added": str(r.get("added") or ""),
+                    "subject": str(r.get("subject") or ""), "sender_name": str(r.get("sender_name") or ""),
+                    "added": str(r.get("added") or ""),
                     "backup": bool(r.get("backup")), "every_days": int(r.get("every_days") or 0)})
     return out
 
 
-def match_sender(addr: str, newsletters: list, subject: str = ""):
+def match_sender(addr: str, newsletters: list, subject: str = "", name: str = ""):
     """The entry for this sender; when several entries share a sender (TLDR's editions), the optional
-    `subject` regex picks one. A sender listed only with subject patterns that all miss -> "skip"."""
+    `subject` regex (on the Subject) or `sender_name` regex (on the From display name, e.g. "TLDR AI" in
+    "TLDR AI <dan@tldrnewsletter.com>"; 2026-12-12, after TLDR dropped the "TLDR" subject prefix) picks one: either
+    may. A sender listed only with patterns that all miss -> "skip"."""
     a = (addr or "").lower()
     dom = a.split("@")[-1]
     hit = []
@@ -258,10 +261,11 @@ def match_sender(addr: str, newsletters: list, subject: str = ""):
     if not hit:
         return None
     for n in hit:
-        if n.get("subject") and re.search(n["subject"], subject or "", re.I):
+        if ((n.get("subject") and re.search(n["subject"], subject or "", re.I))
+                or (n.get("sender_name") and re.search(n["sender_name"], (name or "").strip(), re.I))):
             return n
     for n in hit:
-        if not n.get("subject"):
+        if not n.get("subject") and not n.get("sender_name"):
             return n
     return "skip"
 
@@ -341,7 +345,7 @@ def parse_message(raw: bytes, newsletters: list, cfg_m: dict, run_id: str, now: 
     msg = email.message_from_bytes(raw)
     from_name, from_addr = email.utils.parseaddr(_hdr(msg, "From"))
     subject = _hdr(msg, "Subject").strip()
-    n = match_sender(from_addr, newsletters, subject)
+    n = match_sender(from_addr, newsletters, subject, from_name)
     if n == "skip":                                   # a listed sender's other edition (e.g. TLDR Web Dev)
         return None
     mid = (msg.get("Message-ID") or "").strip()
@@ -396,7 +400,7 @@ def parse_message(raw: bytes, newsletters: list, cfg_m: dict, run_id: str, now: 
             mm = re.search(r"From:[^\n]*?\[mailto:([^\]\s]+)\]", body0)
             orig_addr = mm.group(1).lower() if mm else ""
             orig = re.sub(r"\s*\[mailto:[^\]]*\]", "", orig).strip(" '\"*")
-        known = bool(orig_addr) and match_sender(orig_addr, newsletters, subject) not in (None, "skip")
+        known = bool(orig_addr) and match_sender(orig_addr, newsletters, subject, orig) not in (None, "skip")
         orig_dom = orig_addr.split("@", 1)[1] if "@" in orig_addr else ""
         internal = _internal_domain(orig_dom)
         restricted = bool(RESTRICTED_RE.search(body))
@@ -466,7 +470,8 @@ def connect(cfg: dict, purpose: str = "newsletters"):
     if not pw:
         raise MailError("GMAIL_APP_PASSWORD is not set (Keychain or .env; see docs/NEWSLETTERS.md)")
     try:
-        box = imaplib.IMAP4_SSL(m["host"])
+        # 12-08: a fetch hung 13 hours on a dead IMAP socket (laptop offline mid-read) and blocked every later slot
+        box = imaplib.IMAP4_SSL(m["host"], timeout=float(m.get("timeout_seconds", 120)))
         box.login(m["account"], pw)
     except Exception as e:  # noqa: BLE001
         raise MailError(f"Gmail IMAP login failed for {m['account']}: {type(e).__name__}"[:300]) from e

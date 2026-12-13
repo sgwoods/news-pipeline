@@ -59,6 +59,33 @@ KINDS = {
                "Until it answers, the run still ships, but with mechanical selection, no editorial, no deep dive.",
                ['On the Mac: open Terminal, run `claude /login`, sign in, then `claude -p "say ok"` to confirm',
                 'the Home status board shows a red "Claude CLI" tile until the next run succeeds']),
+    "claude-run": ("Today's edition is being written without Claude",
+                   "At the start of the run headless Claude Code (`claude -p`) did not answer, and still did not after "
+                   "the wait (details below). The run goes on with the local model: mechanical selection, no editorial, "
+                   "no deep dive, and no podcast if the script has no story sections.",
+                   ['On the Mac: open Terminal, run `claude /login`, sign in, then `claude -p "say ok"` to confirm',
+                    'then tell Claude in the chat "remaster today" (or queue `remaster` for the day on the Queue page): '
+                    'the episode is rebuilt from the written edition and the podcast published',
+                    'the Home status board shows a red "Claude CLI" tile until a run succeeds']),
+    "network": ("The Mac had no network this morning: today's edition was built from the archive",
+                "DNS did not answer when the 05:00 run started, nor at any check up to the wait deadline (details "
+                "below), so there was no live fetch: the edition is written from what the overnight runs had already "
+                "archived. Nothing about this appears in the edition, the email, the site or the podcast.",
+                ['Check the Mac\'s Wi-Fi or network connection (and the router)',
+                 'once it is back, nothing else to do: the publish and email retry on the next scheduled run; '
+                 'or tell Claude in the chat "rebuild today\'s edition" for a fresh fetch and rebuild',
+                 'source health leaves outage runs out, so no source is marked failing because of it']),
+    "episode": ("No podcast today: the script had no stories to read",
+                "The spoken script kept no story section (the sections were lost to model errors, details below), so "
+                "the run published the written edition without an episode rather than a 40-second shell.",
+                ['Check the Claude CLI tile on the Home status board; if it is red, run `claude /login` on the Mac',
+                 'then queue `remaster` for the day on the Queue page (or tell Claude "remaster today"): the episode '
+                 'is written from the edition and published as usual']),
+    "deepdive": ("No deep dive today",
+                 "The edition is out but no deep dive was published for the day (details below). The topic that was "
+                 "meant to air is back at the top of Up next for tomorrow.",
+                 ['Nothing to do unless the Claude CLI tile is red (then `claude /login` on the Mac)',
+                  'or tell Claude in the chat "publish today\'s deep dive" to write and voice it now']),
     "morning": ("The morning rebuild failed; the 05:00 edition stands",
                 "The 08:00 check found news that would change the lead and tried to rebuild the edition before the "
                 "cutoff, but the rebuild failed. The edition written at 05:00 goes out as planned (details below).",

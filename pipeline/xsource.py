@@ -3,7 +3,10 @@
 x.yaml lists the accounts and the mirror instances. An instance is a Nitter-style base URL ({instance}/{handle}/rss)
 or a template with {handle}, e.g. the local xsukax-X-RSS-Generator on Steven's Mac (2026-10-30):
 "http://127.0.0.1:8787/?x={handle}&l=20". `lists:` in x.yaml adds the members of Steven's X lists (as read into
-data/state/x-lists.json) as accounts of tier "list"; `delay_seconds` spaces the requests. Each run: pick the first instance whose RSS answers
+data/state/x-lists.json) as accounts of tier "list"; `delay_seconds` spaces the requests. `skip:` names handles that
+are never fetched (nor sent to the weekly digest), whether they come from `accounts:` or from a list: plain handles or
+{handle, note} dicts, case-insensitive, "@" optional, e.g. an account X reports gone (404) or one that shows no posts
+to a logged-out reader (2026-12-12). Each run: pick the first instance whose RSS answers
 for the first account, then read every account through it; record which instance worked in
 data/state/x-health.json (shown on the Sources page). When no instance works the run notes it and
 moves on; the weekly Claude X digest (record.py style) is the fallback for the SCRUTINY voices.
@@ -24,13 +27,14 @@ def load_x(root: Path) -> dict:
     import yaml
     p = root / "x.yaml"
     d = (yaml.safe_load(p.read_text("utf-8")) if p.exists() else None) or {}
+    skip = skipped(d)
     accts = []
     for a in d.get("accounts") or []:
-        if isinstance(a, dict) and a.get("handle"):
+        if isinstance(a, dict) and a.get("handle") and str(a["handle"]).lstrip("@").lower() not in skip:
             accts.append({"handle": str(a["handle"]).lstrip("@"), "name": str(a.get("name") or a["handle"]),
                           "tier": str(a.get("tier") or "follow"), "flags": [str(x) for x in (a.get("flags") or [])],
                           "why": " ".join(str(a.get("why") or "").split())})
-    have = {a["handle"].lower() for a in accts}
+    have = {a["handle"].lower() for a in accts} | skip
     want = [str(n) for n in (d.get("lists") or [])]
     for lst in lists(root):                      # members of the lists Steven named, after his own accounts
         if lst.get("name") not in want:
@@ -44,7 +48,18 @@ def load_x(root: Path) -> dict:
                           "why": f"Member of Steven's X list \"{lst['name']}\"." + (f" {m['bio']}" if m.get("bio") else "")})
     cap = int(d.get("max_accounts") or 120)
     return {"instances": [str(x).rstrip("/") for x in (d.get("instances") or [])], "accounts": accts[:cap],
-            "delay": float(d.get("delay_seconds") or 0)}
+            "delay": float(d.get("delay_seconds") or 0), "skip": sorted(skip)}
+
+
+def skipped(d: dict) -> set:
+    """Lower-cased handles from x.yaml `skip:` (strings or {handle, note} dicts, "@" optional)."""
+    out = set()
+    for s in d.get("skip") or []:
+        h = s.get("handle") if isinstance(s, dict) else s
+        h = str(h or "").strip().lstrip("@").lower()
+        if h:
+            out.add(h)
+    return out
 
 
 def feed_url(instance: str, handle: str) -> str:

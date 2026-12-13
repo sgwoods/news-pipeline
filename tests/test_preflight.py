@@ -61,3 +61,46 @@ class Preflight(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EditorCheck(unittest.TestCase):
+    """12-01: the run says so (notification, email, run record) when it has to write without Claude."""
+
+    class _CC:
+        cmd = "claude"
+        def __init__(self, ok):
+            self.ok = ok
+            self.waited = []
+        def wait_until_answering(self, minutes, every, log=None):
+            self.waited.append((minutes, every))
+            return {"ok": self.ok, "detail": "ok" if self.ok else "OAuth session expired and could not be refreshed", "ms": 3}
+
+    def _run(self):
+        return mock.Mock(record={"stages": {}}, day="2026-12-02", log=mock.Mock())
+
+    def test_down_after_the_wait_is_recorded_and_alerted(self):
+        cc, r = self._CC(False), self._run()
+        cfg = {"llm": {"claude_code": {"wait_minutes": 30, "retry_every_minutes": 5}}}
+        with mock.patch("shutil.which", lambda c: "/usr/local/bin/claude"), \
+                mock.patch("run._notify") as notify, mock.patch("run._alert") as alert:
+            run._editor_check(r, cfg, {"critique": cc, "select": cc})
+        self.assertEqual(cc.waited, [(30.0, 5.0)])
+        self.assertEqual(r.record["editor"]["status"], "down")
+        self.assertIn("OAuth", r.record["editor"]["detail"])
+        notify.assert_called_once()
+        alert.assert_called_once_with(cfg, "claude-run", day="2026-12-02", detail=mock.ANY)
+
+    def test_answering_is_quiet(self):
+        cc, r = self._CC(True), self._run()
+        with mock.patch("shutil.which", lambda c: "/usr/local/bin/claude"), \
+                mock.patch("run._notify") as notify, mock.patch("run._alert") as alert:
+            run._editor_check(r, {}, {"critique": cc})
+        self.assertEqual(r.record["editor"]["status"], "ok")
+        notify.assert_not_called(); alert.assert_not_called()
+
+    def test_no_claude_backend_or_binary_means_no_check(self):
+        r = self._run()
+        run._editor_check(r, {}, {"critique": object()})
+        with mock.patch("shutil.which", lambda c: None):
+            run._editor_check(r, {}, {"critique": self._CC(False)})
+        self.assertNotIn("editor", r.record)

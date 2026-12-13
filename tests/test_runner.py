@@ -264,3 +264,18 @@ class Presence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnqueueSameSecond(unittest.TestCase):
+    def test_second_job_in_the_same_second_is_not_overwritten(self):
+        root = Path(tempfile.mkdtemp())
+        with mock.patch("pipeline.runner.dt") as fake:
+            fake.datetime.now.return_value = dt.datetime(2026, 12, 1, 8, 52, 12)
+            a = runner.enqueue(root, "remaster", {"day": "2026-11-22", "note": "re-voice"}, chat_approval="Steven, yes")
+            b = runner.enqueue(root, "remaster", {"day": "2026-11-23", "note": "re-voice"}, chat_approval="Steven, yes")
+            c = runner.enqueue(root, "remaster", {"day": "2026-11-24", "note": "re-voice"}, chat_approval="Steven, yes")
+        self.assertEqual([a.stem, b.stem, c.stem], ["20261201-085212-remaster", "20261201-085212-remaster-2",
+                                                    "20261201-085212-remaster-3"])
+        days = sorted(json.loads(f.read_text())["args"]["day"] for f in runner.qdir(root, "pending").glob("*.json"))
+        self.assertEqual(days, ["2026-11-22", "2026-11-23", "2026-11-24"])
+        self.assertEqual(json.loads(b.read_text())["id"], "20261201-085212-remaster-2")

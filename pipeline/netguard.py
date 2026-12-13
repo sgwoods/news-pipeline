@@ -12,6 +12,12 @@ class BlockedURL(RuntimeError):
     pass
 
 
+class DNSError(ConnectionError):
+    """The host name did not resolve at all (12-01 → 12-08: the Mac had no DNS). A network failure, not a blocked
+    address: the request is refused all the same, but it is reported as what it is, so an outage morning is not
+    read as 80 sources pointing at private addresses (pipeline/netcheck.py)."""
+
+
 _BAD_SUFFIX = (".local", ".lan", ".internal", ".home", ".localhost", ".arpa")
 
 
@@ -25,11 +31,14 @@ def _host_ok(host: str) -> bool:
     if hit and time.monotonic() - hit[1] < 60:
         return hit[0]
     ok = _host_ok_now(host)
+    if ok is None:                         # no answer from DNS: refused, but not cached (the network comes back)
+        return False
     _CACHE[host] = (ok, time.monotonic())
     return ok
 
 
-def _host_ok_now(host: str) -> bool:
+def _host_ok_now(host: str):
+    """True: public. False: private, loopback, link-local or a local name. None: the name did not resolve."""
     host = (host or "").strip("[]").lower()
     if not host or host == "localhost" or host.endswith(_BAD_SUFFIX):
         return False
@@ -41,7 +50,7 @@ def _host_ok_now(host: str) -> bool:
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
-        return False
+        return None
     return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
 
 
@@ -50,9 +59,30 @@ def is_public_url(url: str) -> bool:
     return u.scheme in ("http", "https") and _host_ok(u.hostname or "")
 
 
+def _unresolvable(host: str) -> bool:
+    """A name (not an address literal, not a local name) that DNS gives no answer for right now."""
+    host = (host or "").strip("[]").lower()
+    if not host or host == "localhost" or host.endswith(_BAD_SUFFIX):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    try:
+        socket.getaddrinfo(host, None)
+        return False
+    except OSError:
+        return True
+
+
 def check(url: str) -> None:
+    """Raise BlockedURL for a non-public target; DNSError when the name does not resolve (still refused)."""
     if not is_public_url(url):
-        raise BlockedURL(f"blocked non-public URL: {urlparse(url or '').hostname or url!r}")
+        u = urlparse(url or "")
+        if u.scheme in ("http", "https") and _unresolvable(u.hostname or ""):
+            raise DNSError(f"DNS lookup failed for {u.hostname!r} (network down?)")
+        raise BlockedURL(f"blocked non-public URL: {u.hostname or url!r}")
 
 
 def hook(request) -> None:

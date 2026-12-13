@@ -100,7 +100,8 @@ class Archive:
             json.dumps(state, ensure_ascii=False, indent=1, sort_keys=True), "utf-8")
 
     # ---- git ----
-    def git_commit(self, message: str, paths=("data", "briefings", "sources.yaml")) -> str:
+    def git_commit(self, message: str, paths=("data", "briefings", "sources.yaml", "pronunciations.yaml")) -> str:
+        # pronunciations.yaml: live content edited in production (dashboard, operator), committed with the run (2026-12-12)
         def git(*args):
             return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True)
         from .env import staging

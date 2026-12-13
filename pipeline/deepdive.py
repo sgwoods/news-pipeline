@@ -62,6 +62,53 @@ def fcfg(cfg: dict) -> dict:
             "sceptic_name": "Michael", "sceptic_voice": "am_michael", **(dcfg(cfg).get("flagship") or {})}
 
 
+def icfg(cfg: dict) -> dict:
+    """Sceptic interjections in the daily dive (Steven, 2026-12-10: the Saturday two-voice format, in small doses):
+    in the listed sections the briefing's host breaks in two or three times with the question a careful listener
+    would ask, and the dive's host answers. Same voices, same checks as the flagship."""
+    return {"enabled": True, "sections": ["evidence", "readings"], "turns": "two or three",
+            **(dcfg(cfg).get("interjections") or {})}
+
+
+INTERJECTIONS = (
+    "\nInterjections: in the sections {sections}, write a short exchange instead of one passage. {sceptic}, the "
+    "briefing's host, breaks in {turns} times with the question a careful listener would ask: he asks for the evidence, "
+    "names what is self-reported, presses on the weakest step; {host} answers and carries the section. He is fair, "
+    "not contrarian for its own sake, and concedes when the evidence holds. One to four sentences per turn; "
+    "speakers may use each other's names now and then. Return those sections as \"turns\" "
+    "([{{\"section\": \"evidence\", \"speaker\": \"host\", \"text\": \"...\"}}, {{\"section\": \"evidence\", "
+    "\"speaker\": \"sceptic\", \"text\": \"...\"}}, ...]) and leave them out of \"sections\"; every other section "
+    "stays a single passage by {host}.\n")
+
+
+def interjection_text(cfg: dict) -> str:
+    """The prompt block for the daily dive, or "" when interjections are off."""
+    ic, f = icfg(cfg), fcfg(cfg)
+    secs = [s for s in ic.get("sections") or [] if s in SECTIONS]
+    if not ic.get("enabled") or not secs:
+        return ""
+    return INTERJECTIONS.format(sections=" and ".join(f'"{s}"' for s in secs), sceptic=f["sceptic_name"],
+                                host=f["host_name"], turns=ic.get("turns", "two or three"))
+
+
+def with_turns(sections: list, turns: list, allowed: list) -> list:
+    """Daily dive: replace each allowed section that came back as turns ("evidence" -> "evidence~host",
+    "evidence~sceptic", ...); a section with no turns keeps its passage. Section order is kept."""
+    by_sec = {}
+    for t in turns or []:
+        if isinstance(t, dict) and t.get("section") in allowed and t.get("speaker") in ("host", "sceptic") \
+                and str(t.get("text", "")).strip():
+            by_sec.setdefault(t["section"], []).append((f"{t['section']}~{t['speaker']}", str(t["text"]).strip()))
+    have = {s for s, _ in sections}
+    out = []
+    for sid in SECTIONS:
+        if sid in by_sec and len(by_sec[sid]) >= 2 and any(n.endswith("~sceptic") for n, _ in by_sec[sid]):
+            out.extend(by_sec[sid])
+        elif sid in have:
+            out.append(next(x for x in sections if x[0] == sid))
+    return out
+
+
 def is_flagship(cfg: dict, day: str) -> bool:
     f = fcfg(cfg)
     return bool(f["enabled"]) and dt.date.fromisoformat(day).weekday() == int(f["weekday"])
@@ -562,6 +609,25 @@ def ensure_next(root: Path, log=print) -> dict | None:
     return it
 
 
+def requeue_stranded(root: Path, before: str, log=print) -> list:
+    """Topics marked scheduled for a day that came and went with no deep dive written go back to the TOP of Up next,
+    oldest first (11-22 → 11-30: nine topics sat as "scheduled" for past days, invisible to the queue). -> topics."""
+    days = {r.get("day") for r in records(root) if r.get("status") in ("written", "published")}
+    items = load_queue(root)
+    lost = sorted([x for x in items if x["status"] == "scheduled" and (x.get("for_day") or "") < before
+                   and x.get("for_day") not in days], key=lambda x: x.get("for_day", ""))
+    if not lost:
+        return []
+    rest = sorted([x for x in items if x["status"] == "queued"], key=lambda x: x.get("order", 0))
+    for n, x in enumerate(lost + rest, 1):
+        x["status"], x["order"] = "queued", n
+        x["status_at"] = dt.datetime.now().isoformat(timespec="seconds")
+    save_queue(root, items)
+    log(f"Deep dive: {len(lost)} topic(s) scheduled for a day that had none, back at the top of Up next: "
+        + "; ".join(x["topic"][:50] for x in lost))
+    return [x["topic"] for x in lost]
+
+
 def plan_today(root: Path, cfg: dict, day: str, llm=None, log=print) -> dict | None:
     """Refresh suggestions, then choose today's deep dive: Steven's queue first, else today's best suggestion
     (within the weekly cap). The choice is marked 'scheduled' for DAY -> the queue item, or None."""
@@ -592,6 +658,7 @@ def plan_ahead(root: Path, cfg: dict, target: str, llm=None, log=print) -> dict 
     already = scheduled_for(root, target)
     if already:
         return already
+    requeue_stranded(root, target, log)
     today = dt.date.today().isoformat()
     try:
         res = suggest(root, cfg, today, llm, log)
@@ -817,6 +884,7 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
               .replace("{{angle}}", angle_for(pick) + (f" Look up: {hints}." if hints else ""))
               .replace("{{minutes}}", str(fc["minutes"])).replace("{{host}}", fc["host_name"])
               .replace("{{sceptic}}", fc["sceptic_name"])
+              .replace("{{interjections}}", "" if flag or EDITION == "special" else interjection_text(cfg))
               .replace("{{material}}", mat or "(no archived text)"))
     llm_write = llm_write or _backend(cfg, bool(c["web"]))
     out = stages._ask(llm_write, system, user, 9000)
@@ -827,6 +895,8 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
                  and t.get("speaker") in ("host", "sceptic") and str(t.get("text", "")).strip()]
         turns.sort(key=lambda t: SECTIONS.index(t["section"]))          # stable: keeps the order within a section
         sections = [(f"{t['section']}~{t['speaker']}", str(t["text"])) for t in turns]
+    elif EDITION != "special" and interjection_text(cfg):        # daily dive with the sceptic's interjections (12-10)
+        sections = with_turns(sections, out.get("turns") or [], [x for x in icfg(cfg)["sections"] if x in SECTIONS])
 
     # 3 check
     srcs = [dict(s) for s in out.get("sources") or [] if isinstance(s, dict) and str(s.get("url", "")).startswith("http")][:12]
@@ -893,6 +963,9 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     if tk:
         rec["take"] = True
     first = flagship_opener(day, title, cfg) if flag else opener(day, title, cfg.get("audio") or {})
+    if not flag and any(n.endswith("~sceptic") for n, _ in sections):   # the listener is told who breaks in
+        first = first.rstrip() + f" {fc['sceptic_name']} stays on to test the evidence."
+        rec["interjections"] = sum(1 for n, _ in sections if n.endswith("~sceptic"))
     parts = [("Opener", first)] + sections + ([tk] if tk else []) + [("Outro", outro())]
     if flag:
         rec["format"] = "flagship"

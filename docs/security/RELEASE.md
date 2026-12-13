@@ -19,7 +19,7 @@ fails, the outbound step is skipped, the briefing still exists locally, and a ma
 4. **Outputs**: privacy scan of the last three editions (written, spoken, deep dives).
 5. **Approval**: if a security-sensitive file changed (since 2026-10-18 H4: every code file, prompt, template, the Apps
    Script, every test, `.gitignore`, `config.yaml`, `author*.md`, `newsletters.yaml`, `conflicts.yaml`,
-   `source_profiles.yaml`, `pronunciations.yaml`), a human records that they reviewed it:
+   `source_profiles.yaml`), a human records that they reviewed it:
    `./np release-check approve "reviewed: <what changed and why it is safe>"` (stored in
    `docs/security/approvals.json`, committed).
 6. `live` (on the Mac): the installed Claude CLI supports the isolation flags.
@@ -99,8 +99,11 @@ step is blocked (the morning briefing is still produced locally).
 On 2026-11-01 a house-views edit was committed straight to production the evening before; the morning run built
 the edition but the gate held the publish, the email and the backup until the change was approved. Since then:
 - Every security-sensitive file (the `SENSITIVE` list in pipeline/release.py: code, tests, config.yaml, owner.yaml,
-  author.md, house_views.md, newsletters.yaml, conflicts.yaml, source_profiles.yaml, pronunciations.yaml) changes on
-  dev and reaches production in a release, with Steven's approval. That includes Claude's edits.
+  author.md, house_views.md, newsletters.yaml, conflicts.yaml, source_profiles.yaml) changes on dev and reaches
+  production in a release, with Steven's approval. That includes Claude's edits.
+- `pronunciations.yaml` left the list on 2026-12-12: it is live content, edited in production from the dashboard and
+  by the operator, checked by `./np pronounce lint` and the listen check, and committed with the run's archive commit.
+  A wrong entry changes only how a word is spoken.
 - The pre-commit hook refuses a commit on production's `main` that touches one of them, unless the release tool
   makes it (`NP_RELEASE=1`).
 - The run queue checks every pass for protected files that no longer match the last approval (uncommitted edits

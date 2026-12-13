@@ -31,9 +31,11 @@ CODE = ["pipeline/**/*.py", "pipeline/prompts/*.md", "dashboard/**/*.py", "dashb
 # Everything that runs or steers the models needs a person's approval (security review 2026-10-18, H4: the
 # hand-picked list had drifted; run.py and the privacy check itself could change unapproved). Files the dashboard
 # edits day to day (watchlist.yaml, sources.yaml, profiles/*.yaml) stay out, or every click would need approval.
+# pronunciations.yaml is not here (2026-12-12): it is live content, edited in production from the dashboard
+# (speech.add_pronunciation) and by the operator, checked by `./np pronounce lint` and the listen check, and committed
+# with the run's archive commit. A wrong entry changes only how a word is spoken.
 SENSITIVE = CODE + ["tests/**/*.py", ".gitignore", "config.yaml", "owner.yaml", "author.md", "author-private.md",
-                    "newsletters.yaml", "conflicts.yaml", "source_profiles.yaml", "pronunciations.yaml",
-                    "house_views.md"]
+                    "newsletters.yaml", "conflicts.yaml", "source_profiles.yaml", "house_views.md"]
 SECRET_PATTERNS = [
     (r"xox[abpr]-\d{6,}-[A-Za-z0-9-]{10,}", "Slack token"),
     (r"sk-ant-[A-Za-z0-9_-]{20,}", "Anthropic key"),

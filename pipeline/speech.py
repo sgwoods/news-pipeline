@@ -247,8 +247,8 @@ def lint(text: str, table: dict | None = None) -> list:
 
 
 def add_pronunciation(root: Path, word: str, said: str, note: str = "") -> str:
-    """Append `word: said` to pronunciations.yaml (a guarded file: the change waits for Steven's approve before the
-    next publish). From the dashboard's Quality page (11-14). -> the line written."""
+    """Append `word: said` to pronunciations.yaml (live content since 0.2.64: it applies from the next voicing and is
+    committed with the run's archive commit). From the dashboard's Quality page (11-14). -> the line written."""
     import re
     word, said = word.strip(), said.strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .'’&-]{0,40}", word) or not said or len(said) > 80 or "\n" in said:

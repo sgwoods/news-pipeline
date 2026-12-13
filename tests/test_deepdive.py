@@ -163,3 +163,70 @@ class Reorder(unittest.TestCase):
         self.assertEqual(deepdive.queued(root)[-1]["id"], a["id"])
         deepdive.move_to(root, a["id"], 2)
         self.assertEqual([x["id"] for x in deepdive.queued(root)], [c["id"], a["id"], b["id"]])
+
+
+class Stranded(unittest.TestCase):
+    """12-01: nine topics sat as "scheduled" for 11-22 → 11-30 after Claude failed to write them; Up next ignored them."""
+
+    def test_scheduled_for_a_day_that_had_no_dive_goes_back_to_the_top(self):
+        root = Path(tempfile.mkdtemp())
+        a = deepdive.add_manual(root, "Alpha topic one")
+        b = deepdive.add_manual(root, "Beta topic two")
+        c = deepdive.add_manual(root, "Gamma topic three")
+        d = deepdive.add_manual(root, "Delta topic four")
+        deepdive.set_status(root, b["id"], "scheduled", for_day="2026-11-24")
+        deepdive.set_status(root, a["id"], "scheduled", for_day="2026-11-23")
+        deepdive.set_status(root, c["id"], "scheduled", for_day="2026-11-21")   # this one was written: stays done-ish
+        (root / deepdive.LOG).write_text(json.dumps({"day": "2026-11-21", "status": "published", "title": "Gamma"}) + "\n")
+        back = deepdive.requeue_stranded(root, "2026-12-02", log=lambda *_: None)
+        self.assertEqual(back, ["Alpha topic one", "Beta topic two"])             # oldest first, ahead of Delta
+        self.assertEqual([x["topic"] for x in deepdive.queued(root)], ["Alpha topic one", "Beta topic two", "Delta topic four"])
+        self.assertEqual(next(x for x in deepdive.load_queue(root) if x["id"] == c["id"])["status"], "scheduled")
+        self.assertEqual(deepdive.requeue_stranded(root, "2026-12-02", log=lambda *_: None), [])   # idempotent
+
+
+class Interjections(DeepDive):
+    """12-10: the sceptic breaks into the daily dive's evidence section; everything else stays one voice."""
+
+    def test_turns_replace_the_evidence_section_and_the_opener_says_so(self):
+        out = dict(WRITE)
+        out["sections"] = [x for x in WRITE["sections"] if x["id"] != "evidence"]
+        out["turns"] = [{"section": "evidence", "speaker": "host", "text": "The lab calls it \"a genuine first\" in its post."},
+                        {"section": "evidence", "speaker": "sceptic", "text": "Who has checked the proof, Bella?"},
+                        {"section": "evidence", "speaker": "host", "text": "Nobody yet. Referees have not reported."}]
+        pick = Fake({"candidates": [{"topic": "AI proofs", "kind": "breakthrough", "why_today": "OpenAI claim", "angle": "a",
+                                     "story_numbers": [1], "strength": 5}], "best": 0})
+        w = Fake(out)
+        cfg = {**self.cfg, "audio": {"deepdive_host": "Bella", "host_name": "Michael"}}
+        r = deepdive.run(self.root, cfg, "2026-10-14", log=lambda *a: None, llm_pick=pick, llm_write=w, tts=False)
+        self.assertEqual(r["status"], "written", r)
+        self.assertEqual(r.get("interjections"), 1)
+        self.assertIn("Michael, the briefing's host, breaks in two or three times", w.prompts[0])
+        parts = json.loads((self.root / deepdive.DIR / "2026-10-14.parts.json").read_text())["parts"]
+        names = [n for n, _ in parts]
+        self.assertIn("evidence~sceptic", names)
+        self.assertIn("evidence~host", names)
+        self.assertNotIn("evidence", names)
+        self.assertIn("plainly", names)                                   # untouched sections keep one voice
+        self.assertIn("Michael stays on to test the evidence.", parts[0][1])
+        self.assertIn("**Michael:** Who has checked the proof", deepdive.written_md(self.root, "2026-10-14", cfg))
+
+    def test_off_means_no_prompt_block_and_no_turns(self):
+        cfg = {**self.cfg, "deepdive": {**self.cfg["deepdive"], "interjections": {"enabled": False}}}
+        self.assertEqual(deepdive.interjection_text(cfg), "")
+        out = dict(WRITE); out["turns"] = [{"section": "evidence", "speaker": "sceptic", "text": "x"}]
+        pick = Fake({"candidates": [{"topic": "AI proofs", "kind": "breakthrough", "why_today": "c", "angle": "a",
+                                     "story_numbers": [1], "strength": 5}], "best": 0})
+        w = Fake(out)
+        r = deepdive.run(self.root, cfg, "2026-10-14", log=lambda *a: None, llm_pick=pick, llm_write=w, tts=False)
+        names = [n for n, _ in json.loads((self.root / deepdive.DIR / "2026-10-14.parts.json").read_text())["parts"]]
+        self.assertIn("evidence", names); self.assertNotIn("evidence~sceptic", names)
+        self.assertNotIn("breaks in", w.prompts[0])
+
+    def test_with_turns_keeps_a_passage_when_the_turns_are_thin(self):
+        secs = [("why_today", "a"), ("evidence", "b"), ("readings", "c")]
+        turns = [{"section": "evidence", "speaker": "host", "text": "only the host"},
+                 {"section": "readings", "speaker": "host", "text": "r1"}, {"section": "readings", "speaker": "sceptic", "text": "r2"},
+                 {"section": "so_what", "speaker": "sceptic", "text": "not allowed"}]
+        out = deepdive.with_turns(secs, turns, ["evidence", "readings"])
+        self.assertEqual([n for n, _ in out], ["why_today", "evidence", "readings~host", "readings~sceptic"])

@@ -274,10 +274,8 @@ def create_app(root: Path = ROOT) -> Flask:
             key = (r.get("person"), r.get("source_kind"))
             counts[key] += 1
             latest[key] = max(latest.get(key, ""), r.get("published", "") or r.get("first_seen", ""))
-        last_status = {}
-        for run in reversed(runs()):  # oldest → newest so newest wins
-            for s in run["stages"].get("fetch", {}).get("per_source", []):
-                last_status[(s["person"], s["url"])] = {**s, "run_id": run["run_id"]}
+        from pipeline import sourcehealth
+        last_status = sourcehealth.last_status(list(reversed(runs())))   # newest wins; outage runs left out (0.2.64)
         enriched = []
         for s in rows:
             st = last_status.get((s["person"], s["url"]), {})

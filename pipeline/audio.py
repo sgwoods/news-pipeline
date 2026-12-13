@@ -385,6 +385,25 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
     return out, version, errors
 
 
+STORY_SECTIONS = ("Cold open", "Intro", "Outro")   # everything else in a script is a story (or the quick hits)
+
+
+def episode_floor(md: str, parts: list, errors: list) -> str:
+    """Why this script must NOT be voiced, or "". A day with stories whose script kept no story section, or lost
+    sections to model errors and kept fewer than two, would publish a 40-second shell (11-22 → 11-30, eight days
+    unnoticed). The written edition still stands; `remaster DAY` fills the episode in later."""
+    stories = len(parse_briefing(md).get("stories") or [])
+    kept = [n for n, _ in parts if n not in STORY_SECTIONS]
+    lost = [e for e in errors if "left out of the episode" in e and ("LLMError" in e or "claude -p" in e)]
+    if not stories:
+        return ""
+    if not kept:
+        return f"episode floor: {stories} stories in the edition, no story section in the script ({len(lost)} lost to model errors)"
+    if lost and len(kept) < 2:
+        return f"episode floor: {len(kept)} story section kept, {len(lost)} lost to model errors"
+    return ""
+
+
 _SPELLED = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
                       r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
                       r"hundred|thousand)(?:[\s-]+(?:point|and|[a-z]+ty|one|two|three|four|five|six|seven|eight|nine))*"

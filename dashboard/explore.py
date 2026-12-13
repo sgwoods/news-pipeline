@@ -431,7 +431,7 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
 
     @app.route("/api/pronounce", methods=["POST"])
     def pronounce_add():
-        """Quality page: add or change a pronunciations.yaml entry (guarded file: Steven approves before the next publish)."""
+        """Quality page: add or change a pronunciations.yaml entry (live content since 0.2.64: used from the next voicing, committed by the run)."""
         check_post()
         from pipeline import speech
         word, said = (request.form.get("word") or "").strip(), (request.form.get("said") or "").strip()
@@ -439,8 +439,8 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
             line = speech.add_pronunciation(root, word, said, note=f"dashboard {dt.date.today().isoformat()}")
         except ValueError as e:
             return redirect(url_for("quality_page", msg=f"Not added: {e}"))
-        return redirect(url_for("quality_page", msg=f"Added to pronunciations.yaml: {line}. It takes effect after you approve "
-                                                     "the protected-file change (Home) — audition it first."))
+        return redirect(url_for("quality_page", msg=f"Added to pronunciations.yaml: {line}. It is used from the next voicing "
+                                                     "— audition it first."))
 
     @app.route("/api/say", methods=["POST"])
     def say_now():

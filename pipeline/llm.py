@@ -226,6 +226,20 @@ class ClaudeCode(Backend):
         detail = str(j.get("result") or (r.stderr or r.stdout)[:200]).strip()[:200]
         return {"ok": ok, "detail": detail, "ms": int((time.monotonic() - t0) * 1000)}
 
+    def wait_until_answering(self, minutes: float = 60, every: float = 10, log=None, sleep=None) -> dict:
+        """Probe until `claude -p` answers or MINUTES pass (12-01: a run should wait for a usage window or a login
+        rather than ship a shell edition at once). -> the last probe result."""
+        import time
+        log = log or (lambda *_: None)
+        sleep = sleep or time.sleep
+        deadline = time.monotonic() + max(0.0, float(minutes)) * 60
+        r = self.probe()
+        while not r["ok"] and time.monotonic() < deadline:
+            log(f"claude -p not answering ({r['detail'][:120]}); trying again in {every:g} min")
+            sleep(0 if os.environ.get("NP_TESTING") else float(every) * 60)
+            r = self.probe()
+        return r
+
     def complete(self, system, user, json_mode=True, max_tokens=None):
         args = self.build_args(system)
         # Run outside the project folder so the CLI doesn't load this repo's CLAUDE.md as context.

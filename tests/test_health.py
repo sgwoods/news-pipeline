@@ -32,6 +32,7 @@ class Board(unittest.TestCase):
         _w(self.root / "data" / "queue" / "status.json", json.dumps({"at": "2026-11-14T09:39:30", "pending": [], "last": [{"recipe": "x", "status": "ok"}]}))
         _w(self.root / "data" / "state" / "releases.jsonl", json.dumps({"version": "0.2.61-beta", "at": "2026-11-14T11:30:00"}) + "\n")
         _w(self.root / "data" / "state" / "morning.jsonl", json.dumps({"day": self.day, "at": "2026-11-14T08:03:00", "new_strong": 0, "rebuild": False}) + "\n")
+        _w(self.root / "data" / "deepdives.jsonl", json.dumps({"day": self.day, "status": "published", "title": "Proofs", "minutes": 9.7, "at": "2026-11-14T09:21:00"}) + "\n")
 
     def test_a_good_morning_is_all_well(self):
         b = health.board(self.root, CFG, self.now)
@@ -67,3 +68,54 @@ class Board(unittest.TestCase):
         self.assertEqual(b["problems"], 0)
         b = health.board(self.root, CFG, dt.datetime(2026, 11, 14, 7, 0))
         self.assertEqual({t["name"]: t for t in b["tiles"]}["Today's run"]["state"], "bad")
+
+
+class EpisodeTiles(unittest.TestCase):
+    """12-01: seven 40-second shells and nine days with no deep dive passed every tile. Now they don't."""
+    setUp = Board.setUp
+
+    def _run_with(self, **extra):
+        rec = json.loads((self.root / "data" / "runs.jsonl").read_text().splitlines()[0])
+        rec.update(extra)
+        _w(self.root / "data" / "runs.jsonl", json.dumps(rec) + "\n")
+
+    def test_a_held_episode_is_red_with_a_remaster_button(self):
+        self._run_with(stages={"fetch": {"items_new": 1, "per_source": []},
+                               "audio": {"status": "error", "error": "RuntimeError: episode floor: 3 stories, no story section", "started": "2026-11-14T05:30:00"}})
+        (self.root / "briefings" / f"{self.day}.mp3").unlink()
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Podcast"]["state"], health.BAD)
+        self.assertEqual(by["Podcast"]["action"]["recipe"], "remaster")
+
+    def test_a_short_episode_on_a_day_with_stories_is_red_and_a_normal_one_shows_minutes(self):
+        self._run_with(stages={"fetch": {"items_new": 1, "per_source": []}, "audio": {"status": "partial", "minutes": 0.7}})
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Podcast"]["state"], health.BAD)
+        self.assertIn("too short", by["Podcast"]["note"])
+        self._run_with(stages={"fetch": {"items_new": 1, "per_source": []}, "audio": {"status": "ok", "minutes": 6.4}})
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Podcast"]["state"], health.OK)
+        self.assertTrue(by["Podcast"]["note"].startswith("6 min"), by["Podcast"]["note"])
+
+    def test_no_deep_dive_after_release_is_red_and_a_published_one_is_green(self):
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Deep dive"]["state"], health.OK)
+        self.assertIn("Proofs", by["Deep dive"]["note"])
+        (self.root / "data" / "deepdives.jsonl").unlink()
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Deep dive"]["state"], health.BAD)                  # live edition, no record
+        self.assertIn("none today", by["Deep dive"]["note"])
+
+
+class RunnerLastJob(unittest.TestCase):
+    setUp = Board.setUp
+
+    def test_only_the_newest_job_counts_as_the_last_job(self):
+        _w(self.root / "data" / "queue" / "status.json", json.dumps({"at": "2026-11-14T09:39:30", "pending": [], "last": [
+            {"recipe": "rehearse", "status": "ok"}, {"recipe": "rehearse", "status": "failed", "detail": "step 2 exited 124"}]}))
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Runner"]["state"], health.OK, by["Runner"]["note"])
+        _w(self.root / "data" / "queue" / "status.json", json.dumps({"at": "2026-11-14T09:39:30", "pending": [], "last": [
+            {"recipe": "rehearse", "status": "failed", "detail": "step 2 exited 124"}, {"recipe": "rehearse", "status": "ok"}]}))
+        by = {t["name"]: t for t in health.board(self.root, CFG, self.now)["tiles"]}
+        self.assertEqual(by["Runner"]["state"], health.WARN)

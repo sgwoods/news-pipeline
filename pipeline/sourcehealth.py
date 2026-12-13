@@ -13,6 +13,10 @@ Category: where it comes from (X, Bluesky, Email newsletter, RSS feed, Web page,
 (HTTP 403 blocked, HTTP 404 moved, rate limited, server error, timeout, unreadable feed, no X mirror answered,
 never arrived, bot wall / paywall).
 
+Outage runs (pipeline/netcheck.py: the Mac had no network, or more than half the web sources failed with network
+errors at once) are left out (`last_status`): an outage morning says nothing about any one source. "Quiet" is read
+from the archive's newest item, so a missed fetch never makes a source quiet on its own.
+
 Priority: failing before not-ingested before quiet; then sources marked "follow closely"; then the size of the gap
 (how many items or citations it would add). Read-only: nothing here fetches anything.
 """
@@ -66,7 +70,7 @@ def reason(err: str) -> str:
         return "timeout"
     if "unparseable" in e or "bozo" in e or "xml" in e:
         return "unreadable feed"
-    if "nodename" in e or "connecterror" in e or "name or service" in e:
+    if "nodename" in e or "connecterror" in e or "name or service" in e or "dnserror" in e:
         return "offline / DNS"
     if "token" in e or "auth" in e or "401" in e:
         return "sign-in or token"
@@ -78,6 +82,18 @@ def _days_since(day: str, today: dt.date) -> int | None:
         return (today - dt.date.fromisoformat(str(day)[:10])).days
     except ValueError:
         return None
+
+
+def last_status(runs: list) -> dict:
+    """{(person, url): the newest per_source fetch record, with its run_id}, oldest → newest, outage runs left out."""
+    from .netcheck import outage_run
+    out = {}
+    for run in runs:
+        if outage_run(run):
+            continue
+        for s in (run.get("stages") or {}).get("fetch", {}).get("per_source") or []:
+            out[(s.get("person"), s.get("url"))] = {**s, "run_id": run.get("run_id", "")}
+    return out
 
 
 def _row(name, kind, url, status, why, count, newest, tier, note=""):

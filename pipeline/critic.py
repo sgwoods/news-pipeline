@@ -4,7 +4,8 @@ Every Saturday a scheduled Claude session researches the latest episode or issue
 reviews the past week of our editions with the same rubric, and saves the result as data/critic/<date>.json
 (schema below). This module turns those files into the owner's weekly email: our score and rank, bar charts by
 characteristic against the field, our trend over the weeks, what shipped, and the top suggestions. Charts are
-plain HTML tables (no images), so they render in any mail client. The email goes only to the owner.
+plain HTML tables (no images), so they render in any mail client. The email goes only to the owner. It also
+carries the week's pronunciation review (pipeline/pronreview.py: top ten words the voice may be saying wrong).
 
     {"date": "YYYY-MM-DD", "method": "...",
      "weights": {"selection": 18, ...},
@@ -211,7 +212,45 @@ def shipped(root: Path, since: str, until: str) -> list:
     return rows
 
 
-def render(root: Path, date: str | None = None) -> dict:
+def pronunciation(root: Path, cfg: dict | None, end: str, days: int = 7, limit: int = 10) -> tuple:
+    """The weekly pronunciation review's top candidates (pipeline/pronreview.py) -> (html, text lines). Never raises:
+    without misaki (the voice's G2P) or on any error the section says so and the email still goes."""
+    try:
+        from . import pronreview
+        rep = pronreview.build(root, cfg or {}, days=days, end=end)
+    except Exception as e:  # noqa: BLE001 - a section of a private email, never a failure
+        msg = f"Pronunciation review unavailable: {type(e).__name__}: {e}"[:200]
+        return f'<p style="margin:0;font-size:13px;color:{C["muted"]}">{_esc(msg)}</p>', [msg]
+    rows = rep.get("candidates", [])[:limit]
+    cnt = rep.get("counts") or {}
+    summary = (f"{len(rep.get('candidates', []))} candidates in the last {days} days: {cnt.get('prefix', 0)} prefix "
+               f"compounds, {cnt.get('misheard', 0)} names misheard, {cnt.get('lint', 0)} lint tokens, "
+               f"{cnt.get('unknown', 0)} words the voice's dictionary doesn't know.")
+    warn = "" if rep.get("misaki", True) else (rep.get("error") or "misaki unavailable") + \
+        ": the prefix and unknown-word checks were skipped."
+    lines = [summary] + ([warn] if warn else [])
+    th = f'style="text-align:left;padding:3px 8px 3px 0;font-size:11px;color:{C["muted"]}"'
+    td = f'style="padding:3px 8px 3px 0;font-size:12px;color:{C["text"]};vertical-align:top"'
+    body = []
+    for x in rows:
+        entry = "; ".join(pronreview.entry_lines(x))
+        if entry and x.get("changes") is False:
+            entry += " (no change in the voice: needs a better respelling)"
+        hint = entry or (f'heard "{x["heard"]}"' if x.get("heard") else "") or x.get("note", "")
+        body.append(f'<tr><td {td}><b>{_esc(x["word"])}</b></td><td {td}>{_esc(", ".join(x["sources"]))}</td>'
+                    f'<td {td}>{len(x["days"])}</td><td {td}>{_esc(hint)}</td></tr>')
+        lines.append(f"  {x['word']} ({', '.join(x['sources'])}; {len(x['days'])}d){': ' + hint if hint else ''}")
+    html = (f'<p style="margin:0 0 8px;font-size:13px;color:{C["text"]}">{_esc(summary)}</p>'
+            + (f'<p style="margin:0 0 8px;font-size:13px;color:{C["low"]}">{_esc(warn)}</p>' if warn else ""))
+    if body:
+        html += (f'<table role="presentation" cellpadding="0" cellspacing="0"><tr><th {th}>Word</th><th {th}>From</th>'
+                 f'<th {th}>Days</th><th {th}>Proposed entry / heard as</th></tr>{"".join(body)}</table>')
+    html += (f'<p style="margin:8px 0 0;font-size:12px;color:{C["muted"]}">Full list: ./np pronounce review. '
+             f'Entries go in pronunciations.yaml; audition names with ./np say first.</p>')
+    return html, lines
+
+
+def render(root: Path, date: str | None = None, cfg: dict | None = None) -> dict:
     weeks = history(root)
     if not weeks:
         raise RuntimeError("no critic results yet (data/critic/*.json)")
@@ -257,6 +296,8 @@ def render(root: Path, date: str | None = None) -> dict:
     if ships:
         blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Shipped this week</h2><ul style="margin:0;padding-left:20px">'
                       + "".join(f'<li style="font-size:13px;margin:0 0 4px">{_esc(x)}</li>' for x in ships) + "</ul></td></tr>")
+    pron_html, pron_text = pronunciation(root, cfg, week["date"])
+    blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Pronunciation review</h2>{pron_html}</td></tr>')
     if week.get("strengths"):
         blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Keep doing</h2><ul style="margin:0;padding-left:20px">'
                       + "".join(f'<li style="font-size:13px;margin:0 0 4px">{_esc(x)}</li>' for x in week["strengths"])
@@ -289,13 +330,14 @@ def render(root: Path, date: str | None = None) -> dict:
                                                                 + [(OURS, ours["overall"])], key=lambda r: -r[1])]
     if ships:
         L += ["", "SHIPPED THIS WEEK"] + [f"  {x}" for x in ships]
+    L += ["", "PRONUNCIATION REVIEW"] + pron_text
     return {"subject": subject, "html": html, "text": "\n".join(L), "date": week["date"]}
 
 
 def send(root: Path, cfg: dict, date: str | None = None) -> str:
     """To the owner only (email.test_to), through the gated mailer."""
     from . import mailer
-    m = render(root, date)
+    m = render(root, date, cfg)
     to = mailer.ecfg(cfg).get("test_to")
     if not to:
         raise RuntimeError("email.test_to (the owner's address) is not set")

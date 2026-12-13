@@ -138,7 +138,7 @@ case "$cmd" in
   jev)       run $PY run.py --jev "${@:-report}" ;;            # report [DAYS]: the Jev shadow filter
   advance)   run $PY run.py --advance ;;
   special)   run $PY run.py --special "$@" ;;                  # draft QID | revise | decide | release DAY | email DAY: special editions                       # draft tomorrow's deep dive into Drive now
-  pronounce) run $PY run.py --pronounce "${@:-lint}" ;;        # lint [DAYS]: words the voice may have garbled
+  pronounce) run $PY run.py --pronounce "${@:-lint}" ;;        # lint [DAYS]: words the voice may have garbled · review [DAYS]: weekly review with proposed entries
   rescue)   run $PY run.py --rescue "$@" ;;                    # DAY ITEM_ID: analyse a filter-dropped item now and keep it
   health)   $PY run.py --health ;;                            # the status board: what is live, what is broken (exit 1 if anything is)
   morning)  run $PY run.py --morning "$@" ;;                   # [--force] the 08:00 check by hand (acts only while the edition is held)

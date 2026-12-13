@@ -6,6 +6,7 @@ import argparse
 import re
 import datetime as dt
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -907,6 +908,11 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
             parts, sv, errs = audio.build_script(backend, md, system, cfg, run.log)
             if not parts:
                 raise RuntimeError("no script sections produced")
+            floor = audio.episode_floor(md, parts, errs)
+            if floor and not experiment:              # 11-22 → 11-30: seven 40-second shells went to the feed
+                _notify("News pipeline: no podcast today", floor[:200] + " Queue `remaster " + day + "` once Claude answers.")
+                _alert(cfg, "episode", day=day, detail=floor)
+                raise RuntimeError(floor)
             scrubbed = []
             pnames = stages.private_names()
             pallow = [n for n in pnames if n in md]            # names the briefing kept are published sources
@@ -1809,7 +1815,11 @@ def cmd_rescue(cfg: dict, argv: list) -> int:
 
 def cmd_pronounce(cfg: dict, argv: list) -> int:
     """./np pronounce lint [DAYS]: tokens the voice may have garbled in the last DAYS days (default 14), with counts,
-    for pronunciations.yaml."""
+    for pronunciations.yaml. ./np pronounce review [DAYS]: the weekly pronunciation review (default 7 days): misheard
+    names, lint tokens, prefix compounds, unknown words, with proposed entries."""
+    if argv and argv[0] == "review":
+        from pipeline import pronreview
+        return pronreview.main(ROOT, cfg, argv[1:])
     import collections
     days = int(next((a for a in argv[1:] if a.isdigit()), 14))
     since = (dt.date.today() - dt.timedelta(days=days)).strftime("%Y%m%d")
@@ -2451,6 +2461,51 @@ def _rebrief_ids(archive: Archive, briefings_log: Path, day: str) -> set:
     return ids
 
 
+def _deepdive_missing(run: Run, cfg: dict) -> None:
+    """After the deep-dive step: if today has no written deep dive, say so (notification + email) and put today's
+    topic back at the top of Up next. 11-22 → 11-30 nine days passed without one and without a word."""
+    try:
+        from pipeline import deepdive
+        rec = deepdive.latest(ROOT, run.day) or {}
+        if rec.get("status") in ("written", "published"):
+            return
+        why = rec.get("reason") or (run.record.get("editor") or {}).get("detail") or "no deep dive record for the day"
+        back = deepdive.requeue_stranded(ROOT, (dt.date.fromisoformat(run.day) + dt.timedelta(days=1)).isoformat(),
+                                         run.log.info)
+        run.record["deepdive_missing"] = str(why)[:200]
+        run.log.warning("deep dive: none for %s (%s)", run.day, str(why)[:160])
+        _notify("News pipeline: no deep dive today", f"{str(why)[:120]}" + (f" Back in Up next: {back[0][:60]}" if back else ""))
+        _alert(cfg, "deepdive", day=run.day, detail=f"{why}" + (f"\nBack at the top of Up next: {'; '.join(back)}" if back else ""))
+    except Exception as e:  # noqa: BLE001
+        run.log.warning("deep dive check skipped: %s", e)
+
+
+def _editor_check(run: Run, cfg: dict, backends: dict) -> None:
+    """Before the Claude stages: is `claude -p` answering? If not, wait (llm.claude_code.wait_minutes, probing every
+    retry_every_minutes), then carry on degraded but SAY SO: run.record["editor"], a Mac notification and an email.
+    11-22 → 11-30 eight editions shipped as shells with no word to anyone."""
+    cc = next((b for b in backends.values() if hasattr(b, "wait_until_answering")), None)
+    if cc is None or not shutil.which(getattr(cc, "cmd", "claude")):
+        return
+    ccfg = (cfg.get("llm") or {}).get("claude_code") or {}
+    minutes = float(ccfg.get("wait_minutes", 60))
+    if "network down" in str(run.record.get("limited") or ""):
+        minutes = 0.0        # Steven, 12-13: past the 07:30 network wait Claude can't answer either; probe once, go on
+    try:
+        r = cc.wait_until_answering(minutes, float(ccfg.get("retry_every_minutes", 10)), log=run.log.warning)
+    except Exception as e:  # noqa: BLE001
+        run.log.warning("editor check skipped: %s", e)
+        return
+    if r["ok"]:
+        run.record["editor"] = {"status": "ok", "ms": r["ms"]}
+        return
+    run.record["editor"] = {"status": "down", "detail": r["detail"][:200]}
+    run.log.error("editor: claude -p is not answering after the wait: %s; this edition is written without it", r["detail"][:200])
+    _notify("News pipeline: today's edition is written without Claude",
+            f"claude -p: {r['detail'][:100]}. Run `claude /login` on the Mac; then queue a remaster for the day.")
+    _alert(cfg, "claude-run", day=run.day, detail=r["detail"])
+
+
 def run_llm_stages(run: Run, cfg: dict, archive: Archive, reprocess_day=None, limit=None, rebrief_day=None,
                    experiment=None, analyze_only: bool = False) -> str:
     """filter → summarize → critique → write. Returns 'ok', 'partial' or 'error'."""
@@ -2481,6 +2536,7 @@ def run_llm_stages(run: Run, cfg: dict, archive: Archive, reprocess_day=None, li
             if run.record["stages"].get(s, {}).get("status") != "error":
                 run.skip(s, "LLM backend unavailable")
         return "error"
+    _editor_check(run, cfg, backends)
 
     items = [] if rebrief_day else pending_items(cfg, archive, run.day, reprocess_day, limit)
     labels_by_host = {}
@@ -2647,8 +2703,9 @@ def run_llm_stages(run: Run, cfg: dict, archive: Archive, reprocess_day=None, li
 
 def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_only=False,
             reprocess_day=None, limit=None, rebrief_day=None, experiment=None, analyze_only: bool = False,
-            light: bool = False) -> int:
-    """light=True: feeds, Bluesky and X only (no newsletters, no Slack) — the morning check's quick look (R4)."""
+            light: bool = False, net: dict | None = None) -> int:
+    """light=True: feeds, Bluesky and X only (no newsletters, no Slack) — the morning check's quick look (R4).
+    net: cmd_daily's network wait ({"ok", "note"}, pipeline/netcheck.py); None = check DNS once here, no wait."""
     paths = cfg["paths"]
     src_file = ROOT / paths["sources"]
     if not src_file.exists() and not (stages_only or reprocess_day or rebrief_day):
@@ -2662,12 +2719,39 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
         run.record["experiment"] = experiment
     status = "ok"
     try:
-        if stages_only or reprocess_day or rebrief_day:
+        fetching = not (stages_only or reprocess_day or rebrief_day)
+        if fetching:
+            from pipeline import netcheck              # 12-01 → 12-08: no DNS, 80 sources "failing" at once
+            if net is None:
+                net = netcheck.wait(cfg, until_deadline=False, log=run.log.warning)
+            if net.get("note"):
+                run.record["network"] = net["note"]       # process info for the owner; never in the edition
+        if not fetching:
             run.skip("fetch", "stages-only run" if stages_only else f"reprocess {reprocess_day or rebrief_day}")
+        elif not net["ok"]:
+            run.skip("fetch", "network down")
+            if analyze_only:                           # overnight / morning check: nothing new to read; next slot
+                for s in ("filter", "rank", "critique", "cluster", "editorial", "write", "audio"):
+                    run.skip(s, "network down")
+                no_llm = True
+            else:                                      # the daily run, past the wait: write from the archive
+                run.record["limited"] = "built from archive: network down"
+                run.log.warning("network still down: building from the archived items, no live fetch")
+            status = "partial"
         else:
             with run.stage("fetch") as st:
                 run.log.info("fetching %d sources", len(rows))
                 res = fetch.fetch_all(rows, cfg, archive, run.run_id, run.log, lookback_hours)
+                res, out = netcheck.retry_on_outage(
+                    res, rows, lambda again: fetch.fetch_all(again, cfg, archive, run.run_id, run.log, lookback_hours),
+                    cfg, log=run.log.warning)
+                if out:
+                    st["outage"] = out
+                    run.record["network"] = "; ".join(x for x in (run.record.get("network"), (
+                        f"outage during fetch at {out['at']}, retried at {out['retried_at']}"
+                        + (" (still down)" if out["still_down"] else " (back)"))) if x)
+                    if out["still_down"] and not analyze_only:
+                        run.record["limited"] = "built from archive: network down during fetch"
                 if (cfg.get("email_sources") or {}).get("enabled") and not light:
                     from pipeline import mailsource
                     try:
@@ -2723,7 +2807,8 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                     status = "partial"
         if no_llm:
             for s in ("filter", "rank", "critique", "cluster", "editorial", "write", "audio"):
-                run.skip(s, "--no-llm")
+                if s not in run.record["stages"] or run.record["stages"][s].get("status") != "skipped":
+                    run.skip(s, "--no-llm")
         else:
             if analyze_only:
                 run.record["kind"] = "overnight"
@@ -2745,6 +2830,7 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                     except Exception as e:  # noqa: BLE001
                         run.log.warning("deep dive skipped: %s", e)
                     _align_with_deepdive(run, cfg, run.day)
+                    _deepdive_missing(run, cfg)
                 if not experiment and (cfg.get("analysis") or {}).get("presend_check", True):
                     _presend_check(run, cfg, rebrief_day or reprocess_day or run.day)   # before the audio and the takes
                 make_audio(run, cfg, rebrief_day or reprocess_day or run.day, experiment)
@@ -3303,6 +3389,15 @@ def cmd_preflight(cfg: dict) -> int:
     return 1
 
 
+def _network_alert(cfg: dict, day: str, net: dict, notify: bool = True) -> None:
+    """Owner only: a Mac notification and the action-needed email. Never in the edition, email, site or podcast."""
+    until = (cfg.get("network") or {}).get("wait_until", "07:30")
+    detail = f"Network {net.get('note', 'down')}; still down at {until}. Today's edition is built from the archive."
+    if notify:
+        _notify("News pipeline: no network", detail)
+    _alert(cfg, "network", day=day, detail=detail)
+
+
 def cmd_daily(cfg: dict) -> int:
     """Scheduled entry point: run once per day, skip if today's briefing already came from a good run."""
     import subprocess
@@ -3310,25 +3405,24 @@ def cmd_daily(cfg: dict) -> int:
     today = dt.date.today().isoformat()
     runs = read_jsonl(ROOT / cfg["paths"]["runs"])
     done = [r for r in runs if r.get("day") == today and not r.get("experiment")
-            and r["stages"].get("fetch", {}).get("status") in ("ok", "partial")
+            and (r["stages"].get("fetch", {}).get("status") in ("ok", "partial") or r.get("limited"))
             and r["stages"].get("write", {}).get("status") == "ok"]
     if done:
         print(f"Today's briefing already produced by run {done[-1]['run_id']}.")
         return _retry_outbound(cfg, today)
-    wait_min = int((cfg.get("schedule") or {}).get("wait_for_network_minutes", 75))   # 11-20: 10 min skipped three
-    if not wait_for_network(minutes=wait_min):                                          # runs; the edition was 4.5 h late
-        msg = f"News run skipped: no network for {wait_min} min (Mac offline?). The next scheduled retry will try again."
-        print(msg)
-        if sys.platform == "darwin":
-            subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "News pipeline"'], capture_output=True)
-        return 0
+    from pipeline import netcheck                # 12-01 → 12-08: no DNS on five mornings. Wait for it until
+    net = netcheck.wait(cfg, until_deadline=True)  # network.wait_until (07:30), then write from the archive
+    if not net["ok"]:
+        _network_alert(cfg, today, net)
     try:                                         # Steven's clicks on the email queue page, before today's pick
         from pipeline import deepdive
-        if (cfg.get("email") or {}).get("queue_page", True):
+        if (cfg.get("email") or {}).get("queue_page", True) and net["ok"]:
             deepdive.apply_remote(ROOT, cfg)
     except Exception as e:  # noqa: BLE001
         print(f"deep-dive queue page skipped: {e}")
-    code = cmd_run(cfg)
+    code = cmd_run(cfg, net=net)
+    if not net["ok"]:
+        _network_alert(cfg, today, net, notify=False)   # the email again, once the network may be back (sent once a day)
     runs = read_jsonl(ROOT / cfg["paths"]["runs"])
     last = runs[-1] if runs else {}
     w = last.get("stages", {}).get("write", {})

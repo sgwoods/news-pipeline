@@ -42,6 +42,12 @@ at inference time), a change in the trajectory of the field, or a story that has
   daily deep dive; the article reads as a conversation under the usual headings. The evening note on Friday says
   so. `deepdive.flagship` in config.yaml (weekday, minutes, names, the sceptic's voice) or `enabled: false`.
   We review it after four weeks with the weekly critic.
+- **Sceptic interjections in the daily dive (2026-12-10):** on other days the flagship's format comes in small
+  doses. In the evidence and readings sections Michael, the briefing's host, breaks in two or three times with the
+  question a careful listener would ask, and Bella answers; the other sections stay hers. The opener says "Michael
+  stays on to test the evidence", and the written page shows the exchange with speaker labels. Same voices and
+  checks as the flagship; special editions and the flagship itself don't use it. `deepdive.interjections` in
+  config.yaml (enabled, sections, turns).
 - **Its own podcast (v0.2.17):** the deep dives also have a feed of their own, `deepdive.xml` ("AI Briefing: Deep
   Dive", with its own cover). The daily show keeps the deep dive after the briefing, through the host's hand-off.
   The site's Deep dives section, each deep-dive page and the email link to the deep-dive feed.
@@ -56,7 +62,7 @@ at inference time), a change in the trajectory of the field, or a story that has
   before the run that writes it. It is read verbatim as "Steven's take" at the end of the deep dive (its own section
   on the site and in the podcast), after the same privacy check as morning takes; a take that fails it is held back
   and stays private. Takes are opinion: never rewritten by a model, outside the fact check.
-- **Queue:** dashboard /deep-dives: Claude adds up to 4 suggestions each morning; queue, reorder, dismiss or add your own. Up next goes first; otherwise the day's best (strength 4+). One a day; Up next is never left empty (the best suggestion is moved up if you queued nothing).
+- **Queue:** dashboard /deep-dives: Claude adds up to 4 suggestions each morning; queue, reorder, dismiss or add your own. Up next goes first; otherwise the day's best (strength 4+). One a day; Up next is never left empty (the best suggestion is moved up if you queued nothing). A day that ends with no deep dive sends a notification and an email and puts its topic back at the top of Up next; topics left "scheduled" for a past day that had none are re-queued the same way (`deepdive.requeue_stranded`).
 - **Voices:** briefing am_michael ("Michael", ~131 words a minute), deep dive af_bella ("Bella", ~157), changeable on
   the Tuning page. Script length is set from each voice's measured speed (`audio.voice_wpm`).
 

@@ -80,7 +80,9 @@ def build(root: Path, cfg: dict, cmd: str = "", exit_code=None, output_file: str
         prof = (r.get("profile") or {})
         L += [f"## Last run {r['run_id']}: {r['status'].upper()}  ({r['started'][11:16]}–{(r.get('ended') or '')[11:16]}){exp}",
               f"Profile: {prof.get('name', '')} {prof.get('fingerprint', '')}".rstrip() if prof else "",
-              f"LLM: {r.get('llm', {}).get('backend', '')} {r.get('llm', {}).get('model', '')}", "",
+              f"LLM: {r.get('llm', {}).get('backend', '')} {r.get('llm', {}).get('model', '')}",
+              *([f"Network: {r.get('network', '')}" + (f" · {r['limited']}" if r.get("limited") else "")]
+                if r.get("network") or r.get("limited") else []), "",
               "| stage | status | sec | detail |", "|---|---|---|---|"]
         for name, s in r["stages"].items():
             L.append(f"| {name} | {s.get('status', '')} | {s.get('seconds', '')} | {_stage_detail(name, s)} |")

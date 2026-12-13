@@ -5,13 +5,58 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
-## Unreleased
+## v0.2.64-beta · 2026-12-13
+- Network outages (12-01 → 12-08: no DNS on five mornings). Before the fetch the run resolves two known hosts
+  (`network.check_hosts`). With no DNS the 05:00 run re-checks every 10 min until `network.wait_until` (07:30,
+  schedule timezone); still down, the edition is built from the archive and only the owner is told (Mac notification
+  and an action-needed email). Overnight runs and the 08:00 check skip the fetch instead. If more than half the web
+  sources fail with network errors mid-fetch, the run waits 10 min and retries the failed ones once. All of it is on
+  the run record (`network`, `limited`, `fetch.outage`) and never in the edition, email, site or podcast (Steven,
+  12-12). Replaces `schedule.wait_for_network_minutes`.
+- A run building from the archive because the network is down no longer also waits up to an hour for `claude -p`:
+  it probes once and goes on (Steven, 12-13).
+- netguard: a failed DNS lookup is a `DNSError` (still refused, not cached) instead of "BlockedURL: blocked non-public
+  URL". Private, loopback and link-local addresses are blocked as before.
+- Source health leaves outage runs out (older ones found by the same >50% test), so an outage morning no longer marks
+  ~78 sources failing (89 → 11 on 12-02). The Ingestion tile says "network outage".
+- X: x.yaml `skip:` lists handles never fetched (nor sent to the weekly digest), from `accounts:` or Steven's lists.
+- Newsletters: optional `sender_name:` regex on the From display name, like `subject:`. TLDR dropped its "TLDR"
+  subject prefix, so TLDR Tech had delivered 0 items in 14 days; TLDR AI and TLDR Tech are now told apart by
+  "TLDR AI" and "TLDR". AINews and Melanie Mitchell's newsletter are `backup: true` (their web feeds carry them).
+- pronunciations.yaml is live content: off the protected list and committed with the run's archive commit, so
+  dashboard and operator edits in production are no longer left uncommitted.
+- Weekly pronunciation review (`pipeline/pronreview.py`, `./np pronounce review [DAYS]`, a section in the Saturday
+  critic email): misheard names from the listen check, the speech lint tokens, prefix compounds the voice reads with
+  a reduced prefix ("pretraining" said "prih-training"; Whisper hears both the same), and words the voice's G2P
+  doesn't know, each with an example and, where possible, a proposed entry checked against the voice's phonemes.
+- Working agreement (CLAUDE.md), docs/STATE.md hand-off, docs/SETUP.md; Steven's files are edited by Claude on his OK.
+- Docs: DEEP-DIVES describes the daily dive's sceptic interjections (`deepdive.interjections`); ARCHITECTURE notes
+  the 120-second IMAP timeout (`email_sources.timeout_seconds`).
+- Daily deep dive: sceptic interjections (Steven, 12-10, "let's do the suggestion for the interjections"). In the
+  evidence and readings sections Michael, the briefing's host, breaks in two or three times with the question a
+  careful listener would ask and Bella answers; the other sections stay hers. Same two voices and checks as the
+  Saturday flagship; the opener says "Michael stays on to test the evidence"; the written page shows the exchange
+  with speaker labels. `deepdive.interjections` (enabled, sections, turns) switches it; the critic measures it.
+- Claude outage behaviour (11-22 → 11-30: eight editions shipped as 40-second podcast shells with no deep dive and
+  no word to anyone). At the start of the Claude stages the run probes `claude -p` and waits for it
+  (`llm.claude_code.wait_minutes` 60, every `retry_every_minutes` 10) before writing the edition without it, with
+  a Mac notification and an "Action needed" email when it does. **Episode floor**: a script that kept no story
+  section (or one, after model losses) is not voiced; the written edition still goes out, the podcast is held
+  with a notification and an email, and `remaster DAY` fills it in. **No deep dive today** sends the same pair
+  and puts the day's topic back at the top of Up next; topics left "scheduled" for a day that had no deep dive
+  are re-queued automatically (nine were stranded). Status board: the Podcast tile shows minutes and goes red
+  for a held or sub-2-minute episode on a day with stories (with a Remaster button); new Deep dive tile.
+- Run queue: a second job queued in the same second gets its own id (`-2`, `-3`) instead of silently replacing
+  the first (seven remasters queued in one loop had collapsed to one).
 - Docs: ARCHITECTURE, FACT-CHECKING and the daily-run diagram brought up to v0.2.63: schedule in Eastern via
   `schedule.timezone` (`clock.py`), stay-awake window and wake time, 75-min network wait, morning check agent,
   publish retries and push timeout, runner tick watchdog, `morning-check` and `rescue-item` recipes, A-acronym
   spelling, listen-check name candidates; the diagram shows Claude's selection step.
 - Docs: ARCHITECTURE: the Claude CLI status tile and clock handling on the status board, email send wait and
   read retry, run-queue windows in `schedule.timezone`.
+- Docs: ARCHITECTURE and DEEP-DIVES for the Claude outage changes: the `claude -p` wait before the Claude stages,
+  the evening preflight's login probe, the episode floor, the Podcast and Deep dive tiles, missing and stranded
+  deep dives back in Up next, and same-second run-queue ids.
 
 ## v0.2.63-beta · 2026-11-30
 - Evening preflight probes `claude -p` with a one-word call and alerts (Mac notification + email) when it fails;

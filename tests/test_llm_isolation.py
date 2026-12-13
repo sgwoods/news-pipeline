@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest import mock
 
 from pipeline import llm
 
@@ -43,3 +44,27 @@ class ClaudeIsolation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WaitForClaude(unittest.TestCase):
+    """12-01: when `claude -p` is down at run start, wait for the login / usage window instead of shipping a shell."""
+
+    def test_waits_then_answers(self):
+        c = llm.ClaudeCode({})
+        answers = iter([{"ok": False, "detail": "OAuth session expired", "ms": 5},
+                        {"ok": False, "detail": "OAuth session expired", "ms": 5},
+                        {"ok": True, "detail": "ok", "ms": 600}])
+        slept, said = [], []
+        c.probe = lambda: next(answers)
+        r = c.wait_until_answering(60, 10, log=said.append, sleep=slept.append)
+        self.assertTrue(r["ok"])
+        self.assertEqual(len(said), 2)                   # two waits, each announced
+        self.assertIn("OAuth session expired", said[0])
+
+    def test_gives_up_after_the_window(self):
+        c = llm.ClaudeCode({})
+        c.probe = lambda: {"ok": False, "detail": "expired", "ms": 1}
+        clock = iter([0, 0, 601, 1202, 3601, 3700, 3800])   # monotonic: start, loop checks
+        with mock.patch("time.monotonic", lambda: next(clock)):
+            r = c.wait_until_answering(60, 10, sleep=lambda s: None)
+        self.assertFalse(r["ok"])

@@ -78,6 +78,7 @@ is missing, emails you@example.com with what to do. It only reads the public sit
 Logs: `logs/launchd.*.log` (daily), `logs/dashboard.*.log`, `logs/run-*.log`, `logs/last-report.md`.
 
 ## One-time setup on a Mac
+The numbered, top-to-bottom version (including the dev worktree and secrets) is **docs/SETUP.md**; keep both in step.
 ```
 brew install python@3.12 ffmpeg espeak-ng ollama gh
 brew services start ollama && ollama pull qwen3:30b
@@ -102,11 +103,12 @@ is optional for the same reason; the podcast feed doesn't need it.
 Only one machine should have the services installed, or both will publish and email.
 
 ## Pronunciations (Steven, 2026-10-29)
-Quality page → "Names the voice may have garbled": what the transcript heard in place of each name over the last week, an *audition* button and an *add* box that writes the entry (then approve the protected-file change on Home). Acronyms that start with A are spelled "Ay-…" automatically.
+Quality page → "Names the voice may have garbled": what the transcript heard in place of each name over the last week, an *audition* button and an *add* box that writes the entry (it takes effect at the next render and is committed with the next run). Acronyms that start with A are spelled "Ay-…" automatically.
 
 `pronunciations.yaml` is the table of how the voice says names, acronyms and abbreviations (NYT is "New York
-Times", Qwen is "Kwen", METR is "meter"). It is hand-edited and release-approved, like the other files that
-steer output. Keeping it current:
+Times", Qwen is "Kwen", METR is "meter"). It is live content (since 2026-12-12): edited in production from the
+dashboard or by the operator, never through a release, and committed with the run's archive commit. A wrong entry
+changes only how a word is spoken; the lint and the listen check catch it. Keeping it current:
 
 - Every audio render lints the spoken text for tokens the table doesn't cover (mixed letters and digits, long
   all-caps runs, camelCase names) and logs them as "pronunciation: check these". `./np pronounce lint` lists the

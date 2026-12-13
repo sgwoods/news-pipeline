@@ -636,6 +636,11 @@ sources:
     standards: mixed
     stance: neutral
     interests: sponsored
+  TLDR Tech:
+    kind: aggregator
+    standards: mixed
+    stance: neutral
+    interests: sponsored
   The Rundown AI:
     kind: aggregator
     standards: mixed

@@ -199,8 +199,9 @@ def health(root: Path) -> dict:
     if rel:
         h["release"] = {"version": rel[-1].get("version"), "at": rel[-1].get("at", "")[:16].replace("T", " ")}
     runs = _jsonl(root / "data" / "runs.jsonl")
+    from .netcheck import outage_run                   # an outage morning is not 80 failing sources (0.2.64)
     last = next((r for r in reversed(runs) if not r.get("experiment")
-                 and (r.get("stages", {}).get("fetch") or {}).get("per_source")), None)
+                 and (r.get("stages", {}).get("fetch") or {}).get("per_source") and not outage_run(r)), None)
     if last:
         per = (last.get("stages", {}).get("fetch") or {}).get("per_source") or []
         h["failing"] = [s.get("person") for s in per if s.get("status") != "ok"][:8]

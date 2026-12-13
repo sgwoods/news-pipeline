@@ -65,3 +65,29 @@ class TestAudio(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EpisodeFloor(unittest.TestCase):
+    """12-01: 11-22 → 11-30 shipped seven 40-second shells: every story section lost to `claude -p` errors."""
+
+    def test_a_script_with_no_story_sections_is_not_voiced(self):
+        errs = ["script Story 1: left out of the episode (LLMError: claude -p failed (1): login)",
+                "script Quick hits: left out of the episode (LLMError: claude -p failed (1): login)"]
+        parts = [("Cold open", "On today's AI Briefing."), ("Intro", "This is the AI Briefing."), ("Outro", "That's the briefing.")]
+        why = audio.episode_floor(MD, parts, errs)
+        self.assertIn("episode floor", why)
+        self.assertIn("2 lost to model errors", why)
+
+    def test_one_story_left_after_model_losses_is_still_too_thin(self):
+        errs = ["script Story 2: left out of the episode (LLMError: claude -p failed (1): x)"]
+        parts = [("Intro", "i"), ("Story 1", "OpenAI paused training."), ("Outro", "o")]
+        self.assertIn("1 story section kept", audio.episode_floor(MD, parts, errs))
+
+    def test_a_normal_script_passes_and_so_does_an_editorial_drop(self):
+        parts = [("Intro", "i"), ("Story 1", "a"), ("Story 2", "b"), ("Outro", "o")]
+        self.assertEqual(audio.episode_floor(MD, parts, []), "")
+        errs = ["script Story 3: left out of the episode (figure mismatch: 5%)"]    # a quality drop, not an outage
+        self.assertEqual(audio.episode_floor(MD, [("Intro", "i"), ("Story 1", "a"), ("Outro", "o")], errs), "")
+
+    def test_a_day_with_no_stories_has_no_floor(self):
+        self.assertEqual(audio.episode_floor("# AI Briefing\n\n**The day in brief.** Quiet.\n", [("Intro", "i"), ("Outro", "o")], []), "")

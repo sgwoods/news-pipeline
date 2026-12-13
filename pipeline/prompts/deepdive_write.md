@@ -26,12 +26,13 @@ Shape (one passage per section, in this order; each ends so the next can follow)
 6. "watch": the two or three things that would settle it, and when we might know (about {{w_watch}} words).
 
 For the ear: no sentence over 30 words; at most two numbers per sentence; name at most three companies or people in a list; no parentheses, no lists, no URLs, no markdown. No greeting, no opener and no sign-off: those are added separately.
-
+{{interjections}}
 Return ONLY JSON:
 {"title": "episode title, at most 10 words",
  "summary": "two sentences for the show notes",
  "sections": [{"id": "why_today", "text": "..."}, {"id": "plainly", "text": "..."}, {"id": "evidence", "text": "..."},
               {"id": "readings", "text": "..."}, {"id": "so_what", "text": "..."}, {"id": "watch", "text": "..."}],
+ "turns": [],
  "sources": [{"n": 1, "url": "https://...", "title": "...", "what": "what this source supports"}]}
 
 MATERIAL FROM TODAY'S BRIEFING:

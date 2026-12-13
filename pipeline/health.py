@@ -69,7 +69,11 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
         per = st.get("per_source") or []
         failed = [s.get("person") for s in per if s.get("status") != "ok"]
         age = _age_min(f.get("ended") or f.get("started", ""), mac_now)
-        if per and len(failed) >= max(3, len(per) // 2):
+        from .netcheck import outage_run
+        if outage_run(f):                         # 0.2.64: the network, not the sources (Sources page leaves it out)
+            tiles.append(tile("Ingestion", BAD, f"network outage on the last fetch: {len(failed)} of {len(per)} "
+                              "sources unreachable", _hm(f.get("started", "")), "/sources"))
+        elif per and len(failed) >= max(3, len(per) // 2):
             tiles.append(tile("Ingestion", BAD, f"{len(failed)} of {len(per)} sources failed on the last fetch"
                               + (" (network?)" if len(failed) == len(per) else ""), _hm(f.get("started", "")), "/sources"))
         elif age is not None and age > 20 * 60:
@@ -127,12 +131,37 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
 
     # --- Podcast: today's episode exists and the public feed knows the day
     mp3 = root / "briefings" / f"{today}.mp3"
-    if mp3.exists():
-        tiles.append(tile("Podcast", OK if live else WARN, f"{mp3.stat().st_size // 1_000_000} MB"
-                          + ("" if live else ", not on the feed yet"), dt.datetime.fromtimestamp(mp3.stat().st_mtime).strftime("%H:%M"),
-                          f"/briefings/{today}"))
+    aud = (editions[-1].get("stages") or {}).get("audio", {}) if editions else {}
+    floor = "episode floor" in str(aud.get("error", ""))
+    if floor:                                    # 12-01: no episode is better than a 40-second shell; say why
+        tiles.append(tile("Podcast", BAD, "held: the script had no stories (Claude down?) · remaster the day once it answers",
+                          _hm(aud.get("started", "")), "/queue", {"recipe": "remaster", "label": "Remaster today"}))
+    elif mp3.exists():
+        mins = aud.get("minutes")
+        short = mins is not None and float(mins) < 2 and md.exists()
+        tiles.append(tile("Podcast", BAD if short else (OK if live else WARN),
+                          (f"{float(mins):.0f} min · " if mins is not None else "") + f"{mp3.stat().st_size // 1_000_000} MB"
+                          + (" · too short for a day with stories" if short else "") + ("" if live else ", not on the feed yet"),
+                          dt.datetime.fromtimestamp(mp3.stat().st_mtime).strftime("%H:%M"), f"/briefings/{today}"))
     else:
         tiles.append(tile("Podcast", OFF if not md.exists() else WARN, "no episode yet", "", "/briefings"))
+
+    # --- Deep dive: one every day (deepdive.max_per_week 7); nine days without one passed unnoticed (11-22 → 11-30)
+    try:
+        from . import deepdive
+        dd = deepdive.latest(root, today) or {}
+    except Exception:  # noqa: BLE001
+        dd = {}
+    if dd.get("status") == "published":
+        tiles.append(tile("Deep dive", OK, f"{dd.get('minutes', '?')} min · {str(dd.get('title', ''))[:50]}", _hm(dd.get("at", "")), "/deep-dives"))
+    elif dd.get("status") == "written":
+        tiles.append(tile("Deep dive", OK if not live else WARN, f"written, {'voiced at release' if not live else 'not voiced'}: {str(dd.get('title', ''))[:40]}", "", "/deep-dives"))
+    elif dd.get("status") == "failed":
+        tiles.append(tile("Deep dive", WARN, f"not published: {str(dd.get('reason', ''))[:70]}", "", "/deep-dives"))
+    elif md.exists() and (cfg.get("deepdive") or {}).get("enabled", True):
+        tiles.append(tile("Deep dive", BAD if live else WARN, "none today" + (": " + str(editions[-1].get("deepdive_missing", ""))[:60] if editions and editions[-1].get("deepdive_missing") else ""), "", "/deep-dives"))
+    else:
+        tiles.append(tile("Deep dive", OFF, "not yet", "", "/deep-dives"))
 
     # --- Slack
     posts = [x for x in _jsonl(root / "data" / "state" / "slack-posts.jsonl") if x.get("day") == today and x.get("kind") == "main"]
@@ -150,7 +179,8 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
     if dd.exists():
         hb = (mac_now - dt.datetime.fromtimestamp(dd.stat().st_mtime)).total_seconds() / 60
         age = min(age, hb) if age is not None else hb
-    failed_jobs = [j for j in (q.get("last") or [])[:5] if j.get("status") not in ("ok", None)]
+    last_jobs = q.get("last") or []                # newest first; 12-10: a 12-08 failure showed as "last job failed"
+    failed_jobs = [j for j in last_jobs[:1] if j.get("status") not in ("ok", None)]   # two clean rehearsals later
     if age is None:
         tiles.append(tile("Runner", BAD, "no heartbeat on record", "", "/control", {"href": "/control", "label": "Reinstall services (Control)"}))
     elif age > 30:

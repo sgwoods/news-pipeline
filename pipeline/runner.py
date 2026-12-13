@@ -966,6 +966,11 @@ def enqueue(root: Path, recipe: str, args: dict | None = None, chat_approval: st
            "queued_by": queued_by, "queued_at": now.isoformat(timespec="seconds")}
     if chat_approval:
         job["chat_approval"] = chat_approval
+    base = job["id"]                              # 2026-12-01: seven remasters queued in one second overwrote each
+    n = 2                                         # other; a second job in the same second gets -2, -3, ...
+    while any((qdir(root, state) / f"{job['id']}.json").exists() for state in ("pending", "waiting", "running", "done")):
+        job["id"] = f"{base}-{n}"
+        n += 1
     validate(job, f"{job['id']}.json")
     p = qdir(root, "pending") / f"{job['id']}.json"
     _write(p, job)
