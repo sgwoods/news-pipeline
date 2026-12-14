@@ -346,7 +346,7 @@ def add_suggestions(root: Path, day: str, cands: list, stories: list, origin: st
             continue
         nums = [n for n in c.get("story_numbers") or [] if isinstance(n, int) and 1 <= n <= len(stories)]
         it = {"id": _qid(t + day), "topic": t[:120], "kind": c.get("kind", ""), "why_today": str(c.get("why_today", ""))[:300],
-              "angle": str(c.get("angle", ""))[:500], "search_hints": list(c.get("search_hints") or [])[:4],
+              "angle": str(c.get("angle", ""))[:ANGLE_MAX], "search_hints": list(c.get("search_hints") or [])[:4],
               "strength": c.get("strength"), "source_day": day, "story_ids": [i for n in nums for i in stories[n - 1].get("ids", [])],
               "story_headlines": [stories[n - 1].get("headline", "") for n in nums], "status": "suggested",
               "origin": origin, "created": dt.datetime.now().isoformat(timespec="seconds")}
@@ -402,6 +402,40 @@ def move_to(root: Path, qid: str, pos: int) -> None:
 
 
 TAKE_MAX = 800
+ANGLE_MAX = 1000             # the brief for the editor (the item's angle), editable on every open topic (12-13)
+HINTS_MAX = 6
+BRIEF_STATUSES = ("suggested", "queued", "scheduled")
+
+
+def set_brief(root: Path, qid: str, text: str, search_hints=None) -> dict:
+    """Steven's brief for the editor on a suggested, queued or scheduled topic (Steven, 12-13): it replaces the item's
+    angle, which the writer gets through angle_for(). '' puts the topic back as the angle. search_hints (a list, or
+    a string split on ';' or new lines) replace the item's hints when given; None leaves them as they are."""
+    from .takes import tidy
+    items = load_queue(root)
+    it = next((x for x in items if x["id"] == qid), None)
+    if not it:
+        raise KeyError(qid)
+    if it["status"] not in BRIEF_STATUSES:
+        raise ValueError(f"{qid} is {it['status']}: its brief can no longer change")
+    text = tidy(text)[:ANGLE_MAX]
+    it["angle"] = text or it["topic"]
+    if text:
+        it.update(brief_at=dt.datetime.now().isoformat(timespec="seconds"), brief_by="steven")
+    else:
+        it.pop("brief_at", None)
+        it.pop("brief_by", None)
+    if search_hints is not None:
+        raw = re.split(r"[;\n]+", search_hints) if isinstance(search_hints, str) else list(search_hints)
+        it["search_hints"] = [h for h in (tidy(str(x))[:200] for x in raw) if h][:HINTS_MAX]
+    save_queue(root, items)
+    return it
+
+
+def brief_of(item: dict) -> str:
+    """The brief as shown to Steven: the angle, unless it only repeats the topic."""
+    a = str(item.get("angle") or "").strip()
+    return "" if a == str(item.get("topic") or "").strip() else a
 
 
 def set_take(root: Path, qid: str, text: str) -> dict:
@@ -448,7 +482,8 @@ def snapshot(root: Path) -> list:
     sugg = sorted([x for x in items if x["status"] == "suggested"],
                   key=lambda x: (x.get("source_day", ""), x.get("strength") or 0), reverse=True)[:10]
     return [{"id": x["id"], "topic": x["topic"], "status": x["status"],
-             "why": (x.get("why_today") or "")[:200], "take": x.get("take", ""), "by": x.get("suggested_by", "")}
+             "why": (x.get("why_today") or "")[:200], "take": x.get("take", ""), "by": x.get("suggested_by", ""),
+             "brief": brief_of(x)}
             for x in up + sugg]
 
 
@@ -502,7 +537,7 @@ REMOTE_STATE = "data/state/dd-actions.json"
 
 
 def apply_remote(root: Path, cfg: dict, log=print) -> int:
-    """Apply Steven's clicks on the email queue page (Make next, up/down, dismiss, suggest) -> how many."""
+    """Apply Steven's clicks on the email queue page (Make next, up/down, dismiss, suggest, take, brief) -> how many."""
     from .mailer import call
     try:
         pull_reader_suggestions(root, cfg, log)
@@ -534,8 +569,10 @@ def apply_remote(root: Path, cfg: dict, log=print) -> int:
                     set_status(root, qid, "queued")
             elif op == "take":
                 set_take(root, qid, str(a.get("angle") or ""))
+            elif op == "brief":                  # the brief for the editor (12-13): the "angle" column carries it
+                set_brief(root, qid, str(a.get("angle") or ""))
             elif op == "add" and str(a.get("topic") or "").strip():
-                add_manual(root, str(a["topic"]).strip()[:200], str(a.get("angle") or "").strip()[:400])
+                add_manual(root, str(a["topic"]).strip()[:200], str(a.get("angle") or "").strip()[:ANGLE_MAX])
             n += 1
         except (KeyError, ValueError):
             pass
@@ -683,8 +720,10 @@ def draft_tomorrow(root: Path, cfg: dict, log=print) -> dict:
     target = (dt.date.today() + dt.timedelta(days=1)).isoformat()
     if latest(root, target):
         return {"skipped": f"{target} already has a deep dive record"}
-    if not plan_ahead(root, cfg, target, log=log):
+    item = plan_ahead(root, cfg, target, log=log)
+    if not item:
         return {"skipped": "nothing to draft"}
+    apply_brief_reply(root, cfg, target, item, log)     # a "B:" brief sent by email before the draft (12-13)
     rec = run(root, cfg, target, log=log, tts=False, draft=True)
     if rec.get("status") != "written":
         return {"skipped": rec.get("reason") or rec.get("status")}
@@ -713,6 +752,26 @@ def draft_tomorrow(root: Path, cfg: dict, log=print) -> dict:
     except Exception as e:  # noqa: BLE001
         log(f"draft email not sent: {e}"[:200])
     return out
+
+
+def apply_brief_reply(root: Path, cfg: dict, target: str, item: dict, log=print) -> str:
+    """Before the afternoon draft: the latest "B: <brief>" Steven sent about TARGET's deep dive (a reply to the evening
+    note or to the draft email, or the one-page form) becomes the brief of ITEM, the topic just scheduled for TARGET.
+    -> the brief applied, or ''."""
+    try:
+        from . import takes
+        brief = takes.fetch_dd_brief(root, cfg, target, log)
+    except Exception as e:  # noqa: BLE001
+        log(f"deep dive: brief by email not read ({e})"[:200])
+        return ""
+    if not brief or brief == brief_of(item):
+        return ""
+    try:
+        set_brief(root, item["id"], brief)
+    except (KeyError, ValueError):
+        return ""
+    log(f"Deep dive {target}: your brief for the editor from email ({len(brief.split())} words) is on {item['topic'][:60]}")
+    return brief
 
 
 def _put_take_part(root: Path, day: str, text: str, cfg: dict, log=print) -> bool:
@@ -757,10 +816,16 @@ def apply_draft_feedback(root: Path, cfg: dict, day: str, log=print) -> dict:
             fb["take"] = more["take"]
         if more.get("notes"):
             fb["notes"] = (fb.get("notes", "") + " " + more["notes"]).strip()
+        if more.get("brief"):
+            fb["brief"] = more["brief"]
     except Exception as e:  # noqa: BLE001
         log(f"deep dive: email/form feedback not read ({e})"[:200])
     out = {"take": False, "revised": False}
     qid = (rec.get("pick") or {}).get("queue_id")
+    brief = fb.get("brief", "")
+    if brief and brief != str((rec.get("pick") or {}).get("angle") or "").strip():
+        # a brief sent after the draft was written (12-13): the revision follows it, and it becomes the topic's brief
+        fb["notes"] = (f"Brief for the editor (revise the draft to follow it): {brief} " + fb.get("notes", "")).strip()
     if fb.get("take") and qid:
         with contextlib.suppress(KeyError):
             set_take(root, qid, fb["take"])
@@ -773,6 +838,9 @@ def apply_draft_feedback(root: Path, cfg: dict, day: str, log=print) -> dict:
             if x["id"] == qid:
                 x.update(status="scheduled", for_day=day)
         save_queue(root, items)
+        if brief:
+            with contextlib.suppress(KeyError, ValueError):
+                set_brief(root, qid, brief)
         log(f"Deep dive {day}: revising the draft from your notes ({len(notes.split())} words)")
         r = run(root, cfg, day, log=log, tts=False, notes=notes, previous=previous)
         out["revised"] = r.get("status") == "written"

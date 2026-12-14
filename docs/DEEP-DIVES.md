@@ -78,6 +78,16 @@ at inference time), a change in the trajectory of the field, or a story that has
   sections); the latest words win per slot, notes are joined. The Doc stays the route for the car: open it and talk
   it through with Claude, which writes into the two sections. The mail script's `takes` action accepts D and N
   (deploy it after the release: Queue → deploy-mailer).
+- **Brief for the editor** (Unreleased, Steven 12-13): every scheduled, queued or suggested topic has a brief, the
+  topic's angle (up to 1,000 characters), which the writer works from (`deepdive.angle_for`, plus the topic's search
+  hints as "Look up: …"). Edit it on the dashboard's Deep dives page (a box under each topic, with search hints; saved
+  through `/api/deep-dives/<id>/brief`), on the email queue page (a box per topic, op `brief`; the evening note's
+  "✎ Brief the editor" button opens it), or by email: reply **B: <brief>** to the evening note about tomorrow's deep
+  dive (or to the draft email, or in the one-page form's B box). At 15:30 `draft_tomorrow` reads the latest B for
+  tomorrow (`takes.fetch_dd_brief`) and puts it on the topic it just scheduled, before the draft is written. A B sent
+  after the draft makes the 05:00 run revise the draft to follow it (as a note), and the topic keeps it. Emptying the
+  brief puts the topic back as the angle. The mail script's `dd` action accepts `brief` and its `takes` action
+  accepts B (deploy it after the release: Queue → deploy-mailer).
 - **Takes edited in the Doc** (v0.2.25): after publication, a changed take in the deep-dive Doc re-records the deep
   dive and re-publishes its episode within 20 minutes; no email is re-sent.
 - **Readers suggest topics** (v0.2.29): a link in the email and on every deep-dive page; suggestions enter the queue

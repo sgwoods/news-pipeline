@@ -53,7 +53,8 @@ def new_items(root: Path, paths: dict, day: str, since: dt.datetime, min_importa
 
 
 def _block(r: dict) -> str:
-    v = (r.get("critique_verdict") or (r.get("critique") or {}).get("verdict") or "")
+    c = r.get("critique")                        # analysis records store critique_text(): a string (12-14 crash)
+    v = r.get("critique_verdict") or (c.get("verdict") if isinstance(c, dict) else str(c or "")[:120]) or ""
     return (f"- [{r.get('person', '')}] {r.get('headline') or r.get('title', '')} — {str(r.get('claim', ''))[:220]} "
             f"(importance {r.get('importance')}{'; critique: ' + v if v else ''}; {r.get('url', '')})")
 

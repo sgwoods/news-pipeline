@@ -2319,13 +2319,33 @@ def cmd_linkedin(cfg: dict, argv: list) -> int:
 
 
 def cmd_slack(cfg: dict, argv: list) -> int:
-    """./np slack test | fetch [HOURS]: links Steven shares in an internal Slack channel (read-only)"""
+    """./np slack test | fetch [HOURS] | archive CHANNEL [DAYS|all]: links shared in Slack (read-only; bot path
+    slack.channels, and the old user-token path while slack.enabled)"""
     import httpx
     import logging
     from pipeline import slacksource as ss
     sub = argv[0] if argv else "test"
     s = ss.scfg(cfg)
     if sub == "test":
+        bad = 0
+        with httpx.Client(timeout=20) as c:
+            for ch in ss.channels(cfg):             # the bot path (primary since 12-14)
+                try:
+                    info = ss.channel_by_id(c, ch["channel_id"], call=ss.bot_call)
+                    if not info.get("is_member"):
+                        raise ss.SlackError(f"channel {ch['channel_id']}: {ss.reason('not_in_channel')}")
+                    d = ss.bot_call(c, "conversations.history", channel=ch["channel_id"], limit=100)
+                    who = {str(a) for a in ch.get("authors") or []}
+                    msgs = [m for m in d.get("messages", []) if m.get("user") and not m.get("bot_id")]
+                    mine = sum(1 for m in msgs if m.get("user") in who)
+                    print(f"bot: #{info.get('name')} readable; last {len(msgs)} post(s)"
+                          + (f", {mine} by the listed authors" if who else "")
+                          + ("; archived" if ch.get("archive") else ""))
+                except ss.SlackError as e:
+                    bad += 1
+                    print(f"bot: #{ch.get('channel', ch['channel_id'])}: {e}")
+        if not s.get("enabled"):
+            return 1 if bad else 0
         with httpx.Client(timeout=20) as c:
             try:
                 me = ss._call(c, "auth.test")
@@ -2353,12 +2373,28 @@ def cmd_slack(cfg: dict, argv: list) -> int:
         logging.basicConfig(level=logging.INFO, format="%(message)s")
         logging.getLogger("httpx").setLevel(logging.WARNING)
         hours = int(argv[1]) if len(argv) > 1 else None
-        res = ss.fetch(ROOT, cfg, "manual", logging.getLogger("slack"), hours)
+        res = {"items": [], "sources": []}
+        if s.get("enabled"):
+            res = ss.fetch(ROOT, cfg, "manual", logging.getLogger("slack"), hours)
+        cres = ss.fetch_channels(ROOT, cfg, "manual", logging.getLogger("slack"), hours)
+        res["items"] += cres["items"]
+        mine = sum(1 for i in res["items"] if i.get("person") == "Shared by Steven")
+        print(f"{mine} shared by Steven, {len(res['items']) - mine} shared by others.")
         archive = Archive(ROOT, cfg["paths"])
         added = archive.add_items(res["items"], dt.date.today().isoformat())
         print(f"{len(res['items'])} shared link(s), {added} new archived.")
         if added and cfg.get("archive", {}).get("git_commit", True):
             print("git:", archive.git_commit(f"archive: {added} link(s) Steven shared"))
+        return 0
+    if sub == "archive" and len(argv) > 1:
+        days = None if len(argv) < 3 or argv[2] == "all" else int(argv[2])
+        try:
+            n = ss.archive_history(ROOT, cfg, argv[1], days)
+        except ss.SlackError as e:
+            print(f"Slack: {e}")
+            return 1
+        if n and cfg.get("archive", {}).get("git_commit", True):
+            print("git:", Archive(ROOT, cfg["paths"]).git_commit(f"slack: {n} post(s) archived from #{argv[1]}"))
         return 0
     print(cmd_slack.__doc__)
     return 2

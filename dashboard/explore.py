@@ -375,6 +375,9 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
                 deepdive.set_status(root, qid, op)
             elif op == "take":                   # Steven's own words, read verbatim after the deep dive
                 deepdive.set_take(root, qid, request.form.get("take", ""))
+            elif op == "brief":                  # the brief for the editor: the topic's angle, plus search hints (12-13)
+                hints = request.form.get("hints")
+                deepdive.set_brief(root, qid, request.form.get("brief", ""), None if hints is None else hints)
             else:
                 abort(404)
         except (KeyError, ValueError):
@@ -388,7 +391,7 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
         from pipeline import deepdive
         topic = (request.form.get("topic") or "").strip()[:120]
         if topic:
-            deepdive.add_manual(root, topic, (request.form.get("angle") or "").strip()[:500])
+            deepdive.add_manual(root, topic, (request.form.get("angle") or "").strip()[:deepdive.ANGLE_MAX])
             commit("deep dives: add (dashboard)", deepdive.QUEUE)
         return redirect(url_for("deepdive_page"))
 

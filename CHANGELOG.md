@@ -5,6 +5,23 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.65-beta · 2026-12-14
+- Slack: #cto-musings is read by the AI Briefing bot (`slack.channels`, id C02LG8YPU5V), not the Slack Connect
+  user token, which had failed since 11-12 when the briefing workspace's trial ended (`slack.enabled: false`; the
+  code stays). A channel's new `authors:` list keeps the owner's links with the owner's label (follow closely) and the owner's
+  words on a link as take candidates, as before; everyone else's links stay plain shared links, posters never
+  stored. `archive: true` keeps every post privately in `data/slack/<channel>/` for historical reviews (Steven,
+  12-14); `./np slack archive cto-musings all` backfills. Slack errors now say the real reason (looked up by id).
+- Morning check: no longer crashes when a new item carries a written critique (12-14: the 08:00 check failed with
+  `'str' object has no attribute 'get'` and judged nothing; the edition stood).
+- Deep dives: a **Brief for the editor** on every scheduled, queued or suggested topic (Steven, 12-13), not only
+  when a topic is added. It is the topic's angle (now up to 1,000 characters), carried into the writer prompt by
+  `angle_for()` as before. Edit it in a box under each topic on the dashboard's Deep dives page (with search hints)
+  and on the email queue page (the evening note gains a "✎ Brief the editor" button). Or send it by email: **B:
+  <brief>** in a reply to the evening note (or the draft email, or the one-page form) — the 15:30 draft reads the
+  latest B for tomorrow and is written from it; a B after the draft makes the 05:00 run revise to follow it.
+  Mail script: `dd` op `brief`, `takes` slot B, a `brief` column on the queue tab (deploy-mailer after the release).
+
 ## v0.2.64-beta · 2026-12-13
 - Network outages (12-01 → 12-08: no DNS on five mornings). Before the fetch the run resolves two known hosts
   (`network.check_hosts`). With no DNS the 05:00 run re-checks every 10 min until `network.wait_until` (07:30,

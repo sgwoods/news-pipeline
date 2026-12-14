@@ -152,7 +152,7 @@ case "$cmd" in
   relink)    run $PY run.py --relink "${1:?usage: ./np relink YYYY-MM-DD}" ;;   # links + labels in an existing briefing, no model/audio
   feedback)  run $PY run.py --feedback "${@:-list}" ;;           # list | fetch [DAYS] | triage | set ID STATUS | todo ID
   linkedin)  run $PY run.py --linkedin "${@:-list}" ;;           # import [PATH] | list [N]: own posts from LinkedIn's export (data/inbox/)
-  slack)     run $PY run.py --slack "${@:-test}" ;;              # test | fetch [HOURS]: links Steven shares in Slack
+  slack)     run $PY run.py --slack "${@:-test}" ;;              # test | fetch [HOURS] | archive CHANNEL [DAYS|all]: Slack links (bot path)
   say-compare) run $PY run.py --say "compare: ${1:?usage: ./np say-compare \"a take\"}" ;;   # a take, before/after pauses
   say)       run $PY run.py --say "${1:?usage: ./np say \"text\"}" ;;   # hear TEXT with pronunciations.yaml
   voices)    run $PY run.py --voices ;;                         # sample clip per candidate voice
@@ -194,7 +194,7 @@ case "$cmd" in
 ./np profiles [DAYS]    sites/sources seen recently with no source profile
 ./np relink DAY         re-run links + labels on an existing briefing (no model, no audio)
 ./np feedback           reader replies: list | fetch [DAYS] | triage | set ID STATUS | todo ID
-./np slack test|fetch   links you share in Slack;  ./np linkedin import|list   your own LinkedIn posts
+./np slack test|fetch|archive   Slack links and the #cto-musings archive;  ./np linkedin import|list   your own LinkedIn posts
 ./np release-check      the release gate: [live] | approve "note" (Steven only) | install-hooks
 ./np preflight          evening check that the release approval is current (the 20:30 service runs it)
 ./np runner status      the run queue (jobs Claude queues; you decide): status | approve ID | reject ID | install

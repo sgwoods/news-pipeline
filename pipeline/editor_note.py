@@ -14,6 +14,13 @@ from pathlib import Path
 STAMP = "data/state/editor-note.json"
 
 
+def note_needle(target: str) -> str:
+    """The subject words of the note about TARGET's deep dive (sent the day before): replies to it are matched on
+    them, so a "B: <brief>" reply reaches the editor before the afternoon draft (pipeline/takes.fetch_dd_brief)."""
+    d = dt.date.fromisoformat(target)
+    return f"for you: tomorrow's deep dive ({d.strftime('%a %b')} {d.day})"
+
+
 def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> dict:
     from . import deepdive, watchlist
     from . import localport
@@ -34,7 +41,8 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
     page = "{{SCRIPT}}?action=queue&t={{OWNER}}"       # filled in by the mail script, for Steven's address only
     from urllib.parse import quote
     LABELS = {"next": "Make this next", "up": "↑ Move up", "down": "↓ Move down", "queue": "＋ Add to Up next",
-              "take": "✍ Add your take", "dismiss": "✕ Dismiss", "suggest": "Suggest as a deep dive"}
+              "take": "✍ Add your take", "brief": "✎ Brief the editor", "dismiss": "✕ Dismiss",
+              "suggest": "Suggest as a deep dive"}
 
     def link(op, qid="", topic=""):
         return page + (f"&pick={qid}" if qid else "") + f"&op={op}" + (f"&topic={quote(topic[:200])}" if topic else "")
@@ -59,7 +67,11 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
         else "Tomorrow's deep dive")
     if nxt:
         item(nxt["topic"], nxt.get("why_today") or nxt.get("angle", ""),
-             ("take", "down", "dismiss") if len(up) > 1 else ("take", "dismiss"), nxt["id"], nxt.get("take", ""))
+             ("take", "brief", "down", "dismiss") if len(up) > 1 else ("take", "brief", "dismiss"), nxt["id"], nxt.get("take", ""))
+        L.append('  Brief for the editor: reply to this note with "B: what the episode should be about" before the '
+                 "15:30 draft and the draft is written from it.")
+        H.append('<p style="margin:0 0 8px;color:#555;font-size:13px">Brief for the editor: reply to this note with '
+                 '"B: what the episode should be about" before the 15:30 draft and the draft is written from it.</p>')
         if nxt.get("auto"):
             L.append("  (Claude's pick: nothing was queued. Change it below or on the queue page.)")
             H.append('<p style="margin:0 0 8px;color:#555">Claude\'s pick: nothing was queued. Change it below or on the queue page.</p>')
@@ -96,8 +108,7 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
              f'<p style="margin:12px 0 0;color:#555;font-size:13px">Changes apply at the next morning run. On your Mac: '
              f'<a href="{dash}/deep-dives">Deep dives</a> · <a href="{dash}/watchlist">Watchlist</a>. '
              f'Only you receive this note.</p>')
-    d = dt.date.fromisoformat(day) + dt.timedelta(days=1)
-    subject = f"AI Briefing · for you: tomorrow's deep dive ({d.strftime('%a %b')} {d.day})" + (f": {nxt['topic']}" if nxt else "")
+    subject = f"AI Briefing · {note_needle(tomorrow)}" + (f": {nxt['topic']}" if nxt else "")
     html = ('<!doctype html><html><body style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;'
             'max-width:640px;margin:0 auto;padding:16px;color:#111">' + "".join(H) + "</body></html>")
     return {"subject": subject[:150], "html": html, "text": "\n".join(L).strip()}

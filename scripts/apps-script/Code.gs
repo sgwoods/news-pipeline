@@ -38,6 +38,7 @@ var HEAD = ['email', 'status', 'token', 'created', 'confirmed', 'updated', 'sour
 var RSHEET = 'ratings';
 var RHEAD = ['day', 'who', 'email', 'score', 'note', 'at', 'src'];
 var QSHEET = 'dd_queue', QHEAD = ['id', 'topic', 'status', 'why', 'take', 'by'];   // take: Steven's own words; by: who suggested it
+QHEAD.push('brief');                                 // 12-13: the brief for the editor (the topic's angle), a later column
 var ASHEET = 'dd_actions', AHEAD = ['at', 'op', 'id', 'topic', 'angle'];
 var SGSHEET = 'dd_suggestions', SGHEAD = ['at', 'email', 'name', 'topic', 'why', 'status'];   // readers' deep-dive ideas (v0.2.29)
 var TSHEET = 'takes', THEAD = ['at', 'day', 'slot', 'text', 'done'];   // Steven's takes from the site page
@@ -157,9 +158,10 @@ function tabRows_(name, head) {
 
 function writeQueue_(rows) {                         // the snapshot the queue page shows (pipeline order)
   var sh = tab_(QSHEET, QHEAD);
+  sh.getRange(1, 1, 1, QHEAD.length).setValues([QHEAD]);   // an older tab gains the brief column
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, QHEAD.length).clearContent();
   if (rows.length) sh.getRange(2, 1, rows.length, QHEAD.length).setNumberFormat('@')
-    .setValues(rows.map(function (r) { return QHEAD.map(function (h) { return String(r[h] || '').slice(0, h === 'take' ? 800 : 300); }); }));
+    .setValues(rows.map(function (r) { return QHEAD.map(function (h) { return String(r[h] || '').slice(0, h === 'take' ? 800 : h === 'brief' ? 1000 : 300); }); }));
 }
 
 function isOwnerToken_(t) { return !!ownerOf_(t, 'q'); }
@@ -171,13 +173,14 @@ function clean_(s, n) { return String(s || '').replace(/[\u0000-\u001f]+/g, ' ')
 
 // One action from the page: logged for the pipeline, and applied to the snapshot so the page shows it now.
 function queueAction_(op, id, topic, angle) {
-  tab_(ASHEET, AHEAD).appendRow([now_(), op, clean_(id, 20), clean_(topic, 200), clean_(angle, op === 'take' ? 800 : 400)].map(safeCell_));
+  tab_(ASHEET, AHEAD).appendRow([now_(), op, clean_(id, 20), clean_(topic, 200), clean_(angle, op === 'take' ? 800 : 1000)].map(safeCell_));
   var q = tabRows_(QSHEET, QHEAD), i = -1;
   q.forEach(function (r, n) { if (r.id === id) i = n; });
   var up = q.filter(function (r) { return r.status === 'queued'; });
   if (op === 'add') q.push({ id: 'new', topic: clean_(topic, 200), status: 'queued', why: 'Suggested by you; added at the next run.' });
   else if (i >= 0 && op === 'dismiss') q.splice(i, 1);
   else if (i >= 0 && op === 'take') q[i].take = clean_(angle, 800);
+  else if (i >= 0 && op === 'brief') q[i].brief = clean_(angle, 1000);
   else if (i >= 0 && op === 'queue' && q[i].status !== 'queued') {   // to the end of Up next
     var iq = q.splice(i, 1)[0], last = -1;
     iq.status = 'queued';
@@ -212,13 +215,23 @@ function queuePage_(t, note, pick, pop, ptopic) {
       '</textarea><button style="margin-top:4px;padding:6px 12px;border-radius:999px;border:1px solid #2c4a66;' +
       'background:#112a42;color:#eff7ff;font:inherit;font-size:13px;cursor:pointer">Save my take</button></form>';
   };
+  var briefForm = function (r) {                     // the brief for the editor: the topic's angle, what the writer works from
+    return '<form method="post" action="' + url + '" target="_top" style="margin-top:6px">' +
+      '<input type="hidden" name="action" value="dd"><input type="hidden" name="t" value="' + esc_(t) + '">' +
+      '<input type="hidden" name="op" value="brief"><input type="hidden" name="id" value="' + esc_(r.id) + '">' +
+      '<textarea name="angle" maxlength="1000" rows="3" placeholder="Brief for the editor (optional): what this episode ' +
+      'should be about; the writer works from it" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:10px;' +
+      'border:1px solid #2c4a66;background:#07131f;color:#eff7ff;font:inherit;font-size:14px">' + esc_(r.brief || '') +
+      '</textarea><button style="margin-top:4px;padding:6px 12px;border-radius:999px;border:1px solid #2c4a66;' +
+      'background:#112a42;color:#eff7ff;font:inherit;font-size:13px;cursor:pointer">Save brief</button></form>';
+  };
   var row = function (r, n) {
     return '<div id="q-' + esc_(r.id) + '" style="padding:12px 0;border-top:1px solid #23415d"><b>' + (r.status === 'queued' ? (n + 1) + '. ' : '') +
       esc_(r.topic) + '</b>' + (r.by ? ' <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:#2a4a66;color:#d9f7ff">suggested by ' + esc_(r.by) + '</span>' : '') +
       (r.why ? '<div style="font-size:13px;color:#9cc4df">' + esc_(r.why) + '</div>' : '') +
       (r.id === 'new' ? '' : '<div>' + (n === 0 && r.status === 'queued' ? '' : btn('next', r.id, 'Make next', true)) +
         (r.status === 'queued' ? btn('up', r.id, '↑') + btn('down', r.id, '↓') : btn('queue', r.id, '＋ Up next')) +
-        btn('dismiss', r.id, 'Dismiss') + '</div>' + takeForm(r)) +
+        btn('dismiss', r.id, 'Dismiss') + '</div>' + briefForm(r) + takeForm(r)) +
       '</div>';
   };
   var queued = q.filter(function (r) { return r.status === 'queued'; });
@@ -231,6 +244,8 @@ function queuePage_(t, note, pick, pop, ptopic) {
       dismiss: ['Dismiss <b>%</b>?', 'Yes, dismiss it']}[pop || 'next'];
     if (it && pop === 'take') top = '<div style="padding:12px 14px;border-radius:14px;background:#10314a;margin-bottom:10px">' +
       'Your take on <b>' + esc_(it.topic) + '</b>' + takeForm(it) + '</div>';
+    else if (it && pop === 'brief') top = '<div style="padding:12px 14px;border-radius:14px;background:#10314a;margin-bottom:10px">' +
+      'Brief for the editor on <b>' + esc_(it.topic) + '</b>' + briefForm(it) + '</div>';
     else if (it && ask) top = '<div style="padding:12px 14px;border-radius:14px;background:#10314a;margin-bottom:10px">' +
       ask[0].split('%').join(esc_(it.topic)) + '<div>' + btn(pop || 'next', it.id, ask[1], true) + '</div></div>';
   }
@@ -244,7 +259,7 @@ function queuePage_(t, note, pick, pop, ptopic) {
     '<input type="hidden" name="op" value="add">' +
     '<input name="topic" maxlength="200" required placeholder="Topic" value="' + esc_(ptopic || '') + '" style="width:100%;box-sizing:border-box;margin:4px 0;' +
     'padding:10px 12px;border-radius:12px;border:1px solid #2c4a66;background:#07131f;color:#eff7ff;font:inherit">' +
-    '<textarea name="angle" maxlength="400" rows="2" placeholder="Angle (optional): what you want explained" ' +
+    '<textarea name="angle" maxlength="1000" rows="2" placeholder="Brief for the editor (optional): what you want explained" ' +
     'style="width:100%;box-sizing:border-box;margin:4px 0;padding:10px 12px;border-radius:12px;border:1px solid #2c4a66;' +
     'background:#07131f;color:#eff7ff;font:inherit"></textarea>' +
     '<button style="margin-top:6px;padding:10px 18px;border:0;border-radius:999px;background:#67e6a8;color:#06221a;' +
@@ -585,12 +600,13 @@ function doPost_(e) {
   if (p.action === 'dd') {                            // the queue page's buttons: owner token only
     if (!isOwnerToken_(p.t)) return page_('Link not recognised', '<p>This link only works from your own evening note.</p>');
     var op = String(p.op || '');
-    if (['next', 'up', 'down', 'dismiss', 'add', 'queue', 'take'].indexOf(op) < 0) return page_('That didn\'t work', '<p>Unknown action.</p>');
+    if (['next', 'up', 'down', 'dismiss', 'add', 'brief', 'queue', 'take'].indexOf(op) < 0) return page_('That didn\'t work', '<p>Unknown action.</p>');
     if (op === 'add' && !clean_(p.topic, 200)) return queuePage_(String(p.t), 'Type a topic first.', '');
     queueAction_(op, String(p.id || ''), p.topic, p.angle);
     return queuePage_(String(p.t), {next: 'Done: that airs next.', up: 'Moved up.', down: 'Moved down.',
       dismiss: 'Dismissed.', add: 'Added to Up next.', queue: 'Added to the end of Up next.',
-      take: clean_(p.angle, 800) ? 'Your take is saved: read after the deep dive when it airs.' : 'Your take is cleared.'}[op], '');
+      take: clean_(p.angle, 800) ? 'Your take is saved: read after the deep dive when it airs.' : 'Your take is cleared.',
+      brief: clean_(p.angle, 1000) ? 'Your brief is saved: the editor writes from it.' : 'Your brief is cleared: the topic stands on its own.'}[op], '');
   }
   if (p.action === 'suggest') {                       // a reader's deep-dive suggestion; token optional (site), capped
     if (p.website) return page_('Thanks', '<p>Thanks.</p>');
@@ -628,14 +644,14 @@ function doPost_(e) {
     if (!validDay_(p.d)) return page_('That didn\'t work', '<p>Unknown day.</p>');
     var tk = {};
     try { tk = JSON.parse(String(p.takes || '{}')); } catch (err) { tk = {}; }
-    Object.keys(p).forEach(function (k) { if (/^s_(\d{1,2}|T|W|D|N)$/i.test(k) && String(p[k]).trim()) tk[k.slice(2)] = p[k]; });   // D/N: the deep dive's take and notes (11-20)
+    Object.keys(p).forEach(function (k) { if ((/^s_(\d{1,2}|T|W|D|N)$/i.test(k) || /^s_B$/i.test(k)) && String(p[k]).trim()) tk[k.slice(2)] = p[k]; });   // D/N: the deep dive's take and notes (11-20); B: its brief (12-13)
     var sh = tab_(TSHEET, THEAD), n = 0, done = String(p.done || '') === '1', at = isoStr_(new Date());
     var put = function (row) {                       // as text: Sheets would turn "2026-10-25" into a date cell
       sh.getRange(sh.getLastRow() + 1, 1, 1, THEAD.length).setNumberFormat('@').setValues([row.map(safeCell_)]);
     };
     Object.keys(tk).slice(0, 20).forEach(function (k) {
       var slot = String(k).toUpperCase().slice(0, 2), text = clean_(tk[k], 1500);
-      if (!/^(\d{1,2}|T|W|D|N)$/.test(slot) || !text) return;
+      if (!/^(\d{1,2}|T|W|D|N|B)$/.test(slot) || !text) return;
       put([at, String(p.d), slot, text, '']);
       n++;
     });
