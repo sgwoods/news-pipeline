@@ -306,8 +306,48 @@ SHARE_JS = """
     const url = b.dataset.url || location.href;
     try { await navigator.clipboard.writeText(url); b.textContent = "Copied"; } catch (e) { prompt("Copy this link:", url); }
   }));
+  // Plays on the site, one per player per page view, as GoatCounter events (only where its script is on the page)
+  document.querySelectorAll("audio").forEach(a => { let sent = false; a.addEventListener("play", () => {
+    if (sent || !window.goatcounter || !window.goatcounter.count) return;
+    sent = true;
+    const f = (a.currentSrc || a.src || "").split("/").pop();
+    window.goatcounter.count({path: "play/" + f, title: "Play " + f, event: true});
+  }); });
 })();
 """
+
+
+def via(url: str, source: str) -> str:
+    """URL tagged with where the reader came from (?utm_source=email|slack|podcast), so GoatCounter can tell the
+    channels apart (Steven, 12-14: some read in the Slack channel, some by podcast). Fragments stay last."""
+    if not url or "utm_source=" in url:
+        return url
+    head, _, frag = url.partition("#")
+    return head + ("&" if "?" in head else "?") + f"utm_source={source}" + (f"#{frag}" if frag else "")
+
+
+OP3 = "https://op3.dev/e/"
+
+
+def op3(cfg: dict, url: str) -> str:
+    """The podcast feed's enclosure through OP3 (op3.dev), a free, open download counter that redirects to the MP3:
+    podcast apps fetch the feed's audio straight from GitHub Pages, which keeps no logs (Steven, 12-14). Production
+    only, and only with podcast.downloads: op3."""
+    if ((cfg.get("podcast") or {}).get("downloads") != "op3" or _is_staging() or not url.startswith("https://")
+            or url.startswith(OP3)):
+        return url
+    return OP3 + url.removeprefix("https://")
+
+
+def _analytics(cfg: dict) -> str:
+    """GoatCounter's script (Steven, 12-14: free, no cookies, no personal data): page views and, through
+    share.js, plays. Production pages only: previews and staging are never counted."""
+    import re as _re
+    code = str(((cfg.get("analytics") or {}).get("goatcounter") or {}).get("code") or "")
+    if not _re.fullmatch(r"[a-z0-9-]{2,40}", code) or _is_staging():
+        return ""
+    return (f'<script data-goatcounter="https://{code}.goatcounter.com/count" async '
+            f'src="//gc.zgo.at/count.js"></script>')
 
 
 def _dd_head(md: str) -> str:
@@ -437,7 +477,7 @@ def _page(title: str, body: str, rel: str = "", cfg: dict | None = None, bare: b
             + f'<a href="{rel}index.html#listen">Add the podcast</a> · '
             f'<a href="{rel}feed.xml">RSS</a> · <a href="{rel}podcast.xml">Podcast feed</a> · '
             f'<a href="{rel}{DD_FEED}">Deep-dive feed</a>'
-            + _version_links(rel, cfg or {}, sc) + '</footer></body></html>')
+            + _version_links(rel, cfg or {}, sc) + '</footer>' + _analytics(cfg or {}) + '</body></html>')
 
 
 def _is_staging() -> bool:
@@ -981,7 +1021,7 @@ def build_podcast(root: Path, cfg: dict, out: Path, episodes: list, base_url: st
             f"<description>{htmllib.escape(summary + ' ' + ai_note)}</description>"
             f"<content:encoded><![CDATA[{notes}]]></content:encoded>"
             f"<itunes:summary>{htmllib.escape(summary + ' ' + ai_note)}</itunes:summary>"
-            f'<enclosure url="{base}/audio/{e.get("file") or e["day"] + ".mp3"}" length="{mp3.stat().st_size}" type="audio/mpeg"/>'
+            f'<enclosure url="{op3(cfg, base + "/audio/" + (e.get("file") or e["day"] + ".mp3"))}" length="{mp3.stat().st_size}" type="audio/mpeg"/>'
             + (f"<itunes:duration>{dur}</itunes:duration>" if dur else "")
             + (f'<podcast:transcript url="{base}/audio/{e["vtt"]}" type="text/vtt"/>' if e.get("vtt") else "")
             + f"<itunes:episodeType>{e.get('type', 'full')}</itunes:episodeType><itunes:explicit>false</itunes:explicit></item>")

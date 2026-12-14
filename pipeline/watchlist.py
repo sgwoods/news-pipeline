@@ -141,16 +141,24 @@ def query_of(c: dict) -> str:
 
 # ---------- store ----------
 
-def mentions(root: Path, days: int = 30) -> list:
+def mentions(root: Path, days: int = 30, include_hidden: bool = False) -> list:
+    """Mentions found in the last DAYS, newest first. Those Steven marked "not relevant" (pipeline/notrelevant.py,
+    12-14) are left out unless INCLUDE_HIDDEN."""
     p = root / STORE
     if not p.exists():
         return []
     cut = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    ids, pairs = (set(), set())
+    if not include_hidden:
+        from .notrelevant import hidden
+        ids, pairs = hidden(root)
     out = []
     for ln in p.read_text("utf-8").splitlines():
         try:
             r = json.loads(ln)
         except json.JSONDecodeError:
+            continue
+        if r.get("id") in ids or (str(r.get("company", "")).lower(), r.get("url")) in pairs:
             continue
         if (r.get("published") or r.get("found", ""))[:10] >= cut:
             out.append(r)
@@ -164,7 +172,7 @@ def _mid(company: str, url: str) -> str:
 def add_mentions(root: Path, rows: list) -> list:
     p = root / STORE
     p.parent.mkdir(parents=True, exist_ok=True)
-    have = {r["id"] for r in mentions(root, 3650)}
+    have = {r["id"] for r in mentions(root, 3650, include_hidden=True)}
     new = []
     for r in rows:
         r["id"] = _mid(r["company"] + "|" + (r.get("person") or r.get("competitor") or ""), r["url"])
@@ -347,13 +355,27 @@ def gnews(c: dict, client, days: int = 2) -> list:
             title = title[: -len(via) - 3]
         if not link.startswith("http") or not pat.search(title):
             continue                             # the name must be in the headline (no loose matches)
+        desc = _plain(it.findtext("description") or "")
+        if desc.startswith(title):
+            desc = desc[len(title):].strip()
+        if via and desc.endswith(via):
+            desc = desc[: -len(via)].strip()
+        if not matches(c, f"{title}\n{desc}"):
+            continue                             # 12-14: qualifiers and startup cues apply to news too
         try:
             pub = parsedate_to_datetime(it.findtext("pubDate") or "").isoformat()
         except (TypeError, ValueError):
             pub = ""
         out.append({"company": c["name"], "title": title[:200], "url": link, "source": "news", "via": via,
-                    "published": pub, "found": now, "own_site": False, "provider": "google-news"})
+                    "published": pub, "found": now, "own_site": False, "provider": "google-news",
+                    **({"snippet": desc[:300]} if desc else {})})
     return out
+
+
+def _plain(html: str) -> str:
+    """An RSS description's HTML as plain text (Google News: the headline link, then the outlet)."""
+    import html as htmllib
+    return re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", html or ""))).strip()
 
 
 def _dedupe_titles(rows: list) -> list:
@@ -382,8 +404,11 @@ def gdelt_all(companies: list, client, days: int = 2) -> list:
     for c in companies:
         pat = _pattern(c)
         for r in rows:
-            if pat.search(r["title"]) or pat.search(r["url"]):
-                own = bool(c.get("site")) and urlparse(r["url"]).netloc.lower().removeprefix("www.").endswith(c["site"])
+            if not (pat.search(r["title"]) or pat.search(r["url"])):
+                continue
+            own = bool(c.get("site")) and urlparse(r["url"]).netloc.lower().removeprefix("www.").endswith(c["site"])
+            slug = re.sub(r"[-_/.+]+", " ", urlparse(r["url"]).path)    # the address's words, for the qualifiers
+            if own or matches(c, f"{r['title']}\n{slug}"):             # 12-14: qualifiers and cues apply to news too
                 out.append({**r, "company": c["name"], "own_site": own})
     return out
 
@@ -451,6 +476,19 @@ def bluesky_posts(c: dict, client, days: int = 2) -> list:
     return out
 
 
+def gate_news(root: Path, cfg: dict, companies: list, news: list, llm=None, log=print) -> list:
+    """New news rows through the local-model relevance gate (pipeline/watchgate.py, 12-14). Rows already in the store
+    are left out first (they would be dropped as duplicates anyway). Never raises: on any error the rows pass."""
+    have = {r["id"] for r in mentions(root, 3650, include_hidden=True)}
+    news = [r for r in news if _mid(r["company"] + "|", r["url"]) not in have]
+    try:
+        from . import watchgate
+        return watchgate.gate(root, cfg, companies, news, llm=llm, log=log)
+    except Exception as e:  # noqa: BLE001 - the gate never blocks the watchlist
+        log(f"Watchlist gate skipped: {type(e).__name__}: {e}"[:200])
+        return news
+
+
 def fetch(root: Path, cfg: dict, log=print, items: list | None = None, news_days: int = 2) -> dict:
     """Daily: scan today's archive items + GDELT news per company -> new mention rows."""
     companies = load(root)
@@ -482,7 +520,7 @@ def fetch(root: Path, cfg: dict, log=print, items: list | None = None, news_days
                 errors.append(f"GDELT: {e}")
             except Exception as e:  # noqa: BLE001
                 errors.append(f"GDELT: {type(e).__name__}")
-            rows += _dedupe_titles(news)
+            rows += gate_news(root, cfg, companies, _dedupe_titles(news), log=log)
             for c in companies:
                 try:
                     rows += bluesky_posts(c, client)

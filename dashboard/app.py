@@ -937,6 +937,8 @@ def create_app(root: Path = ROOT) -> Flask:
 
     from dashboard import explore
     explore.register(app, root, cfg, P, _check_post, render_markdown_safely, DAY_RE)
+    from dashboard import readers                  # engagement first (Steven, 12-14)
+    readers.register(app, root)
     return app
 
 

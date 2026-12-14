@@ -38,6 +38,10 @@ You are building Steven's daily AI news pipeline. It runs on his MacBook Pro now
 - Public output (site, podcast, email, hub page) never names Steven, never names people from his private network
   ("an industry expert"), never mentions his board seats or conflicts (private context only), never exposes his
   personal links, addresses or settings. Shared items are credited to the outlet. Published sources may be named.
+- Nothing made up (Steven, 12-14): no invented names, headlines or quotes anywhere, tests included. Use real names
+  and verbatim published headlines. Companies and founders in the public domain (their site, published coverage)
+  may be named, in the public code too (owner.yaml `export_public`). Never internal, non-public material; Steven's
+  own comments and takes are the only private words used.
 - Fact checking before anything goes out: cut what can't be traced (after searching for it), block only on privacy
   or a contradicted Must read (docs/FACT-CHECKING.md).
 - **Steven's files**: `perspective.md`, `house_views.md`, `author*.md`, `newsletters.yaml`, `conflicts.yaml`,

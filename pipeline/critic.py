@@ -247,11 +247,129 @@ def pronunciation(root: Path, cfg: dict | None, end: str, days: int = 7, limit: 
                  f'<th {th}>Days</th><th {th}>Proposed entry / heard as</th></tr>{"".join(body)}</table>')
     html += (f'<p style="margin:8px 0 0;font-size:12px;color:{C["muted"]}">Full list: ./np pronounce review. '
              f'Entries go in pronunciations.yaml; audition names with ./np say first.</p>')
+    h2, l2 = pronunciation_auto(root, end, days)
+    return html + h2, lines + l2
+
+
+def pronunciation_auto(root: Path, end: str, days: int = 7) -> tuple:
+    """The week's automatic pronunciation work (pipeline/pronauto.py): entries added before voicing, entries
+    researched with a source, and the words no source settled, as numbered questions. -> (html, text lines)."""
+    try:
+        from . import pronauto
+        wk = pronauto.week(root, end, days)
+    except Exception as e:  # noqa: BLE001
+        msg = f"Automatic pronunciations unavailable: {type(e).__name__}: {e}"[:200]
+        return f'<p style="margin:8px 0 0;font-size:13px;color:{C["muted"]}">{_esc(msg)}</p>', [msg]
+    p = f'style="margin:8px 0 4px;font-size:13px;color:{C["text"]}"'
+    li = f'style="font-size:12px;color:{C["text"]}"'
+    html, lines = "", []
+
+    def block(title, rows, fmt, ordered=False):
+        nonlocal html, lines
+        if not rows:
+            return
+        tag = "ol" if ordered else "ul"
+        html += f'<p {p}><b>{_esc(title)}</b></p><{tag} style="margin:0;padding-left:20px">' + \
+            "".join(f"<li {li}>{_esc(fmt(r))}</li>" for r in rows) + f"</{tag}>"
+        lines.append(title)
+        lines.extend(f"  {i}. {fmt(r)}" if ordered else f"  - {fmt(r)}" for i, r in enumerate(rows, 1))
+
+    block(f"Added automatically this week ({len(wk['auto'])}, prefix compounds the voice's dictionary verified)", wk["auto"],
+          lambda r: f"{r['word']} → {r.get('entry')} ({r.get('reason') or r.get('how')}, {r.get('date')})")
+    block(f"Researched and added ({len(wk['researched'])})", wk["researched"],
+          lambda r: f"{r['word']} → {r.get('entry')} (source: {r.get('source')})")
+    if wk["fine"]:
+        line = "Researched, the voice already says it right: " + ", ".join(r["word"] for r in wk["fine"])
+        html += f'<p {p}>{_esc(line)}</p>'
+        lines.append(line)
+    block("Questions for you: how are these said? (no source settled it)", wk["questions"],
+          lambda r: f"{r['word']}" + (f": {r['evidence']}" if r.get("evidence") else ""), ordered=True)
     return html, lines
 
 
-def render(root: Path, date: str | None = None, cfg: dict | None = None) -> dict:
+def not_relevant(root: Path, end: str, days: int = 7) -> tuple:
+    """The week's "not relevant" marks (pipeline/notrelevant.py, 12-14), mentions grouped by company, and for a company
+    with 2+ marks a proposed watchlist.yaml change, as text for Steven to approve (never written) -> (html, text
+    lines). Never raises."""
+    try:
+        from . import notrelevant, watchlist
+        wk = notrelevant.weekly(root, end, days)
+        cos = {c["name"].lower(): c for c in watchlist.load(root)}
+    except Exception as e:  # noqa: BLE001 - a section of a private email, never a failure
+        msg = f"Not-relevant marks unavailable: {type(e).__name__}: {e}"[:200]
+        return f'<p style="margin:0;font-size:13px;color:{C["muted"]}">{_esc(msg)}</p>', [msg]
+    by, sugg = wk["mentions"], wk["suggestions"]
+    if not by and not sugg:
+        msg = f"No marks in the last {days} days."
+        return f'<p style="margin:0;font-size:13px;color:{C["muted"]}">{msg}</p>', [msg]
+    li = f'style="font-size:13px;margin:0 0 6px;color:{C["text"]}"'
+    html, lines, props = "", [], []
+    if by:
+        html += '<ul style="margin:0 0 8px;padding-left:20px">'
+        for name, rows in by.items():
+            items = "; ".join(f'"{r.get("title", "")[:90]}"' + (f" ({r['why']})" if r.get("why") else "") for r in rows[:5])
+            html += f'<li {li}><b>{_esc(name)}</b> · {len(rows)}: {_esc(items)}</li>'
+            lines.append(f"  {name} ({len(rows)}): {items}")
+            if len(rows) >= 2:
+                props.append(notrelevant.propose(cos.get(name.lower()), name, rows))
+        html += "</ul>"
+    if sugg:
+        s = "; ".join(r.get("topic") or r.get("title", "") for r in sugg[:8])
+        html += f'<p style="margin:0 0 8px;font-size:13px;color:{C["text"]}"><b>Deep-dive suggestions</b> · {len(sugg)}: {_esc(s)}</p>'
+        lines.append(f"  Deep-dive suggestions ({len(sugg)}): {s}")
+    if props:
+        html += (f'<p style="margin:8px 0 4px;font-size:13px;color:{C["text"]}"><b>Proposed watchlist.yaml changes</b> '
+                 f'(for your OK; nothing is changed until you edit the file):</p><ul style="margin:0;padding-left:20px">'
+                 + "".join(f'<li style="font-size:12px;margin:0 0 4px;font-family:Menlo,monospace;color:{C["text"]}">'
+                           f'{_esc(p)}</li>' for p in props) + "</ul>")
+        lines += ["  Proposed watchlist.yaml changes (for your OK, never written):"] + [f"    {p}" for p in props]
+    return html, lines
+
+
+def _metrics(root: Path, cfg: dict | None, end: str, slack_call=None, lister=None):
+    from . import weekly
+    m = weekly.collect(root, cfg or {}, end, slack_call=slack_call, lister=lister)
+    return m, weekly
+
+
+def render_metrics_only(root: Path, date: str, cfg: dict | None = None, slack_call=None, lister=None) -> dict:
+    """A week with no critic result (the Saturday session didn't run): the numbers go out anyway."""
+    m, weekly = _metrics(root, cfg, date, slack_call, lister)
+    blocks, T = weekly.section(m, C)
+    d = dt.date.fromisoformat(date)
+    subject = f"AI Briefing · Weekly report · {d.strftime('%a %b')} {d.day}: {weekly.headline(m)}"
+    cell = f'style="padding:20px 22px;background:{C["panel"]};border:1px solid {C["border"]};border-radius:14px"'
+    head = (f'<tr><td {cell}><div style="font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:{C["muted"]}">'
+            f'Weekly report · private</div><h1 style="margin:8px 0 6px;font-size:22px;color:{C["text"]}">'
+            f'{_esc(weekly.headline(m))}</h1><p style="margin:0;font-size:14px;color:{C["text"]}">No critic result this '
+            f'week: the Saturday critic session did not save one (data/critic/{_esc(date)}.json).</p></td></tr>')
+    pron_html, pron_text = pronunciation(root, cfg, date)
+    nr_html, nr_text = not_relevant(root, date)
+    sp = '<tr><td style="height:14px"></td></tr>'
+    H2 = f'style="margin:0 0 10px;font-size:17px;color:{C["text"]}"'
+    blocks += [sp + f'<tr><td {cell}><h2 {H2}>Pronunciation review</h2>{pron_html}</td></tr>',
+               sp + f'<tr><td {cell}><h2 {H2}>Marked not relevant this week</h2>{nr_html}</td></tr>']
+    html = _page([head] + blocks)
+    text = "\n".join([subject, "", "No critic result this week."] + T + ["", "PRONUNCIATION REVIEW"] + pron_text
+                     + ["", "MARKED NOT RELEVANT THIS WEEK"] + nr_text)
+    return {"subject": subject, "html": html, "text": text, "date": date, "critic": False}
+
+
+def _page(blocks: list) -> str:
+    return (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
+            f'initial-scale=1"></head><body style="margin:0;background:{C["bg"]}"><table role="presentation" width="100%" '
+            f'cellpadding="0" cellspacing="0" style="background:{C["bg"]}"><tr><td align="center" style="padding:18px 10px">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;'
+            f'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">{"".join(blocks)}</table></td></tr></table>'
+            f'</body></html>')
+
+
+def render(root: Path, date: str | None = None, cfg: dict | None = None, slack_call=None, lister=None) -> dict:
+    """The Saturday email: the critic's scores with the week's numbers (pipeline/weekly.py). DATE with no critic
+    result for it -> the numbers alone (render_metrics_only)."""
     weeks = history(root)
+    if date and not any(w["date"] == date for w in weeks):
+        return render_metrics_only(root, date, cfg, slack_call, lister)
     if not weeks:
         raise RuntimeError("no critic results yet (data/critic/*.json)")
     week = next((w for w in weeks if w["date"] == date), weeks[-1]) if date else weeks[-1]
@@ -266,7 +384,9 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None) -> dict
     since = (dt.date.fromisoformat(week["date"]) - dt.timedelta(days=7)).isoformat()
     ships = shipped(root, since, week["date"])
     d = dt.date.fromisoformat(week["date"])
-    subject = f"AI Briefing · Weekly critic · {d.strftime('%a %b')} {d.day}: {ours['overall']:.1f}/100, #{rank} of {len(rank_rows)}"
+    m, weekly = _metrics(root, cfg, week["date"], slack_call, lister)
+    subject = (f"AI Briefing · Weekly critic and report · {d.strftime('%a %b')} {d.day}: {ours['overall']:.1f}/100, "
+               f"#{rank} of {len(rank_rows)} · {weekly.headline(m)}")
     cell = f'style="padding:20px 22px;background:{C["panel"]};border:1px solid {C["border"]};border-radius:14px"'
     H2 = f'style="margin:0 0 10px;font-size:17px;color:{C["text"]}"'
     P = f'style="margin:0 0 10px;font-size:14px;line-height:1.55;color:{C["text"]}"'
@@ -293,11 +413,16 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None) -> dict
         sp + f'<tr><td {cell}><h2 {H2}>Our trend</h2>{chart_trend(upto)}</td></tr>',
         sp + f'<tr><td {cell}><h2 {H2}>The field over time (overall)</h2>{chart_field(upto)}</td></tr>',
     ]
+    m_blocks, m_text = weekly.section(m, C)
+    blocks[1:1] = m_blocks[:2]                       # readers and quality right under the score
+    blocks += m_blocks[2:3]                          # sources after the field charts
     if ships:
         blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Shipped this week</h2><ul style="margin:0;padding-left:20px">'
                       + "".join(f'<li style="font-size:13px;margin:0 0 4px">{_esc(x)}</li>' for x in ships) + "</ul></td></tr>")
     pron_html, pron_text = pronunciation(root, cfg, week["date"])
     blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Pronunciation review</h2>{pron_html}</td></tr>')
+    nr_html, nr_text = not_relevant(root, week["date"])
+    blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Marked not relevant this week</h2>{nr_html}</td></tr>')
     if week.get("strengths"):
         blocks.append(sp + f'<tr><td {cell}><h2 {H2}>Keep doing</h2><ul style="margin:0;padding-left:20px">'
                       + "".join(f'<li style="font-size:13px;margin:0 0 4px">{_esc(x)}</li>' for x in week["strengths"])
@@ -314,14 +439,11 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None) -> dict
                   f'<p style="margin:8px 0 0;font-size:12px;color:{C["muted"]}">Rubric (weights): '
                   + _esc(", ".join(f"{lbl} {w}" for _, lbl, w in DIMS)) + ". Each 1-10; overall = weighted sum ÷ 10."
                   + (f" {_esc(week['notes'])}" if week.get("notes") else "") + "</p></td></tr>")
-    html = (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
-            f'initial-scale=1"></head><body style="margin:0;background:{C["bg"]}"><table role="presentation" width="100%" '
-            f'cellpadding="0" cellspacing="0" style="background:{C["bg"]}"><tr><td align="center" style="padding:18px 10px">'
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;'
-            f'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">{"".join(blocks)}</table></td></tr></table>'
-            f'</body></html>')
+    blocks += m_blocks[3:]                           # the dashboard links last
+    html = _page(blocks)
     L = [subject, "", f"{ours['overall']:.1f}/100, #{rank} of {len(rank_rows)} ({delta}).", "", "TOP SUGGESTIONS"]
     L += [f"{i}. {s['title']}: {s.get('evidence', '')}" for i, s in enumerate(top, 1)]
+    L += m_text[:m_text.index("SOURCES") - 1]
     L += ["", "BY CHARACTERISTIC (us / field avg)"]
     for k, label, w in DIMS:
         vals = [s["scores"].get(k, 0) for s in week["shows"]]
@@ -331,7 +453,18 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None) -> dict
     if ships:
         L += ["", "SHIPPED THIS WEEK"] + [f"  {x}" for x in ships]
     L += ["", "PRONUNCIATION REVIEW"] + pron_text
-    return {"subject": subject, "html": html, "text": "\n".join(L), "date": week["date"]}
+    L += ["", "MARKED NOT RELEVANT THIS WEEK"] + nr_text
+    L += m_text[m_text.index("SOURCES") - 1:]
+    return {"subject": subject, "html": html, "text": "\n".join(L), "date": week["date"], "critic": True}
+
+
+def sent_on(root: Path, date: str) -> bool:
+    """A weekly email already went out for DATE (with or without the critic's scores)."""
+    try:
+        rows = [json.loads(x) for x in (root / DIR / "sent.jsonl").read_text("utf-8").splitlines() if x.strip()]
+    except (OSError, ValueError):
+        return False
+    return any(r.get("date") == date for r in rows)
 
 
 def send(root: Path, cfg: dict, date: str | None = None) -> str:
@@ -343,6 +476,8 @@ def send(root: Path, cfg: dict, date: str | None = None) -> str:
         raise RuntimeError("email.test_to (the owner's address) is not set")
     mailer.call(cfg, "send", subject=m["subject"], html=mailer.defuse(m["html"]), text=mailer.defuse(m["text"]), to=to)
     p = root / DIR / "sent.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"date": m["date"], "at": dt.datetime.now().isoformat(timespec="seconds")}) + "\n")
-    return f"weekly critic for {m['date']} sent to the owner"
+        f.write(json.dumps({"date": m["date"], "at": dt.datetime.now().isoformat(timespec="seconds"),
+                            "critic": m.get("critic", True)}) + "\n")
+    return f"weekly report for {m['date']} sent to the owner" + ("" if m.get("critic") else " (no critic result)")

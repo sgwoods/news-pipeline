@@ -181,6 +181,7 @@ function queueAction_(op, id, topic, angle) {
   else if (i >= 0 && op === 'dismiss') q.splice(i, 1);
   else if (i >= 0 && op === 'take') q[i].take = clean_(angle, 800);
   else if (i >= 0 && op === 'brief') q[i].brief = clean_(angle, 1000);
+  else if (i >= 0 && op === 'irrelevant') q.splice(i, 1);   // 12-14: not relevant (a mention "m-…" is not in the queue)
   else if (i >= 0 && op === 'queue' && q[i].status !== 'queued') {   // to the end of Up next
     var iq = q.splice(i, 1)[0], last = -1;
     iq.status = 'queued';
@@ -225,13 +226,28 @@ function queuePage_(t, note, pick, pop, ptopic) {
       '</textarea><button style="margin-top:4px;padding:6px 12px;border-radius:999px;border:1px solid #2c4a66;' +
       'background:#112a42;color:#eff7ff;font:inherit;font-size:13px;cursor:pointer">Save brief</button></form>';
   };
+  var nrForm = function (id, topic) {                // "not relevant" (12-14): always asks why; the why may stay empty
+    return '<form method="post" action="' + url + '" target="_top" style="margin-top:6px">' +
+      '<input type="hidden" name="action" value="dd"><input type="hidden" name="t" value="' + esc_(t) + '">' +
+      '<input type="hidden" name="op" value="irrelevant"><input type="hidden" name="id" value="' + esc_(id) + '">' +
+      '<input type="hidden" name="topic" value="' + esc_(topic || '') + '">' +
+      '<input name="angle" maxlength="300" placeholder="Why? e.g. a different company with the same name" ' +
+      'style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #2c4a66;' +
+      'background:#07131f;color:#eff7ff;font:inherit;font-size:16px">' +
+      '<button style="margin-top:6px;padding:8px 14px;border-radius:999px;border:1px solid #7c2d12;' +
+      'background:#9a3412;color:#fff;font:inherit;font-size:14px;cursor:pointer">✕ Not relevant</button></form>';
+  };
+  var nrBox = function (r) {
+    return '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:13px;color:#ffb4a2">✕ Not relevant</summary>' +
+      nrForm(r.id, r.topic) + '</details>';
+  };
   var row = function (r, n) {
     return '<div id="q-' + esc_(r.id) + '" style="padding:12px 0;border-top:1px solid #23415d"><b>' + (r.status === 'queued' ? (n + 1) + '. ' : '') +
       esc_(r.topic) + '</b>' + (r.by ? ' <span style="font-size:12px;padding:2px 8px;border-radius:999px;background:#2a4a66;color:#d9f7ff">suggested by ' + esc_(r.by) + '</span>' : '') +
       (r.why ? '<div style="font-size:13px;color:#9cc4df">' + esc_(r.why) + '</div>' : '') +
       (r.id === 'new' ? '' : '<div>' + (n === 0 && r.status === 'queued' ? '' : btn('next', r.id, 'Make next', true)) +
         (r.status === 'queued' ? btn('up', r.id, '↑') + btn('down', r.id, '↓') : btn('queue', r.id, '＋ Up next')) +
-        btn('dismiss', r.id, 'Dismiss') + '</div>' + briefForm(r) + takeForm(r)) +
+        btn('dismiss', r.id, 'Dismiss') + '</div>' + nrBox(r) + briefForm(r) + takeForm(r)) +
       '</div>';
   };
   var queued = q.filter(function (r) { return r.status === 'queued'; });
@@ -246,6 +262,10 @@ function queuePage_(t, note, pick, pop, ptopic) {
       'Your take on <b>' + esc_(it.topic) + '</b>' + takeForm(it) + '</div>';
     else if (it && pop === 'brief') top = '<div style="padding:12px 14px;border-radius:14px;background:#10314a;margin-bottom:10px">' +
       'Brief for the editor on <b>' + esc_(it.topic) + '</b>' + briefForm(it) + '</div>';
+    else if (pop === 'irrelevant' && (it || pick.indexOf('m-') === 0)) top = '<div style="padding:12px 14px;border-radius:14px;' +
+      'background:#3a1d12;margin-bottom:10px">Not relevant: <b>' + esc_(it ? it.topic : (ptopic || 'this mention')) + '</b>' +
+      '<div style="font-size:13px;color:#ffd7c7;margin-top:4px">' + (it ? 'It is dismissed, and ' : 'It is hidden, and ') +
+      'your reason teaches the filter. Leave it empty if you like.</div>' + nrForm(it ? it.id : pick, it ? it.topic : ptopic) + '</div>';
     else if (it && ask) top = '<div style="padding:12px 14px;border-radius:14px;background:#10314a;margin-bottom:10px">' +
       ask[0].split('%').join(esc_(it.topic)) + '<div>' + btn(pop || 'next', it.id, ask[1], true) + '</div></div>';
   }
@@ -600,13 +620,14 @@ function doPost_(e) {
   if (p.action === 'dd') {                            // the queue page's buttons: owner token only
     if (!isOwnerToken_(p.t)) return page_('Link not recognised', '<p>This link only works from your own evening note.</p>');
     var op = String(p.op || '');
-    if (['next', 'up', 'down', 'dismiss', 'add', 'brief', 'queue', 'take'].indexOf(op) < 0) return page_('That didn\'t work', '<p>Unknown action.</p>');
+    if (['next', 'up', 'down', 'dismiss', 'add', 'irrelevant', 'brief', 'queue', 'take'].indexOf(op) < 0) return page_('That didn\'t work', '<p>Unknown action.</p>');
     if (op === 'add' && !clean_(p.topic, 200)) return queuePage_(String(p.t), 'Type a topic first.', '');
     queueAction_(op, String(p.id || ''), p.topic, p.angle);
     return queuePage_(String(p.t), {next: 'Done: that airs next.', up: 'Moved up.', down: 'Moved down.',
       dismiss: 'Dismissed.', add: 'Added to Up next.', queue: 'Added to the end of Up next.',
       take: clean_(p.angle, 800) ? 'Your take is saved: read after the deep dive when it airs.' : 'Your take is cleared.',
-      brief: clean_(p.angle, 1000) ? 'Your brief is saved: the editor writes from it.' : 'Your brief is cleared: the topic stands on its own.'}[op], '');
+      brief: clean_(p.angle, 1000) ? 'Your brief is saved: the editor writes from it.' : 'Your brief is cleared: the topic stands on its own.',
+      irrelevant: 'Marked not relevant' + (clean_(p.angle, 300) ? ', with your reason: the filter learns from it.' : '. Thanks.')}[op], '');
   }
   if (p.action === 'suggest') {                       // a reader's deep-dive suggestion; token optional (site), capped
     if (p.website) return page_('Thanks', '<p>Thanks.</p>');

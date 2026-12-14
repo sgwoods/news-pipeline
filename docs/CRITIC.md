@@ -98,3 +98,14 @@ _Generated at build time from the critic run of 2026-12-12._
 | Production (6) | 4.25 | 6.8 | 9 (Acquired) |
 
 Our overall score by week: 2026-10-24 62.2 · 2026-10-31 69.6 · 2026-11-07 70.8 · 2026-11-14 63.8 · 2026-11-21 64.3 · 2026-12-05 55.5 · 2026-12-12 56.0
+
+## The weekly report (12-14)
+The critic's email is also the weekly report (Steven, 12-14: "one weekly email saturday am including quality and
+critic and metrics"). Under the score it carries the week's numbers (`pipeline/weekly.py`): editions emailed and
+emails sent, active subscribers (joined, left, signed up but not confirmed), reader replies (copies counted once,
+the editor's own W:/D:/B: takes left out), star ratings, the bot's posts in #cto-ai-newsletter with their reactions
+and thread replies, site and podcast visits (GoatCounter, once set up), the quality scorecard (editions passing
+every check, the checks missed most, the privacy gate), sources that failed on every fetch of the week (outage runs
+left out), and links to the dashboard pages to check. If the Saturday critic session saves no result, the daily run
+sends the numbers alone after the edition's email (`weekly_report:` in config.yaml). `./np critic preview DATE`
+shows either version.

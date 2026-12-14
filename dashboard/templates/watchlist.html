@@ -30,6 +30,7 @@
 <button>Save</button></form></details>
 {% for m in own[:12] %}<div class="small" style="margin:4px 0 0 4px">{{ (m.published or m.found)[:10] }} · <span class="pill">{{ m.source }}</span>{% if m.person %} <span class="pill flag">{{ m.person }}</span>{% endif %}
 <a href="{{ m.url|safe_href }}" target="_blank" rel="noopener">{{ m.title or m.url }}</a> <span class="muted">{{ m.via }}</span>
+{% if m.id %}<details style="display:inline-block;margin-left:4px"><summary class="muted" style="cursor:pointer">✕ Not relevant</summary><form method="post" action="/api/watchlist/irrelevant" style="margin:4px 0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ m.id }}"><input type="hidden" name="days" value="{{ days }}"><input type="text" name="why" maxlength="300" style="width:100%;max-width:520px;font-size:16px" placeholder="Why? e.g. a different company with the same name"> <button class="mini">✕ Not relevant</button> <span class="muted">hides it; the reason (optional) teaches the news filter</span></form></details>{% endif %}
 {% if m.snippet and m.source not in ['company site'] %}<div class="muted" style="margin-left:4px">{{ m.snippet }}</div>{% endif %}</div>{% else %}<div class="small muted">No mentions yet.</div>{% endfor %}
 {% if comp %}<details class="small" style="margin-top:6px"><summary>Competitor news ({{ comp|length }})</summary>
 {% for m in comp[:20] %}<div style="margin:4px 0 0 4px">{{ (m.published or m.found)[:10] }} · <span class="pill">{{ m.competitor }}</span>

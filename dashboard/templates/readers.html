@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% block title %}Readers{% endblock %}{% block body %}
+{% set m = w.m %}{% set p = w.p %}
+{% macro val(v) %}{{ '—' if v is none else ('{:,}'.format(v) if v is number else v) }}{% endmacro %}
+{% macro delta(d) %}{% if d is none %}<span class="muted">—</span>{% elif d > 0 %}<span class="s-ok">+{{ d }}</span>{% elif d < 0 %}<span class="s-partial">{{ d }}</span>{% else %}<span class="muted">same</span>{% endif %}{% endmacro %}
+<h1>Readers <span class="muted small">usage, feedback and engagement: the last 7 days beside the 7 before</span></h1>
+<p class="small muted">{{ m.start }} to {{ m.end }} against {{ p.start }} to {{ p.end }} · the same numbers as the Saturday weekly report ·
+live counts (subscribers, Slack, site) kept 15 minutes{% if w.at %}, read at {{ w.at }}{% endif %} · <a href="/readers?fresh=1">read again</a></p>
+<div class="grid">
+{% for r in w.rows if r.key in ('active', 'sent', 'replies', 'reactions', 'views') %}<div class="card"><div class="k">{{ r.label }}</div><div class="v">{{ val(r.now) }}</div><div class="small muted">last week {{ val(r.prev) }} · {{ delta(r.delta) }}</div></div>{% endfor %}
+</div>
+<h2>This week and last</h2>
+<table><tr><th>Measure</th><th>Last 7 days</th><th>Previous 7 days</th><th>Change</th></tr>
+{% for r in w.rows %}<tr><td>{% if r.href %}<a href="{{ r.href }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}</td><td>{{ val(r.now) }}</td><td>{{ val(r.prev) }}</td><td>{{ delta(r.delta) }}</td></tr>{% endfor %}
+</table>
+{% set notes = [] %}
+{% if m.subscribers.n is none %}{% set _ = notes.append('Subscribers not counted: ' ~ (m.subscribers.error or 'no answer')) %}{% endif %}
+{% if m.slack.error %}{% set _ = notes.append('Slack not read: ' ~ m.slack.error) %}{% elif m.slack.members is not none %}{% set _ = notes.append('Slack #' ~ m.slack.channel ~ ': ' ~ m.slack.posts ~ ' posts by the bot this week, ' ~ m.slack.members ~ ' members') %}{% endif %}
+{% if m.visits.views is not defined %}{% set _ = notes.append('Site: ' ~ m.visits.note) %}{% else %}{% set _ = notes.append('Podcast app downloads are counted by OP3 (op3.dev), not in site plays.') %}{% endif %}
+{% if notes %}<ul class="small muted">{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+<div class="row">
+<section><h2>Reader replies this week <span class="muted small">{{ m.feedback['items']|length }} · {{ m.feedback.total }} since launch · <a href="/feedback">Feedback →</a></span></h2>
+{% if m.feedback['items'] %}<table><tr><th>Day</th><th>Summary</th><th>Severity</th><th>Status</th></tr>
+{% for i in m.feedback['items'] %}<tr><td class="small">{{ i.day }}</td><td>{{ i.summary or '(not triaged yet)' }}</td><td class="small">{{ i.severity or '—' }}</td><td class="small">{{ i.status }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No reader replies this week.</p>{% endif %}
+</section>
+<section><h2>Sign-ups and ratings</h2>
+<table>
+<tr><td>Signed up, not yet confirmed</td><td>{{ val(m.subscribers.pending) }} · <a href="/subscribers">Subscribers →</a></td></tr>
+<tr><td>Star ratings this week</td><td>{{ m.ratings.n }}{% if m.ratings.avg is not none %}, average {{ '%.1f'|format(m.ratings.avg) }}{% endif %} · {{ m.ratings.all_time }} since launch</td></tr>
+{% if m.visits.top %}<tr><td>Most read on the site</td><td>{% for path, n in m.visits.top %}<span class="mono">{{ path }}</span> ({{ n }}){{ ', ' if not loop.last }}{% endfor %}</td></tr>{% endif %}
+</table>
+<h2>Quality this week <span class="muted small"><a href="/quality">Quality and trends →</a></span></h2>
+<table>{% for a, b in w.lines.quality %}<tr><td class="small muted">{{ a }}</td><td>{{ b }}</td></tr>{% endfor %}</table>
+</section>
+</div>
+{% endblock %}

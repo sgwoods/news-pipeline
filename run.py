@@ -931,9 +931,13 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
             voice = f"{eng.name}:{getattr(eng, 'voice', '')}"
             script = audio.script_markdown(title, parts, {"script_model": backend.label, "voice": voice})
             (bdir / f"{stem}.script.md").write_text(script, "utf-8")
-            from pipeline import speech
+            from pipeline import pronauto, speech
+            if experiment:
+                table = speech.load_table(ROOT)
+                said, auto = [(name, speech.spoken(text, table)) for name, text in parts], []
+            else:                                # words the voice would say wrong, fixed and verified before voicing
+                said, auto = pronauto.finalize(ROOT, cfg, parts, day, log=run.log.info)
             table = speech.load_table(ROOT)
-            said = [(name, speech.spoken(text, table)) for name, text in parts]
             odd = speech.lint(" ".join(t_ for _, t_ in said), table)
             if odd:
                 run.log.info("pronunciation: check these in pronunciations.yaml: %s", ", ".join(odd))
@@ -950,6 +954,8 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
             st.update({"minutes": round(minutes, 1), "words": sum(len(t.split()) for _, t in parts),
                        "voice": voice, "model": backend.label, "script_prompt": sv,
                        "mp3": str(mp3.relative_to(ROOT)), "delivered": delivered, "errors": errs[:10]})
+            if auto:
+                st["pronunciation"] = [{"word": e["word"], "said": e["said"], "how": e["how"]} for e in auto]
             if errs or delivered.startswith("folder missing"):
                 st["status"] = "partial"
     except Exception as e:  # noqa: BLE001 - the text briefing still stands
@@ -1816,10 +1822,18 @@ def cmd_rescue(cfg: dict, argv: list) -> int:
 def cmd_pronounce(cfg: dict, argv: list) -> int:
     """./np pronounce lint [DAYS]: tokens the voice may have garbled in the last DAYS days (default 14), with counts,
     for pronunciations.yaml. ./np pronounce review [DAYS]: the weekly pronunciation review (default 7 days): misheard
-    names, lint tokens, prefix compounds, unknown words, with proposed entries."""
+    names, lint tokens, prefix compounds, unknown words, with proposed entries. ./np pronounce auto [DAY] [--dry]
+    [--no-research]: the daily auto step and the research step by hand (pipeline/pronauto.py)."""
     if argv and argv[0] == "review":
         from pipeline import pronreview
         return pronreview.main(ROOT, cfg, argv[1:])
+    if argv and argv[0] == "auto":
+        from pipeline import pronauto
+        code = pronauto.main(ROOT, cfg, argv[1:])
+        if not {"--dry", "dry"} & set(argv) and cfg.get("archive", {}).get("git_commit", True):
+            print("git:", Archive(ROOT, cfg["paths"]).git_commit("pronunciations: auto and research by hand",
+                                                                paths=("pronunciations.yaml", "data/pronunciation")))
+        return code
     import collections
     days = int(next((a for a in argv[1:] if a.isdigit()), 14))
     since = (dt.date.today() - dt.timedelta(days=days)).strftime("%Y%m%d")
@@ -3610,7 +3624,49 @@ def cmd_daily(cfg: dict) -> int:
             cmd_x(cfg, ["digest"])
     except Exception as e:  # noqa: BLE001
         print(f"X digest skipped: {e}")
+    _weekly_report(cfg, today)                   # Saturdays: the weekly report, if the critic session hasn't sent it
+    if w.get("status") == "ok":
+        _pron_research(cfg, today)               # last: never before the send, never delaying it
     return code
+
+
+def _weekly_report(cfg: dict, today: str) -> str:
+    """Saturday (weekly_report.weekday, 5): send the weekly report to the owner when nothing has gone out for today
+    yet. The Saturday critic session normally sends it (critic-email job, about 07:00) with its scores; this sends
+    the numbers alone if it hasn't. Never raises."""
+    wr = cfg.get("weekly_report") or {}
+    try:
+        if not wr.get("enabled", True) or dt.date.fromisoformat(today).weekday() != int(wr.get("weekday", 5)):
+            return ""
+        from pipeline import critic
+        if critic.sent_on(ROOT, today):
+            return "already sent"
+        r = critic.send(ROOT, cfg, today)
+        print(r)
+        return r
+    except Exception as e:  # noqa: BLE001
+        print(f"weekly report skipped: {type(e).__name__}: {e}"[:200])
+        return f"skipped: {e}"
+
+
+def _pron_research(cfg: dict, today: str) -> dict:
+    """After the edition is sent: research how the week's unknown names are said (pipeline/pronauto.py, step 2).
+    Skipped when the email has not gone out yet; never raises."""
+    try:
+        from pipeline import pronauto
+        ok, why = pronauto.research_due(ROOT, cfg, today)
+        if not ok:
+            print(f"Pronunciation research skipped: {why}")
+            return {"skipped": why}
+        print("Pronunciation research...")
+        r = pronauto.research(ROOT, cfg, today)
+        if cfg.get("archive", {}).get("git_commit", True) and (r["entries"] or r["fine"] or r["unsure"]):
+            Archive(ROOT, cfg["paths"]).git_commit(f"pronunciations {today}: {len(r['entries'])} researched",
+                                                   paths=("pronunciations.yaml", "data/pronunciation"))
+        return r
+    except Exception as e:  # noqa: BLE001
+        print(f"pronunciation research skipped: {type(e).__name__}: {e}"[:200])
+        return {"skipped": str(e)}
 
 
 def cmd_service(cfg: dict, sub: str, kind: str = "") -> int:
@@ -3757,7 +3813,8 @@ def main() -> int:
     ap.add_argument("--ntfy", nargs="*", metavar="ARG", help="test | status: phone notifications")
     ap.add_argument("--schedule", action="store_true", help="the day's schedule and feedback windows")
     ap.add_argument("--jev", nargs="*", metavar="ARG", help="report [DAYS]: the Jev shadow filter")
-    ap.add_argument("--pronounce", nargs="*", metavar="ARG", help="lint [DAYS]: words the voice may have garbled")
+    ap.add_argument("--pronounce", nargs=argparse.REMAINDER, metavar="ARG",
+                    help="lint [DAYS] | review [DAYS] | auto [DAY] [--dry] [--no-research]")
     ap.add_argument("--rescue", nargs="*", metavar="ARG", help="DAY ITEM_ID: analyse a filter-dropped item now and keep it")
     ap.add_argument("--health", action="store_true", help="the system status board: what is live and what is broken")
     ap.add_argument("--awake-until", action="store_true", help="Mac-local HH:MM the overnight job keeps the Mac awake to (np)")

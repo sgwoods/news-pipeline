@@ -22,7 +22,7 @@ def note_needle(target: str) -> str:
 
 
 def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> dict:
-    from . import deepdive, watchlist
+    from . import deepdive, notrelevant, watchlist
     from . import localport
     dash = localport.url()
     up = deepdive.queued(root)
@@ -32,6 +32,9 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
     if new_mentions is None:
         since = (dt.datetime.now() - dt.timedelta(hours=24)).isoformat(timespec="seconds")
         new_mentions = [m for m in watchlist.mentions(root, 3) if m.get("found", "") >= since]
+    hid, pairs = notrelevant.hidden(root)              # marked "not relevant" (12-14): not shown again
+    new_mentions = [m for m in new_mentions if m.get("id") not in hid
+                    and (str(m.get("company", "")).lower(), m.get("url")) not in pairs]
     L, H = [], []
 
     def sec(title):
@@ -42,9 +45,10 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
     from urllib.parse import quote
     LABELS = {"next": "Make this next", "up": "↑ Move up", "down": "↓ Move down", "queue": "＋ Add to Up next",
               "take": "✍ Add your take", "brief": "✎ Brief the editor", "dismiss": "✕ Dismiss",
-              "suggest": "Suggest as a deep dive"}
+              "suggest": "Suggest as a deep dive", "irrelevant": "✕ Not relevant"}
 
     def link(op, qid="", topic=""):
+        qid = "" if op == "suggest" else qid        # "suggest" opens the add form; "irrelevant" asks why (12-14)
         return page + (f"&pick={qid}" if qid else "") + f"&op={op}" + (f"&topic={quote(topic[:200])}" if topic else "")
 
     def item(text, sub="", ops=(), qid="", take="", topic=""):
@@ -53,7 +57,7 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
         L.append(f"- {text}" + (f"\n  {sub}" if sub else "") + (f"\n  Your take: {take}" if take else "")
                  + "".join(f"\n  {lab}: {u}" for lab, u in links))
         btns = "".join(f'<a href="{htmllib.escape(u)}" style="display:inline-block;margin:4px 6px 0 0;padding:5px 12px;'
-                       f'border-radius:999px;background:{"#0b6b46" if o in ("next", "take") else "#374151"};color:#fff;'
+                       f'border-radius:999px;background:{"#0b6b46" if o in ("next", "take") else "#9a3412" if o == "irrelevant" else "#374151"};color:#fff;'
                        f'text-decoration:none;font-size:13px">{htmllib.escape(lab)}</a>'
                        for o, (lab, u) in zip(ops, links))
         H.append(f'<p style="margin:0 0 10px"><b>{htmllib.escape(text)}</b>'
@@ -89,7 +93,7 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
         for x in sugg:
             tag = f" · suggested by {x['suggested_by']}" if x.get("suggested_by") else f" (strength {x.get('strength', '?')})"
             item(f"{x['topic']}{tag}", x.get("why_today", ""),
-                 ("next", "queue", "take", "dismiss"), x["id"], x.get("take", ""))
+                 ("next", "queue", "take", "dismiss", "irrelevant"), x["id"], x.get("take", ""))
     if today_dd:
         sec("Today's deep dive")
         t = today_dd.get("title") or (today_dd.get("pick") or {}).get("topic") or "none"
@@ -98,8 +102,13 @@ def build(root: Path, cfg: dict, day: str, new_mentions: list | None = None) -> 
     if new_mentions:
         sec("Watchlist: new mentions")
         for m in new_mentions[:12]:
+            mid = m.get("id") or watchlist._mid(m["company"] + "|" + (m.get("person") or m.get("competitor") or ""), m["url"])
             item(f"{m['company']}: {m['title'] or m['url']}", f"{m['source']} · {m.get('via', '')} · {m['url']}",
-                 ("suggest",), topic=f"{m['company']}: {m['title'] or ''}".strip(": "))
+                 ("suggest", "irrelevant"), notrelevant.MENTION_PREFIX + mid,
+                 topic=f"{m['company']}: {m['title'] or ''}".strip(": "))
+        L.append(f"  Not relevant? The button asks why ({notrelevant.WHY_PROMPT}; optional): the news filter learns from it.")
+        H.append(f'<p style="margin:0 0 8px;color:#555;font-size:13px">Not relevant? The button asks why '
+                 f'({htmllib.escape(notrelevant.WHY_PROMPT)}; optional): the news filter learns from it.</p>')
     L.append(f"\nReorder, dismiss or suggest topics (from any device): {page}")
     L.append(f"On your Mac: {dash}/deep-dives · Watchlist: {dash}/watchlist")
     H.append(f'<p style="margin:16px 0 0"><a href="{htmllib.escape(page)}" style="display:inline-block;padding:9px 16px;'

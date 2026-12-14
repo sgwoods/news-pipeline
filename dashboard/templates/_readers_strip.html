@@ -1,0 +1,10 @@
+{% if w.error %}<div class="rstrip small muted">Readers' numbers unavailable: {{ w.error }} · <a href="/readers">Readers →</a></div>
+{% else %}{% set R = {} %}{% for r in w.rows %}{% set _ = R.update({r.key: r}) %}{% endfor %}
+{% macro chip(r, label=None) %}<a class="rc" href="{{ r.href or '/readers' }}"><b>{{ '—' if r.now is none else r.now }}</b> {{ label or r.label|lower }}{% if r.delta is not none and r.delta != 0 %} <span class="{{ 's-ok' if r.delta > 0 else 's-partial' }}">{{ '%+d'|format(r.delta) }}</span>{% endif %}</a>{% endmacro %}
+<div class="rstrip" id="readers-strip"{% if w.pending %} hx-get="/partials/readers-strip" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
+<span class="rh">This week · {{ w.m.start[5:] }} to {{ w.m.end[5:] }}</span>
+{{ chip(R.active, 'subscribers') }}{{ chip(R.sent, 'emails sent') }}{{ chip(R.replies, 'reader replies') }}{{ chip(R.ratings, 'ratings') }}
+{{ chip(R.reactions, 'Slack reactions') }}{{ chip(R.views, 'site views') }}{{ chip(R.plays, 'plays') }}
+<a class="rc" href="/quality"><b>{{ w.m.quality.all_pass if w.m.quality.days else '—' }}{% if w.m.quality.days %}/{{ w.m.quality.days }}{% endif %}</b> editions passed every check</a>
+<span class="rl"><a href="/readers">Readers →</a> · <a href="/quality">Quality →</a> · <a href="/feedback">Feedback{% if fb_counts and fb_counts.new %} ({{ fb_counts.new }} new){% endif %} →</a></span>
+</div>{% endif %}

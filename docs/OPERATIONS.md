@@ -20,6 +20,10 @@
 | Subscriber email + your evening note | Apps Script "AI Briefing mailer" in briefing@example.com (docs/security/MIGRATION-stevenwoods-ai.md) | `./np email …`, `./np note …` |
 | Private backup of this repo (code + full archive) | GitHub, repo `archive.remote_repo` (private) | `./np backup` |
 
+How readers are doing is on the dashboard's **Readers** page (http://127.0.0.1:8775/readers, first in the menus,
+and as a strip at the top of Today): the week beside the week before, reader replies, sign-ups waiting to confirm,
+Slack and site engagement and the quality scorecard. Live counts are kept 15 minutes; "read again" refreshes them.
+
 Everything is also on the dashboard's **Control** page (http://127.0.0.1:8775/control). Jobs for the run queue (ship, release, publish, send-held, approve, correct, remaster, rescue-item, morning-check…) are queued from the **Queue** page (http://127.0.0.1:8775/queue): fill the arguments, type yes. Nothing needs to be pasted into Terminal.
 
 Travelling: set `schedule.timezone: America/Toronto` in config.yaml and the schedule, the takes cutoff and the morning check follow Toronto whatever the Mac's clock says (`pipeline/clock.py`); Home shows a Clock tile while the two differ. Overnight and rehearsal slots that cross midnight in one zone but not the other keep the Mac's date.
@@ -117,3 +121,25 @@ changes only how a word is spoken; the lint and the listen check catch it. Keepi
   comment giving the source and date; an uncertain one is marked `# uncertain` and tuned by ear with
   `./np say "..."`.
 - Outlets and organisations are said by name where people say the name, as letters where people say the letters.
+
+**Automatic (pipeline/pronauto.py, Steven 12-14: fix what can be verified, ask only what has no source).**
+- *Before voicing* (the daily edition in `run.make_audio`, the deep dive in `deepdive._render`), the spoken text is
+  checked with the voice's own dictionary (misaki). Prefix compounds written solid that misaki reads with a reduced
+  prefix (a known misaki fault: "pretraining" → "pre-training", each written form that appears) are added on their
+  own, under a dated `# --- auto (pipeline/pronauto.py), DAY: verified by misaki ---` comment, and the same voicing
+  uses them. The run log says "pronunciation: auto-added …" and the audio stage of the run record lists them.
+- Unknown words that split into two known words ("Anyscale" → "Any-scale"; CamelCase at the capital) are only
+  *proposals*: misaki can't tell a wrong espeak guess from a right one (Microsoft is said right today; "Micro-soft"
+  would change it). A split is proposed only if the hyphenated form is fully known, keeps the consonants of
+  espeak's guess and changes more than stress; name endings and suffixes ("-man", "-berg", "-able") don't count.
+- *After the email* (the last step of `cmd_daily`, only once the day's email is sent), up to
+  `pronunciation.research_max` (8) of the week's remaining unknown proper nouns and split proposals ("is X said as
+  <split>?"), most frequent first, are put to Claude with web search. A sourced answer whose page loads is added with `# source: <url>, <date>`; "fine" (espeak
+  already says it right) is recorded; anything without a source becomes a numbered question in the Saturday critic
+  email. Claude down or no network: skipped, tried again the next day.
+- Every decision is in `data/pronunciation/decisions.jsonl`; a word is never researched twice, and an auto entry you
+  delete is not added again. To change one, edit its line in pronunciations.yaml.
+- `./np pronounce auto [DAY] [--dry] [--no-research]` runs both by hand on DAY's spoken texts (it adds entries for
+  the next voicing; it does not re-voice). Config: `pronunciation: {auto, research, research_max}` (defaults in code).
+- `speech.pronounce` leaves text inside `[word](/phonemes/)` markup alone, so a shorter entry never nests inside a
+  longer one's markup (12-14: "Marietje Schaake" / "Schaake").

@@ -337,6 +337,8 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
     b = parse(md)
     base = ((cfg.get("publish") or {}).get("site_url") or "https://sgwoods.github.io/ai-briefing/").rstrip("/")
     page = f"{base}/{day}/"
+    from .site import via
+    read = via(page, "email")                    # the reader's own links say "email"; the share links stay plain
     feed = f"{base}/podcast.xml"
     lead = subject_lead(b)
     date = dt.date.fromisoformat(day)
@@ -365,7 +367,7 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
              f'<h1 style="margin:14px 0 8px;font-size:26px;line-height:1.2;color:{C["text"]}">{htmllib.escape(b["title"])}</h1>'
              + (f'<p {P}>{_inline(b["brief"])}</p>' if b["brief"] and not b.get("merged") else "")
              + (_take_html(takes[lead_tk]) if lead_tk else "")
-             + _btn(page, "Read the full briefing") + (_btn(page + "#listen", "🎧 Listen to the briefing", False) if has_audio else "")
+             + _btn(read, "Read the full briefing") + (_btn(via(page + "#listen", "email"), "🎧 Listen to the briefing", False) if has_audio else "")
              + "</td></tr>")
     stars = bool(e.get("ratings"))
     if stars:
@@ -385,7 +387,7 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
         items = []
         for n, s in enumerate(b["must"], 1):
             rows = [f'<div style="font-size:18px;font-weight:600;line-height:1.35;margin:0 0 4px">'
-                    f'<a href="{htmllib.escape(page)}" style="color:{C["text"]};text-decoration:none">{n}. {htmllib.escape(s["headline"])}</a></div>',
+                    f'<a href="{htmllib.escape(read)}" style="color:{C["text"]};text-decoration:none">{n}. {htmllib.escape(s["headline"])}</a></div>',
                     f'<div style="font-size:13px;color:{C["muted"]};margin:0 0 8px">{htmllib.escape(s["who"])}'
                     + (f' · <a href="{htmllib.escape(s["url"])}" style="color:{C["link"]}">source</a>' if s["url"] else "")
                     + (f' · <span style="color:{C["accent"]}">{htmllib.escape(s["developing"])}</span>' if s["developing"] else "")
@@ -464,7 +466,7 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
     # listen + share + footer
     H.append(f'<tr><td style="height:16px"></td></tr><tr><td {cell}>{_label("Listen")}'
              f'<p {P}>Get every episode in your podcast app: add <a href="{feed}" style="color:{C["link"]}">{feed}</a> by URL.</p>'
-             + _btn(page, "Open today's briefing") + "</td></tr>")
+             + _btn(read, "Open today's briefing") + "</td></tr>")
     H.append(f'<tr><td style="height:16px"></td></tr><tr><td {cell}>{_label("Share it")}'
              f'<p {P}>Know someone who would find this useful? Forward this email, or send them today\'s page.</p>'
              + _btn(page, "Today's page to share", False) + _btn(f"{base}/#email", "Subscribe a friend", False)
@@ -504,7 +506,7 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
                           special["url"]] if special else [])
                      + ([ "", "RECOMMENDED READING", f"{b['reading']['title']} ({b['reading']['who']})", b["reading"]["url"],
                           f"Why it matters: {b['reading']['why']}"] if b.get("reading") else [])
-                     + ["", f"Full briefing: {page}", f"Podcast feed: {feed}", "",
+                     + ["", f"Full briefing: {read}", f"Podcast feed: {feed}", "",
                         (f"Rate today's edition (1-5): {{{{RATE}}}}" if stars else
                          "Feedback? Reply with a number from 1 to 5 for today's edition, plus anything we should change. Every reply is read."),
                         f"Share it: {page} · Subscribe: {base}/#email",

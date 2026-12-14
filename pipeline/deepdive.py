@@ -537,7 +537,8 @@ REMOTE_STATE = "data/state/dd-actions.json"
 
 
 def apply_remote(root: Path, cfg: dict, log=print) -> int:
-    """Apply Steven's clicks on the email queue page (Make next, up/down, dismiss, suggest, take, brief) -> how many."""
+    """Apply Steven's clicks on the email queue page (Make next, up/down, dismiss, suggest, take, brief, not relevant)
+    -> how many."""
     from .mailer import call
     try:
         pull_reader_suggestions(root, cfg, log)
@@ -571,6 +572,9 @@ def apply_remote(root: Path, cfg: dict, log=print) -> int:
                 set_take(root, qid, str(a.get("angle") or ""))
             elif op == "brief":                  # the brief for the editor (12-13): the "angle" column carries it
                 set_brief(root, qid, str(a.get("angle") or ""))
+            elif op == "irrelevant":             # "not relevant" (12-14): the "angle" column carries his why
+                from . import notrelevant        # "m-<id>": a watchlist mention, hidden; else a suggestion, dismissed
+                notrelevant.mark(root, qid, str(a.get("angle") or ""), via="email", fallback=str(a.get("topic") or ""))
             elif op == "add" and str(a.get("topic") or "").strip():
                 add_manual(root, str(a["topic"]).strip()[:200], str(a.get("angle") or "").strip()[:ANGLE_MAX])
             n += 1
@@ -614,11 +618,13 @@ def suggest(root: Path, cfg: dict, day: str, llm=None, log=print) -> dict:
     tmpl, _ = stages.prompt("deepdive_pick")
     past = recent(root, day, int(dcfg(cfg)["avoid_repeat_days"]))
     waiting = [x["topic"] for x in load_queue(root) if x["status"] in ("suggested", "queued", "scheduled")]
+    from .notrelevant import suggestion_block
     out = stages._ask(llm or _backend(cfg, False), system,
                       tmpl.replace("{{today}}", today).replace("{{week}}", week_block(root, day))
                       .replace("{{recent}}", "\n".join(f"{r['day']}: {r.get('title', '')}" for r in past) or "(none)")
                       .replace("{{queue}}", "\n".join(waiting) or "(none)")
-                      .replace("{{themes}}", "; ".join(dcfg(cfg)["technical_themes"])), 2500)
+                      .replace("{{themes}}", "; ".join(dcfg(cfg)["technical_themes"]))
+                      .replace("{{not_relevant}}", suggestion_block(root, 20)), 2500)   # Steven's marks (12-14)
     cands = [c for c in out.get("candidates") or [] if isinstance(c, dict)][:5]
     added = add_suggestions(root, day, cands, stories)
     best_i = out.get("best", -1)
@@ -1072,7 +1078,7 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
 
 
 def _render(root: Path, cfg: dict, day: str, title: str, parts: list) -> float:
-    from . import audio, speech
+    from . import audio
     from .episodes import rebuilt
     c = dcfg(cfg)
     d = root / DIR
@@ -1080,8 +1086,8 @@ def _render(root: Path, cfg: dict, day: str, title: str, parts: list) -> float:
     if any(n.endswith("~sceptic") for n, _ in parts):
         eng = _TwoVoices(eng, audio.engine_from(cfg, fcfg(cfg)["sceptic_voice"]), [n for n, _ in parts])
     eng.check()
-    table = speech.load_table(root)
-    said = [(n, speech.spoken(t, table)) for n, t in parts]
+    from . import pronauto                       # words the voice would say wrong, fixed and verified before voicing
+    said, _auto = pronauto.finalize(root, cfg, parts, day, log=print, label="deep dive")
     (d / f"{day}.spoken.txt").write_text("\n\n".join(f"[{n}]\n{t}" for n, t in said) + "\n", "utf-8")
     from . import sonic
     minutes = round(audio.render_mp3(eng, said, d / f"{day}.mp3", f"Deep dive: {title}",

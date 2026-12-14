@@ -88,6 +88,20 @@ at inference time), a change in the trajectory of the field, or a story that has
   after the draft makes the 05:00 run revise the draft to follow it (as a note), and the topic keeps it. Emptying the
   brief puts the topic back as the angle. The mail script's `dd` action accepts `brief` and its `takes` action
   accepts B (deploy it after the release: Queue → deploy-mailer).
+- **Not relevant, and why** (Unreleased, 12-14): every deep-dive suggestion and every watchlist mention in the
+  evening note has a "✕ Not relevant" button. It opens the email queue page (op `irrelevant`; a mention travels as
+  `m-<mention id>`, its "Company: title" in the topic column), which always asks "Why? e.g. a different company with
+  the same name" in a short optional box. The same box is under each suggested or queued topic on that page and on
+  the dashboard's Deep dives page (`/api/deep-dives/<id>/irrelevant`, with CSRF) and under each mention on the
+  Watchlist page (`/api/watchlist/irrelevant`). A suggestion is dismissed (`not_relevant`, `not_relevant_why` on the
+  queue item); a mention is hidden from the note and the dashboard (`watchlist.mentions` leaves it out). Every mark
+  is a row of `data/feedback/not-relevant.jsonl` (`pipeline/notrelevant.py`): kind, company or topic, title, url, why,
+  at, via. The next morning's suggestion prompt (`deepdive_pick.md`, `{{not_relevant}}`) lists the latest 20
+  suggestion marks with their whys; the watchlist news gate learns from the mention marks (`watchgate.py`, in
+  docs/ARCHITECTURE.md); the Saturday critic email lists the week's marks by company and, for a company with two or
+  more, proposes a watchlist.yaml change (query exclusions, a qualifier) as text for the owner to approve; nothing
+  writes watchlist.yaml. Clicks from email apply at the next run (`deepdive.apply_remote`). The mail script's `dd`
+  action accepts `irrelevant` (deploy it after the release: Queue → deploy-mailer).
 - **Takes edited in the Doc** (v0.2.25): after publication, a changed take in the deep-dive Doc re-records the deep
   dive and re-publishes its episode within 20 minutes; no email is re-sent.
 - **Readers suggest topics** (v0.2.29): a link in the email and on every deep-dive page; suggestions enter the queue

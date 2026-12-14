@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.65-beta (2026-12-14)
+- **Release:** v0.2.66-beta (2026-12-14)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 95 in `pipeline/`
+- **Modules:** 99 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -54,7 +54,7 @@ _Generated at build time._
 
 | Stage | What happens | Module |
 |---|---|---|
-| fetch | New items from every verified source: RSS and sitemaps, Bluesky lists, a newsletter label (read-only IMAP), shared Slack links, watchlist news search. Archived append-only. | `fetch.py`, `pages.py`, `bluesky.py`, `mailsource.py`, `slacksource.py`, `watchlist.py`, `archive.py` |
+| fetch | New items from every verified source: RSS and sitemaps, Bluesky lists, a newsletter label (read-only IMAP), shared Slack links, watchlist news search. Archived append-only. Watchlist news counts only when the company's qualifiers (or a startup cue) are in the headline or description; for a name that is a common word, a local model also answers "is this headline about the company?", shown the owner's past "not relevant" marks and their reasons, and its no's are logged for audit (capped and cached; if the model is down the headlines pass). | `fetch.py`, `pages.py`, `bluesky.py`, `mailsource.py`, `slacksource.py`, `watchlist.py`, `watchgate.py`, `archive.py` |
 | filter | Rules drop known noise; feed items that carry only the headline (Sifted, Hugging Face, OpenAI news, TechCrunch) get their article read first, through the headless browser when the page needs JavaScript (`reader.py`); then a local model keeps what matters to the audience against an explicit KEEP list. Publications from portfolio, follow-closely and beat sources (legal AI, robotics, Canadian startups) and any deal with an amount never go through the model; Claude takes one second look at the day's dropped publication items and rescues what the filter got wrong. | `stages.py` |
 | summarize / rank | A summary, tags and a relevance score per item; the best are read in full. | `stages.py`, `reader.py` |
 | cluster | Items about the same thing become one story, with an evidence mix, and a first ranking. | `editorial.py`, `profiles.py` |
@@ -125,7 +125,12 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   runs, quality and control. It's never exposed to the internet.
   Its home screen (`home.py`, v0.2.48) leads with what needs Steven, today's edition (run, site, email, Slack, takes,
   corrections), tomorrow's deep dive and health (critic score against the field, release, failing sources); the
-  other pages sit in five menus (Today, Editions, Sources, Audience, System). The old status page is /status.
+  other pages sit in five menus (Today, Readers, Editions, Sources, System). The old status page is /status.
+  Engagement comes first (12-14): a strip at the top of Today and the **Readers** page (/readers, `readers.py`)
+  show the last 7 days beside the 7 before (emails sent, subscribers joined, left and not yet confirmed, reader
+  replies as their triage summary, star ratings, Slack reactions and replies, site views and plays, editions passing
+  every check), from `weekly.py`'s numbers; the subscriber list, Slack and GoatCounter answers are kept in memory
+  for 15 minutes, and the home strip never waits on them.
 - **Services** (`service.py`): launchd agents for the daily run, the evening preflight, the dashboard, the run queue,
   the advance deep dive, the overnight analysis, the nightly rehearsal and the morning check (`./np service status` lists them all).
 - **Local ports** (`localport.py`): the shared localhost agreement: dashboard ports 8770-8779 (default 8775), one copy at a time via `~/.config/news-pipeline/server.json` and `/whoami`, the `~/.config/local-ports.tsv` registry, `./np dash --status`.
@@ -146,8 +151,8 @@ Smaller pieces:
 | Area | Modules |
 |---|---|
 | Sources | `sources.py` (resolve and verify feeds for tracked people), `suggest.py` (source suggestions), `xsource.py` (X accounts and the members of named X lists through RSS: public mirrors or a local RSS generator, never the paid API; `./np x probe`), `xdigest.py` (a weekly X digest by web search for accounts no mirror reaches), `linkedin.py` (the owner's own posts from LinkedIn's export), `record.py` (the owner's public record) |
-| Owner touchpoints | `editor_note.py` (the owner's private evening note), `alerts.py` (an action-needed email when an edition can't go out), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
-| Quality | `review.py` (the weekly review, from local files only), `critic.py` (the weekly critic email: scores against ten benchmark shows, charts, suggestions; owner only), `trends.py` (running line charts on the dashboard's Quality page: every show's rubric score by week, and our daily edition metrics) |
+| Owner touchpoints | `editor_note.py` (the owner's private evening note), `notrelevant.py` (the owner's "not relevant, and why" marks on watchlist mentions and deep-dive suggestions: hides or dismisses them, and feeds the news gate, the suggestion prompt and the weekly critic email), `alerts.py` (an action-needed email when an edition can't go out), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
+| Quality | `review.py` (the weekly review, from local files only), `critic.py` (the Saturday email: the weekly critic's scores against ten benchmark shows, charts, suggestions; owner only), `weekly.py` (the same email's numbers: emails sent, subscribers, reader replies, star ratings, Slack reactions, site visits, the quality scorecard, failing sources, dashboard links; sent alone when the critic has no result), `trends.py` (running line charts on the dashboard's Quality page: every show's rubric score by week, and our daily edition metrics) |
 | Settings and time | `owner.py` (who runs this instance), `settings.py` (edit single config values without disturbing comments), `schedule.py` (when scheduled jobs actually run), `clock.py` (the zone they run in: `schedule.timezone`, Eastern wherever the Mac is; it also turns those times into the Mac's own clock for the wake schedule and the stay-awake window) |
 | Public surfaces | `version.py` (the running version), `docs.py` (these pages on the site), `scrub.py` (scrubbing shared by the public code export and the docs; local addresses become plain words on public pages) |
 | Run queue | `runner.py` (jobs from the chat, run on the Mac), `presence.py` (is a person here to approve) |
@@ -350,7 +355,9 @@ queue.
   pronunciations. Once a week the pronunciation review (`pronreview.py`, a section of the Saturday critic email;
   `./np pronounce review [DAYS]`) merges those misheard names with the speech lint tokens, prefix compounds the
   voice's G2P reads with a reduced prefix ("pretraining", fixed by "pre-training") and words it has no entry for,
-  and proposes pronunciations.yaml entries. The transcript is kept
+  and proposes pronunciations.yaml entries. The daily build hyphenates prefix compounds before voicing and
+  researches the remaining names and proposed two-word splits after the send (`pronauto.py`; docs/OPERATIONS.md "Pronunciations"). The
+  transcript is kept
   in `data/transcripts/` and published with the next publish: a WebVTT file next to the episode, a
   `podcast:transcript` tag in the feed and a link on the day's page. `./np audio-check [DAY]` (run queue: `audio-check`).
 - **Copies in Drive (v0.2.11):** the edition and the deep dive are also written as Google Docs to the mailer
@@ -420,6 +427,7 @@ _Generated from each module's own description at build time._
 | `morning.py` | The 08:00 check while the edition is held for Steven's takes (selection review 2026-11-13, R4). |
 | `netcheck.py` | Network outages (12-01 → 12-08 |
 | `netguard.py` | Requests to URLs that came from content (links in posts, newsletters, model output) may only reach the public internet |
+| `notrelevant.py` | "Not relevant" marks (Steven, 12-14) |
 | `ntfy.py` | Notifications on Steven's phone through ntfy (Steven, 2026-10-28 |
 | `numbers.py` | Number check for one edition |
 | `owner.py` | Who runs this instance |
@@ -427,6 +435,7 @@ _Generated from each module's own description at build time._
 | `perspective.py` | Read-only parser for perspective.md. |
 | `presence.py` | Is a person here to approve? A terminal, or the run queue's approval dialog clicked on this Mac. |
 | `profiles.py` | Source profiles (source_profiles.yaml) |
+| `pronauto.py` | Pronunciations fixed automatically (Steven, 2026-12-12 to 12-14 |
 | `pronreview.py` | Weekly pronunciation review |
 | `publish.py` | Push the static site (site/) to a separate public GitHub repo served by GitHub Pages. |
 | `quality.py` | Daily quality scorecard |
@@ -464,7 +473,9 @@ _Generated from each module's own description at build time._
 | `tuning.py` | Tuning profiles |
 | `vault.py` | Secrets |
 | `version.py` | The running version |
+| `watchgate.py` | The watchlist news gate (Steven, 12-14) |
 | `watchlist.py` | Company watchlist |
+| `weekly.py` | The weekly numbers for the Saturday email (Steven, 12-14 |
 | `xdigest.py` | Weekly X digest by Claude web search, for the accounts in x.yaml no mirror can reach. |
 | `xsource.py` | X / Twitter accounts via Nitter-style mirrors (public RSS), never via X's paid API. |
 

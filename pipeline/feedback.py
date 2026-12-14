@@ -34,7 +34,7 @@ from .textutil import UTC, html_to_text, iso
 
 STORE = "data/feedback/feedback.json"
 SEEN = "data/state/feedback-seen.json"
-STATUSES = ("new", "triaged", "acting", "done", "wontfix")
+STATUSES = ("new", "triaged", "acting", "done", "wontfix", "duplicate", "take")   # the last two: set by tidy()
 OPEN = ("new", "triaged", "acting")
 CATEGORIES = ("correction", "content", "format", "podcast", "source-suggestion", "request", "praise",
               "unsubscribe", "delivery", "other")
@@ -101,6 +101,32 @@ def counts(root: Path) -> dict:
     op = [i for i in items if i.get("status") in OPEN]
     return {"total": len(items), "open": len(op), "new": sum(1 for i in items if i.get("status") == "new"),
             "high": sum(1 for i in op if (i.get("triage") or {}).get("severity") == "high")}
+
+
+# ---------- tidy (12-14) ----------
+
+TAKE_RE = re.compile(r"^\s*[WDB]\s*:", re.I)
+
+
+def _key(it: dict) -> tuple:
+    return (it.get("sender"), re.sub(r"\W+", " ", (it.get("text") or "").lower()).strip()[:300])
+
+
+def tidy(d: dict) -> int:
+    """Copies of one message (a reply quoted again, a forward) -> "duplicate"; the editor's own W:/D:/B: replies,
+    which are takes and go to the takes path, -> "take". Neither counts as reader feedback. -> items changed."""
+    seen, n = set(), 0
+    for it in sorted(d["items"], key=lambda i: i.get("received", "")):
+        if it.get("status") in ("duplicate", "take"):
+            continue
+        if it.get("from_editor") and TAKE_RE.match(it.get("text") or ""):
+            it["status"], n = "take", n + 1
+            continue
+        k = _key(it)
+        if k in seen:
+            it["status"], n = "duplicate", n + 1
+        seen.add(k)
+    return n
 
 
 # ---------- parsing ----------
@@ -278,7 +304,8 @@ def fetch(root: Path, cfg: dict, log=print, days: int | None = None) -> dict:
     p = root / SEEN
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(seen, indent=0) + "\n", "utf-8")
-    if added:
+    tidied = tidy(d)
+    if added or tidied:
         save(root, d)
     log(f"Feedback: {added} new repl{'y' if added == 1 else 'ies'} ({len(uids)} under {f['label']} since {since.date()})")
     return {"added": added, "under_label": len(uids)}

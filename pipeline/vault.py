@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 SERVICE = "news-pipeline"
-NAMES = ("GMAIL_APP_PASSWORD", "SLACK_USER_TOKEN", "EMAIL_SCRIPT_KEY", "ANTHROPIC_API_KEY")
+NAMES = ("GMAIL_APP_PASSWORD", "SLACK_USER_TOKEN", "EMAIL_SCRIPT_KEY", "ANTHROPIC_API_KEY", "GOATCOUNTER_TOKEN")
 ROOT = Path(__file__).resolve().parent.parent
 
 

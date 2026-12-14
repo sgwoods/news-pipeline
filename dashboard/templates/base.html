@@ -75,15 +75,15 @@ section.story{scroll-margin-top:60px}section.speaking{outline:2px solid var(--ac
 <nav>{% set p = request.path %}
 {% macro item(href, label, on) %}<a href="{{ href }}" class="{{ 'on' if on }}">{{ label }}</a>{% endmacro %}
 {% set nav_groups = [
+ ("Readers", [("/readers", "This week"), ("/subscribers", "Subscribers"), ("/campaigns", "Campaigns"), ("/feedback", "Feedback"), ("/quality", "Quality and trends")]),
  ("Editions", [("/briefings", "Briefings"), ("/selection", "Selection"), ("/deep-dives", "Deep dives"), ("/threads", "Threads"), ("/questions", "Open questions")]),
  ("Sources", [("/sources", "Sources"), ("/items", "Items"), ("/watchlist", "Watchlist")]),
- ("Audience", [("/subscribers", "Subscribers"), ("/campaigns", "Campaigns"), ("/feedback", "Feedback"), ("/quality", "Quality and trends")]),
  ("System", [("/status", "Run status"), ("/runs", "Runs"), ("/queue", "Queue"), ("/schedule", "Schedule"), ("/control", "Control"), ("/todo", "To do"),
              ("/lens", "Lens"), ("/tuning", "Tuning"), ("/voices", "Voices"), ("/audio-brand", "Audio branding"), ("/brand", "Brand")]),
 ] %}
 <a href="/" class="{{ 'on' if p == '/' }}">Today</a>
 {% for g, links in nav_groups %}{% set ns = namespace(on=false) %}{% for h, _l in links %}{% if p.startswith(h) %}{% set ns.on = true %}{% endif %}{% endfor %}
-<span class="grp" tabindex="0"><span class="gl {{ 'on' if ns.on }}">{{ g }}{% if g == 'Audience' and fb_counts and fb_counts.new %} <span class="pill flag">{{ fb_counts.new }}</span>{% endif %} ▾</span>
+<span class="grp" tabindex="0"><span class="gl {{ 'on' if ns.on }}">{{ g }}{% if g == 'Readers' and fb_counts and fb_counts.new %} <span class="pill flag">{{ fb_counts.new }}</span>{% endif %} ▾</span>
 <span class="menu">{% for href, label in links %}{{ item(href, label, p.startswith(href)) }}{% endfor %}</span></span>{% endfor %}
 </nav>
 <span class="r"><span class="proj" title="Shared localhost agreement: this project owns ports 8770-8779">{{ project.icon }} {{ project.label }} · :{{ project.port }} · {{ project.commit }}</span> · v{{ version }} · {{ now }}</span></header>

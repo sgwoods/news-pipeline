@@ -5,6 +5,74 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.66-beta · 2026-12-14
+- **Podcast downloads** (Steven, 12-14): podcast apps fetch episodes straight from GitHub Pages, which keeps no
+  logs, so the feed's enclosures now go through OP3 (op3.dev, free and open), which counts the download and
+  redirects to the MP3 (`podcast.downloads: op3`; production only). The listen check fetches the MP3 directly.
+- Slack links to the edition carry `?utm_source=slack`, so clicks from the channel show as such (Steven, 12-14).
+- Email links to the reader's own edition carry `?utm_source=email`, so GoatCounter tells email readers from others;
+  the share links stay plain. The weekly report shows site visits by source (Steven, 12-14: some read in the
+  Slack channel, some by podcast).
+- **Dashboard: readers first** (Steven, 12-14: "keep the dashboard increasingly focused on quality, usage, feedback
+  and engagement"). A new Readers page (/readers) puts the last 7 days beside the 7 before: emails sent, active
+  subscribers, joined, left, sign-ups not yet confirmed, reader replies (their triage summary only), star ratings,
+  Slack reactions and replies, site views and plays, and editions passing every check, from the weekly report's
+  numbers (`weekly.compare`). The live counts are kept 15 minutes. Today opens with the same numbers as a strip
+  linking to Readers, Quality and Feedback, above the system tiles, and never waits on a live call. The Readers menu
+  (Readers, Subscribers, Campaigns, Feedback, Quality) now comes first after Today.
+- **Site analytics** (Steven, 12-14): GoatCounter (free, no cookies) counts page views on the public site and plays
+  of its audio players as events (`analytics.goatcounter.code: ai-newsletter`; production pages only, never
+  previews). The weekly report reads views and plays with a read-only token (`GOATCOUNTER_TOKEN`). Podcast apps
+  download from the feed and are not counted.
+- **Weekly report** (Steven, 12-14: "one weekly email saturday am including quality and critic and metrics"). The
+  Saturday critic email now carries the week's numbers (`pipeline/weekly.py`): emails sent, subscribers (joined,
+  left, not yet confirmed), reader replies, star ratings, Slack reactions and replies on the bot's posts, site
+  visits (GoatCounter, pending sign-up), the quality scorecard and the checks missed most, sources dead all week,
+  and links to the dashboard's Quality, Feedback, Subscribers, Sources, Watchlist and Deep dives pages. A week with
+  no critic result still gets the numbers: the daily run sends them on Saturday after the edition's email
+  (`weekly_report:` in config.yaml).
+- Feedback: copies of one reply count once ("duplicate") and the editor's own W:/D:/B: replies are takes ("take"),
+  not reader feedback (`feedback.tidy`, run at every fetch). On 12-14 that marked 3 copies and 2 takes.
+- Pronunciations fixed automatically (Steven, 12-12 to 12-14; `pipeline/pronauto.py`). Before voicing the edition
+  and the deep dive, prefix compounds written solid ("pretraining" → "pre-training") are added to pronunciations.yaml
+  when the voice's dictionary (misaki) verifies them, under a dated comment, and that same voicing uses them
+  ("pronunciation: auto-added …" in the log and on the run record). Unknown words that split into two known words
+  ("Anyscale" → "Any-scale") are proposals only, never written before voicing: misaki can't tell a wrong guess from
+  a right one (Microsoft is said right as it is). After the email, up to 8 of the week's remaining unknown names and
+  split proposals a day are researched by Claude with web search: sourced answers whose page loads are added with the source, "fine" ones are
+  recorded, the rest become numbered questions in the Saturday critic email, which also lists the week's automatic
+  and researched entries. Decisions in `data/pronunciation/decisions.jsonl` (nothing researched twice; a deleted
+  auto entry stays deleted). `./np pronounce auto [DAY] [--dry] [--no-research]`; config `pronunciation:`
+  (auto, research, research_max) and the `pronounce` llm stage.
+- Speech: a table entry no longer replaces text inside `[word](/phonemes/)` markup, so a shorter entry can't nest
+  inside a longer one's markup (12-14: "Marietje Schaake" and "Schaake" gave `[[Schaake](/…/)](/…/)`).
+
+- **Public names in the code export** (Steven, 12-14: "names of companies and founders are fine if they are in the
+  public domain"). owner.yaml `export_public` lists names the export scan lets through; the fund, relations and
+  private-network people stay private. The watchlist relevance tests are now exported, minus Atlas (no public site).
+- **Not relevant, and why** (Steven, 12-14: the evening note's watchlist mentions for Ranger, Modem, Motion, Atlas and
+  Vessel, and yacht and cruise stories for a name without qualifiers, were other things with the same name). Every deep-dive suggestion and watchlist mention in the
+  evening note has a "✕ Not relevant" button; it opens the email queue page, which always asks "Why? e.g. a
+  different company with the same name" (optional). The same box is on the queue page and on the dashboard's Deep
+  dives and Watchlist pages. A suggestion is dismissed; a mention is hidden from the note and the dashboard. Every
+  mark goes to `data/feedback/not-relevant.jsonl` (`pipeline/notrelevant.py`); clicks from email apply at the next
+  run (`deepdive.apply_remote`, op `irrelevant`).
+- Watchlist news: Google News and GDELT headlines now go through the company's qualifiers and startup cues (title plus
+  the description or the address's words), as archive items always did; before, only the name in the headline was
+  needed. Common-word names (qualifiers, or no query and a dictionary word) then pass a local-model gate
+  (`pipeline/watchgate.py`, llm.local, qwen3:30b): "Is this headline about <company>, <one line>?", with Steven's
+  latest not-relevant marks for that company (and his reasons) as no's and earlier kept mentions as yes's. The no's
+  are dropped and logged to `data/watchlist/gated.jsonl`; verdicts are cached by url; at most 40 calls a run
+  (`watchlist.gate_max_calls`); `watchlist.gate: false` turns it off; if the local model is down, headlines pass.
+  On the ten false headlines of 12-02 to 12-14 the qualifiers alone drop 7; the gate drops the other 3. Known
+  weakness: a generic startup cue anywhere near the name counts ("Andrew Ranger MP on concerns over cuts to youth
+  employment funding" passes the qualifiers on "funding"), so for those only the gate helps.
+- Deep-dive suggestions: the pick prompt lists the latest 20 suggestions Steven marked not relevant, with his reasons.
+- Weekly critic email: "Marked not relevant this week", grouped by company, with a proposed watchlist.yaml change
+  (query exclusions, a qualifier) for any company marked twice or more, as text for Steven's OK; nothing writes it.
+- **Deploy the mail script at ship** (Code.gs: the `dd` action's `irrelevant` op and the queue page's why box):
+  Queue → deploy-mailer.
+
 ## v0.2.65-beta · 2026-12-14
 - Slack: #cto-musings is read by the AI Briefing bot (`slack.channels`, id C02LG8YPU5V), not the Slack Connect
   user token, which had failed since 11-12 when the briefing workspace's trial ended (`slack.enabled: false`; the

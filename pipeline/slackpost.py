@@ -87,9 +87,11 @@ def build(root: Path, cfg: dict, day: str) -> dict:
     if title:
         L.append(f":headphones: *Deep dive:* {title}" + (f" — {line}" if line else ""))
     # every audio link carries the headphones (Steven, 2026-11-03): the briefing's episode and the deep dive alike
-    links = [f"<{base}/{day}/|Read>", f":headphones: <{base}/{day}/#listen|Listen to the briefing>"]
+    from .site import via                        # clicks from Slack counted as such (Steven, 12-14)
+    links = [f"<{via(f'{base}/{day}/', 'slack')}|Read>",
+             f":headphones: <{via(f'{base}/{day}/#listen', 'slack')}|Listen to the briefing>"]
     if title:
-        links.append(f":headphones: <{dd_url}|Listen to the deep dive>")
+        links.append(f":headphones: <{via(dd_url, 'slack')}|Listen to the deep dive>")
     links.append(f"<{base}/#email|Subscribe>")
     L.append("  ·  ".join(links))
     out = {"text": "\n".join(L), "card": None, "take": take}

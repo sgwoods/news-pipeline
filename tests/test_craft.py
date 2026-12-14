@@ -60,8 +60,8 @@ class Reports(unittest.TestCase):
     def test_slack_post_has_headphones_for_briefing_and_deep_dive(self):
         from pipeline import slackpost
         src = Path(slackpost.__file__).read_text("utf-8")
-        self.assertIn(":headphones: <{base}/{day}/#listen|Listen to the briefing>", src)
-        self.assertIn(":headphones: <{dd_url}|Listen to the deep dive>", src)
+        self.assertIn(":headphones: <{via(f'{base}/{day}/#listen', 'slack')}|Listen to the briefing>", src)
+        self.assertIn(":headphones: <{via(dd_url, 'slack')}|Listen to the deep dive>", src)
 
 
 if __name__ == "__main__":

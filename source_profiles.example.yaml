@@ -40,6 +40,11 @@ outlets:
     standards: cites
     stance: AGI-forward
     interests: frontier lab; reports on its own products
+  cohere.com:
+    kind: primary
+    standards: cites
+    stance: neutral
+    interests: enterprise model company; reports on its own products
   deepmind.google:
     kind: primary
     standards: cites
@@ -170,6 +175,11 @@ outlets:
     standards: cites
     stance: neutral
     interests: robotics AI company; reports on its own products
+  docs.cohere.com:
+    kind: primary
+    standards: cites
+    stance: neutral
+    interests: enterprise model company; reports on its own products
   chai.org:
     kind: primary
     standards: cites
@@ -665,6 +675,11 @@ sources:
     standards: cites
     stance: AGI-forward
     interests: OpenAI; reports on its own products
+  Microsoft (Source, AI):
+    kind: primary
+    standards: cites
+    stance: neutral
+    interests: Microsoft; reports on its own products
   Shared by Steven:
     kind: analysis
     standards: mixed

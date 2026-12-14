@@ -66,7 +66,7 @@ class Post(unittest.TestCase):
         self.assertIn("*AI Briefing · Wed Oct 28*", out["text"])
         self.assertIn("Anthropic's S-1 locks in founder control · Open-weight price pressure · Chatbot liability test case.", out["text"])
         self.assertIn("Steven's take on Family sues OpenAI", out["text"])
-        self.assertIn("<https://u.github.io/b/2026-10-28/|Read>", out["text"])
+        self.assertIn("<https://u.github.io/b/2026-10-28/?utm_source=slack|Read>", out["text"])  # Steven, 12-14: tag Slack clicks
         self.assertNotIn("Deep dive", out["text"])                    # none published that day
 
     def test_post_is_gated_once_a_day_and_never_in_staging(self):

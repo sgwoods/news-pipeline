@@ -189,13 +189,33 @@ def load_table(root: Path) -> dict:
     return {str(k): str(v) for k, v in d.items() if k and v}
 
 
+_PHONEME_MARKUP = re.compile(r"\[[^\[\]]*\]\(/[^)]*/\)")        # [Hwang](/hwɑŋ/): Kokoro's inline phonemes
+
+
+def _outside_markup(text: str, pat: str, repl: str) -> tuple:
+    """re.sub(pat, repl) on the text outside [word](/phonemes/) markup only. -> (text, replaced?)"""
+    out, last, hit = [], 0, False
+    for m in list(_PHONEME_MARKUP.finditer(text)) + [None]:
+        seg = text[last: m.start() if m else len(text)]
+        new = re.sub(pat, lambda _m: repl, seg)
+        hit = hit or new != seg
+        out.append(new)
+        if m:
+            out.append(m.group(0))
+            last = m.end()
+    return "".join(out), hit
+
+
 def pronounce(text: str, table: dict) -> tuple:
+    """Longest entry first. Text already inside phoneme markup (written by the script, or by a longer entry such as
+    "Marietje Schaake") is left alone, so a shorter entry ("Schaake") can't nest markup inside it (12-14)."""
     hits = []
     for k in sorted(table, key=len, reverse=True):
         pat = r"(?<![\w-])" + re.escape(k) + r"(?![\w]|-[A-Za-z])"     # "GPT-6.1" counts, "Ng-something" doesn't
         if re.search(pat, text):
-            hits.append(k)
-            text = re.sub(pat, table[k], text)
+            text, hit = _outside_markup(text, pat, table[k])
+            if hit:
+                hits.append(k)
     return text, hits
 
 

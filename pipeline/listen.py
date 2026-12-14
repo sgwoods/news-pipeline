@@ -249,8 +249,8 @@ def episode_url(feed_xml: str, day: str) -> str:
     for item in re.findall(r"<item>(.*?)</item>", feed_xml, re.S):
         if f"ai-briefing-{day}" in item and "deepdive" not in re.search(r"<guid[^>]*>(.*?)</guid>", item).group(1):
             m = re.search(r'<enclosure url="([^"]+)"', item)
-            if m:
-                return m.group(1)
+            if m:                                      # straight from the site: our own check is no download
+                return re.sub(r"^https://op3\.dev/e/(?:https://)?", "https://", m.group(1))
     return ""
 
 

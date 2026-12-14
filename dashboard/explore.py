@@ -331,6 +331,19 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
         commit(f"watchlist: edit {f.get('name', '')} (dashboard)", wl.FILE)
         return redirect(url_for("watchlist_page") + "#c-" + re.sub(r"\W+", "-", f.get("name", "")))
 
+    @app.route("/api/watchlist/irrelevant", methods=["POST"])
+    def watchlist_irrelevant():
+        """A mention marked "not relevant", and why (12-14): hidden here and in the evening note; the news gate learns."""
+        check_post()
+        from pipeline import notrelevant
+        f = request.form
+        try:
+            row = notrelevant.mark_mention(root, f.get("id", ""), f.get("why", ""), via="dashboard")
+        except KeyError:
+            abort(404)
+        commit(f"watchlist: not relevant, {row.get('company', '')} (dashboard)", notrelevant.FILE)
+        return redirect(url_for("watchlist_page", days=f.get("days", "30")) + "#c-" + re.sub(r"\W+", "-", row.get("company", "")))
+
     @app.route("/api/watchlist/remove", methods=["POST"])
     def watchlist_remove():
         check_post()
@@ -378,11 +391,15 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
             elif op == "brief":                  # the brief for the editor: the topic's angle, plus search hints (12-13)
                 hints = request.form.get("hints")
                 deepdive.set_brief(root, qid, request.form.get("brief", ""), None if hints is None else hints)
+            elif op == "irrelevant":             # "not relevant", and why (12-14): dismissed and recorded
+                from pipeline import notrelevant
+                notrelevant.mark_suggestion(root, qid, request.form.get("why", ""), via="dashboard")
             else:
                 abort(404)
         except (KeyError, ValueError):
             abort(404)
-        commit(f"deep dives: {op} {qid} (dashboard)", deepdive.QUEUE)
+        from pipeline.notrelevant import FILE as NR_FILE
+        commit(f"deep dives: {op} {qid} (dashboard)", deepdive.QUEUE, *((NR_FILE,) if op == "irrelevant" else ()))
         return redirect(url_for("deepdive_page"))
 
     @app.route("/api/deep-dives/add", methods=["POST"])
