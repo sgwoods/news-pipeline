@@ -90,7 +90,7 @@ def waveform(draw, x0: int, x1: int, base: int, seed: str, fill: str, heights=(6
 
 # ---------------------------------------------------------------- images made from the brand
 def render_banner(root: Path, out: Path | None = None) -> Path:
-    """The #cto-ai-newsletter banner (1600x600), pinned in the channel."""
+    """The #channel-a banner (1600x600), pinned in the channel."""
     from PIL import Image, ImageDraw
     b = load(root)
     c, t = b["colors"], b["taglines"]

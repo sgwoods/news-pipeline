@@ -13,6 +13,7 @@ Rules:
 - {{voices}}
 - {{length}}
 - {{role}}
+- Vary formula lines; no stock connective such as "It matters because". {{avoid}}
 
 Return JSON: {"text": "..."}
 

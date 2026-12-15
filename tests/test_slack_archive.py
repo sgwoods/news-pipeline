@@ -1,4 +1,4 @@
-"""Steven 2026-10-31: the posts made before #cto-ai-newsletter existed become one "Earlier editions" message."""
+"""Steven 2026-10-31: the posts made before #channel-a existed become one "Earlier editions" message."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +7,7 @@ from unittest import mock
 from pipeline import slackpost
 
 CFG = {"paths": {"briefings": "briefings"}, "publish": {"site_url": "https://example.github.io/ai-briefing/"},
-       "slack": {"post": {"enabled": True, "channel": "cto-ai-newsletter"}}}
+       "slack": {"post": {"enabled": True, "channel": "channel-a"}}}
 
 
 class Archive(unittest.TestCase):
@@ -42,12 +42,12 @@ if __name__ == "__main__":
 
 class KnownChannel(unittest.TestCase):
     def test_a_configured_id_skips_the_lookup(self):
-        self.assertEqual(slackpost.channel_id(object(), "t", "cto-ai-newsletter", "C0CDBLD1JT1"), "C0CDBLD1JT1")
+        self.assertEqual(slackpost.channel_id(object(), "t", "channel-a", "C0EXAMPLEC"), "C0EXAMPLEC")
 
 
 class Promo(unittest.TestCase):
-    CFG = {**CFG, "slack": {"post": {"enabled": True, "channel": "cto-ai-newsletter", "channel_id": "C0CDBLD1JT1"},
-                            "promo": {"enabled": True, "channel": "cto-musings", "channel_id": "C02LG8YPU5V"}}}
+    CFG = {**CFG, "slack": {"post": {"enabled": True, "channel": "channel-a", "channel_id": "C0EXAMPLEC"},
+                            "promo": {"enabled": True, "channel": "channel-b", "channel_id": "C0EXAMPLEA"}}}
 
     def test_first_monday_only(self):
         self.assertTrue(slackpost.promo_due("2026-11-02"))
@@ -56,7 +56,7 @@ class Promo(unittest.TestCase):
 
     def test_text_links_the_channel_in_one_click(self):
         t = slackpost.build_promo(self.CFG)
-        self.assertIn("<#C0CDBLD1JT1>", t)
+        self.assertIn("<#C0EXAMPLEC>", t)
         self.assertIn("|Website>", t)
 
     def test_once_a_month(self):
@@ -67,4 +67,4 @@ class Promo(unittest.TestCase):
                 mock.patch("pipeline.release.require"):
             self.assertTrue(slackpost.post_promo(root, self.CFG, "2026-11-02", log=lambda *a: None, client=object())["ok"])
             self.assertFalse(slackpost.post_promo(root, self.CFG, "2026-11-02", log=lambda *a: None, client=object())["ok"])
-        self.assertEqual(sent[0][2], "C02LG8YPU5V")
+        self.assertEqual(sent[0][2], "C0EXAMPLEA")

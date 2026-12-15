@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import os
 import time
 import traceback
 from contextlib import contextmanager
@@ -36,6 +37,7 @@ class Run:
                     "stages": llm.get("stages") or {}},
             "stages": {s: {"status": "pending"} for s in STAGES},
             "log": f"logs/run-{self.run_id}.log",
+            "pid": os.getpid(),                  # the 08:00 watchdog tells a stuck run from a dead one (morning.py)
         }
         logs_dir.mkdir(parents=True, exist_ok=True)
         self.log = logging.getLogger(f"run.{self.run_id}")

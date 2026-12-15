@@ -25,8 +25,8 @@ One Useful Thing (oneusefulthing.org), Last Week in AI (lastweekin.ai).
 
 ## 3. App password (needs 2-Step Verification on the Google account)
 1. https://myaccount.google.com/apppasswords → App name `news-pipeline` → Create.
-2. Copy the 16-character password into `.env` as `GMAIL_APP_PASSWORD=...` (spaces are fine; the pipeline strips them).
-   `.env` is never committed. The password only allows IMAP/SMTP for this account; revoke it on the same
+2. Store the 16-character password with `./np secrets set GMAIL_APP_PASSWORD` (a hidden prompt; it goes to the
+   Keychain, spaces are fine). `.env` (`GMAIL_APP_PASSWORD=...`, never committed) still works as a fallback. The password only allows IMAP/SMTP for this account; revoke it on the same
    page if the Mac is ever lost.
 
 ## 4. Check, then switch on
@@ -44,7 +44,7 @@ Then set `email_sources.enabled: true` in `config.yaml`: every run reads the lab
   passed to the model with each item ("about this source (Steven's note)").
 
 ## Forwarding something yourself (updated 2026-10-19)
-Forward to `you+briefing@example.com` (or `stevenwoods.ai+sources@`) from any of your addresses. What happens:
+Forward to `you+briefing@example.com` (or `briefing+sources@example.com`) from any of your addresses. What happens:
 - **A listed newsletter:** read in full, as usual.
 - **Outside material** (a bank's market update, a report, an announcement from a company's own list): the body is
   kept and used as a source, credited to the original sender's organisation ("CIBC Capital Markets (forwarded)");
@@ -53,7 +53,7 @@ Forward to `you+briefing@example.com` (or `stevenwoods.ai+sources@`) from any of
 - **Shareable route:** anything you send from your own addresses to `briefing+briefing@example.com` (owner.yaml
   share_addresses) is cleared for public use and kept with its body, internal forwards included: credited to the firm
   ("your firm (shared)"), never to the colleague; your own notes as "Shared by the editor". Explicit not-for-distribution
-  markers still keep it links-only. Gmail (stevenwoods.ai): filter `to:(briefing+briefing@example.com)` → label
+  markers still keep it links-only. Gmail (the briefing account): filter `to:(briefing+briefing@example.com)` → label
   AI-Briefing/Sources, skip the inbox.
 - **Internal or restricted mail** (from an @example-firm.com / @example-firm.com sender, or marked not for
   redistribution / internal use only / do not forward): only its public links are kept.

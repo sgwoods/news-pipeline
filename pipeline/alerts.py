@@ -44,6 +44,14 @@ KINDS = {
             "The daily run finished without a briefing.",
             ['Tell Claude in the chat "this morning\'s run failed": it reads the run log and queues a retry',
              'or press Run on the dashboard\'s Control page ({dash}control)']),
+    "missing": ("Today's edition was not built by 08:00",
+                "The 08:00 check found no edition for today: the morning run did not write one, or it is stuck or "
+                "gone (details below). If it could be stopped, the edition is being rebuilt now from the items "
+                "already fetched (no new fetch), then held for your takes, published and emailed as on any morning.",
+                ['Nothing to do if a "Briefing ready" notification follows: the rebuild worked',
+                 'otherwise tell Claude in the chat "today\'s edition is missing": it reads the run log and queues '
+                 'what is needed',
+                 'the run log is on the dashboard\'s Control page ({dash}control)']),
     "publish": ("The site and podcast were not published",
                 "The briefing was built but the publish step failed.",
                 ['Press "Send it now" under "Needs you" on the dashboard ({dash}): it retries the publish and then the email',

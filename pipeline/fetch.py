@@ -110,24 +110,37 @@ def fetch_pages(client, src, since, now, cfg, run_id, archive: Archive, known: s
 
 
 def fetch_all(sources_rows: list, cfg: dict, archive: Archive, run_id: str, log,
-              lookback_hours=None) -> dict:
-    import httpx
+              lookback_hours=None, budget=None) -> dict:
+    """budget: the fetch stage's fetchbudget.Budget; sources not started once it is spent are skipped (listed in
+    "skipped", not in "sources": a skipped source is not a failing one). Each source also has its own wall clock
+    (fetch.source_seconds), bodies included: 12-08 one feed took 14 minutes to arrive past a 20 s read timeout."""
+    import time
+
+    from . import fetchbudget
     f = cfg.get("fetch", {})
+    clock = budget.clock if budget is not None else time.time
+    per_src = fetchbudget.source_seconds(f)
     now = dt.datetime.now(UTC)
     since = now - dt.timedelta(hours=lookback_hours or f.get("lookback_hours", 36))
     known = archive.known_ids()
     from .netguard import client as guarded_client          # page URLs come from sitemaps: public hosts only
     client = guarded_client(follow_redirects=True, timeout=f.get("timeout_seconds", 20),
                             headers={"User-Agent": f.get("user_agent", "news-pipeline/0.1")})
-    all_items, per_source = [], []
+    all_items, per_source, skipped = [], [], []
     with client:
         for src in sources_rows:
             label = f"{src['person']} [{src['kind']}] {src['url']}"
+            if budget is not None and budget.spent():
+                skipped.append(src["person"])
+                log.warning("  SKIP %s: fetch budget spent", label)
+                continue
+            deadline = budget.until(per_src) if budget is not None else clock() + per_src
+            bounded = fetchbudget.Bounded(client, deadline, clock)
             try:
                 if src["kind"] == "pages":
-                    items, stats = fetch_pages(client, src, since, now, f, run_id, archive, known, log)
+                    items, stats = fetch_pages(bounded, src, since, now, f, run_id, archive, known, log)
                 else:
-                    items, stats = fetch_feed(client, src, since, now, f, run_id, log)
+                    items, stats = fetch_feed(bounded, src, since, now, f, run_id, log)
                 new = [i for i in items if i["id"] not in known]
                 stats.update({"status": "ok", "new": len(new)})
                 all_items += new
@@ -136,4 +149,4 @@ def fetch_all(sources_rows: list, cfg: dict, archive: Archive, run_id: str, log,
                 stats = {"status": "error", "error": f"{type(e).__name__}: {e}"[:300]}
                 log.warning("  FAIL %s: %s", label, stats["error"])
             per_source.append({"person": src["person"], "kind": src["kind"], "url": src["url"], **stats})
-    return {"items": all_items, "sources": per_source, "since": iso(since), "now": iso(now)}
+    return {"items": all_items, "sources": per_source, "since": iso(since), "now": iso(now), "skipped": skipped}

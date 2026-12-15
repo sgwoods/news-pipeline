@@ -16,10 +16,15 @@ Accuracy rules (these override style):
 - For the ear: no sentence over 30 words; at most two numbers in a sentence; name at most three companies or people in a list and then say "and N others"; name at most two outlets per story.
 - Dates: when a story's Sources line says "from Fri Oct 9", the item is older than today's news: say so in relative words ("in last Friday's issue of The Batch") near the start of that story. Never read a date in digits.
 
+- Vary the formula lines from day to day. A listener hears this show every morning, so a line used yesterday sounds stale today. No stock connective such as "It matters because" to close every quick hit, and do not describe the episode's shape with the same sentence each day. When the diligence question comes back in the close, ask it in fresh words rather than as "One question worth asking in diligence this week".
+{{avoid}}
+
+Cold open: also write "cold_open", the very first thing the listener hears, before the host's opening line. One or two sentences, at most 30 words, that make the listener want to stay: a striking fact from the lead story, or the question it raises. A teaser, not a verdict: no "we think", no "our read", no "matters more than", no judgement of the evidence and no opinion; that comes later in the story. Same accuracy rules as the sections (figures as written, nothing added). It is preceded by "On today's AI Briefing." so do not repeat the show's name.
+
 Each section below has an id, a name, a target length and a note on its role. Write one script passage per section, in the order given, each ending so that the next one can follow it.
 
 {{style}}
 
-Return ONLY JSON: {"sections": [{"id": "<id>", "text": "<spoken script>"}, ...]}
+Return ONLY JSON: {"cold_open": "<one or two sentences>", "sections": [{"id": "<id>", "text": "<spoken script>"}, ...]}
 
 {{sections}}

@@ -36,7 +36,7 @@ OUTRO = ("That's the deep dive, and today's AI Briefing. Every source is linked 
 
 def dcfg(cfg: dict) -> dict:
     return {"enabled": True, "max_per_week": 7, "minutes": 10, "max_minutes": 13, "avoid_repeat_days": 21, "web": True,
-            "timeout_seconds": 1800, "technical_themes": list(TECH_THEMES), **(cfg.get("deepdive") or {})}
+            "timeout_seconds": 1800, "technical_themes": list(TECH_THEMES), "hook_days": 7, **(cfg.get("deepdive") or {})}
 
 
 # Technical explainers for investors and business people (Steven, 2026-10-31): the pick prompt keeps one such
@@ -54,6 +54,63 @@ def angle_for(pick: dict) -> str:
     a = pick.get("angle", "")
     tech = (pick.get("kind") or "").lower() == "technical"
     return a + TECH_BRIEF if tech and TECH_BRIEF.strip() not in a else a
+
+
+# ---------- "why today" (quality push 12-15, item 13): 4 of 7 dives opened on months-old events ----------
+EVERGREEN = ("EVERGREEN: nothing that makes this the moment happened in the past {days} days. Say so in the first "
+             "sentence (for example \"This one is an explainer rather than this week's news.\"), and never present an "
+             "older event as new.")
+_MONTHS = ("january february march april may june july august september october november december").split()
+
+
+def _date(x) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(x or "")[:10])
+    except ValueError:
+        return None
+
+
+def hook_age(item: dict, day: str) -> int | None:
+    """Days from the event that makes ITEM topical (its hook_date, else the day it was suggested) to DAY."""
+    d = _date(item.get("hook_date")) or _date(item.get("source_day"))
+    return (dt.date.fromisoformat(day) - d).days if d else None
+
+
+def is_evergreen(item: dict, day: str, days: int = 7) -> bool:
+    """No hook within DAYS of DAY: the pick prompt said so, or the hook (or suggestion) is older than that."""
+    if item.get("evergreen") and not item.get("hook_date"):
+        return True
+    age = hook_age(item, day)
+    return age is not None and age > days
+
+
+def why_today_for(item: dict, day: str, days: int = 7) -> tuple:
+    """-> (the WHY TODAY line for the writer, evergreen?). A fresh hook carries its date so the episode opens on it."""
+    why = str(item.get("why_today") or "").strip()
+    if is_evergreen(item, day, days):
+        return ((why + " " if why else "") + EVERGREEN.format(days=days)), True
+    hd = _date(item.get("hook_date"))
+    return (why + (f" (The hook is dated {hd.isoformat()}: open on it, with its date.)" if hd else "")).strip(), False
+
+
+def stale_opening(text: str, day: str, days: int = 7) -> str:
+    """The first two sentences of a why-today passage name a date older than DAYS ("In July, ...", "On October 20,
+    ...") -> that phrase, else ''. Measured, not rewritten: the writer prompt is what changes the opening."""
+    d0 = dt.date.fromisoformat(day)
+    head = " ".join(re.split(r"(?<=[.!?])\s+", text.strip())[:2])
+    for m in re.finditer(r"\b(?:[Oo]n|[Ii]n|[Ss]ince|[Bb]y|[Ll]ast)\s+(" + "|".join(_MONTHS) + r")(?:\s+(\d{1,2}|[a-z]+))?",
+                         head, re.I):
+        mon = _MONTHS.index(m.group(1).lower()) + 1
+        dd = int(m.group(2)) if (m.group(2) or "").isdigit() and 1 <= int(m.group(2)) <= 31 else None
+        year = d0.year if (mon, dd or 1) <= (d0.month, d0.day) else d0.year - 1
+        try:
+            when = dt.date(year, mon, dd or 1)
+        except ValueError:
+            continue
+        latest = when if dd else (dt.date(year + (mon == 12), mon % 12 + 1, 1) - dt.timedelta(days=1))
+        if (d0 - min(latest, d0)).days > days:
+            return m.group(0)
+    return ""
 
 
 # ---------- the weekly flagship (Steven, 2026-10-27): Saturday's deep dive as a two-voice, ~22-minute episode ----------
@@ -346,6 +403,8 @@ def add_suggestions(root: Path, day: str, cands: list, stories: list, origin: st
             continue
         nums = [n for n in c.get("story_numbers") or [] if isinstance(n, int) and 1 <= n <= len(stories)]
         it = {"id": _qid(t + day), "topic": t[:120], "kind": c.get("kind", ""), "why_today": str(c.get("why_today", ""))[:300],
+              **({"hook_date": _date(c["hook_date"]).isoformat()} if _date(c.get("hook_date")) else {}),
+              **({"evergreen": True} if c.get("evergreen") is True else {}),
               "angle": str(c.get("angle", ""))[:ANGLE_MAX], "search_hints": list(c.get("search_hints") or [])[:4],
               "strength": c.get("strength"), "source_day": day, "story_ids": [i for n in nums for i in stories[n - 1].get("ids", [])],
               "story_headlines": [stories[n - 1].get("headline", "") for n in nums], "status": "suggested",
@@ -630,6 +689,11 @@ def suggest(root: Path, cfg: dict, day: str, llm=None, log=print) -> dict:
     best_i = out.get("best", -1)
     best = None
     if isinstance(best_i, int) and 0 <= best_i < len(cands) and (cands[best_i].get("strength") or 0) >= 4:
+        days = int(dcfg(cfg)["hook_days"])
+        fresh = [c for c in cands if (c.get("strength") or 0) >= 4 and not is_evergreen({**c, "source_day": day}, day, days)]
+        if is_evergreen({**cands[best_i], "source_day": day}, day, days) and fresh:
+            log(f"Deep dive: best pick has no hook this week; {fresh[0].get('topic', '')} has one")   # 12-15, item 13
+            best_i = cands.index(fresh[0])
         bt = cands[best_i].get("topic", "")
         best = next((x for x in load_queue(root) if x["topic"] == bt and x["status"] == "suggested"), None)
     log(f"Deep dive suggestions: {len(added)} new" + (f"; best today: {best['topic']}" if best else "; none strong enough today"))
@@ -747,14 +811,15 @@ def draft_tomorrow(root: Path, cfg: dict, log=print) -> dict:
                     tags=("notebook",), root=root)
     except Exception:  # noqa: BLE001
         pass
-    try:                                         # the draft itself in the email, with the take/notes slots (11-20)
-        from . import mailer, takes
-        to = mailer.ecfg(cfg).get("test_to")
-        if to:
+    try:                                         # the draft itself in the email, with the take/notes slots (11-20),
+        from . import editor_note, mailer, takes     # and the editor's note folded in (12-15)
+        if mailer.ecfg(cfg).get("test_to"):
             review = takes.upload_dd_review(root, cfg, target, rec.get("title", ""))
-            m = takes.build_dd_email(root, cfg, target, rec.get("title", ""), doc=out.get("doc", ""), review=review)
-            mailer.call(cfg, "send", to=to, subject=m["subject"], text=takes._fill(m["text"]), html=takes._fill(m["html"]))
-            out["email"] = True
+            r = editor_note.send_draft(root, cfg, target, rec.get("title", ""), doc=out.get("doc", ""),
+                                       review=review, log=log)
+            out["email"], out["note"] = r.get("ok", False), r.get("ok", False) and r.get("note", False)
+        else:
+            log("draft email not sent: email.test_to is not set")
     except Exception as e:  # noqa: BLE001
         log(f"draft email not sent: {e}"[:200])
     return out
@@ -906,7 +971,9 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     system, _ = stages.web_system_prompt(persp)          # the writer has web access: no private context
     pick = {"topic": item["topic"], "kind": item.get("kind"), "why_today": item.get("why_today", ""),
             "angle": item.get("angle", ""), "search_hints": item.get("search_hints") or []}
-    rec["pick"] = {**pick, "queue_id": item["id"], "origin": item.get("origin")}
+    why_line, evergreen = why_today_for(item, day, int(c["hook_days"]))     # a hook within 7 days, else labelled
+    rec["pick"] = {**pick, "queue_id": item["id"], "origin": item.get("origin"), "evergreen": evergreen,
+                   "hook_date": item.get("hook_date", "")}
     log(f"Deep dive: {pick['topic']} ({pick.get('kind')}): {pick.get('why_today', '')}")
     chosen = []
     src_stories = {}
@@ -954,7 +1021,7 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     user = (wt.replace("{{words}}", str(words)).replace("{{max_words}}", str(max_words))
               .replace("{{w_why}}", share(0.11)).replace("{{w_plain}}", share(0.25)).replace("{{w_evidence}}", share(0.25))
               .replace("{{w_readings}}", share(0.17)).replace("{{w_sowhat}}", share(0.14)).replace("{{w_watch}}", share(0.08))
-              .replace("{{topic}}", pick["topic"]).replace("{{why_today}}", pick.get("why_today", ""))
+              .replace("{{topic}}", pick["topic"]).replace("{{why_today}}", why_line)
               .replace("{{angle}}", angle_for(pick) + (f" Look up: {hints}." if hints else ""))
               .replace("{{minutes}}", str(fc["minutes"])).replace("{{host}}", fc["host_name"])
               .replace("{{sceptic}}", fc["sceptic_name"])
@@ -971,6 +1038,11 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         sections = [(f"{t['section']}~{t['speaker']}", str(t["text"])) for t in turns]
     elif EDITION != "special" and interjection_text(cfg):        # daily dive with the sceptic's interjections (12-10)
         sections = with_turns(sections, out.get("turns") or [], [x for x in icfg(cfg)["sections"] if x in SECTIONS])
+
+    why_sents = " ".join(t for s_, t in sections if base_section(s_) == "why_today")
+    if why_sents and not evergreen and stale_opening(why_sents, day, int(c["hook_days"])):
+        rec["stale_opening"] = stale_opening(why_sents, day, int(c["hook_days"]))
+        log(f"Deep dive: why today opens on an old date ({rec['stale_opening']})")
 
     # 3 check
     srcs = [dict(s) for s in out.get("sources") or [] if isinstance(s, dict) and str(s.get("url", "")).startswith("http")][:12]
@@ -1041,6 +1113,8 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         first = first.rstrip() + f" {fc['sceptic_name']} stays on to test the evidence."
         rec["interjections"] = sum(1 for n, _ in sections if n.endswith("~sceptic"))
     parts = [("Opener", first)] + sections + ([tk] if tk else []) + [("Outro", outro())]
+    from .scriptcraft import split_parts
+    parts = split_parts(parts)                   # ~90-word spoken paragraphs, beats first (critic 12-12 #7)
     if flag:
         rec["format"] = "flagship"
     from .profiles import profile

@@ -119,6 +119,16 @@ class GuardedIMAP:
         self._log("refused-uid", command=cmd)
         raise MailGuardError(f"mailbox guard: UID {cmd} is not allowed")
 
+    def abort(self):
+        """Cut the connection from another thread (the fetch budget's deadline, pipeline/fetchbudget.py): a read
+        blocked on a dead socket then returns at once (12-08: one waited 13 hours). Sends nothing to Gmail."""
+        import socket
+        self._log("abort")
+        try:
+            self.__box.sock.shutdown(socket.SHUT_RDWR)
+        except Exception:  # noqa: BLE001 - already closed
+            pass
+
     def logout(self):
         self._log("logout")
         try:

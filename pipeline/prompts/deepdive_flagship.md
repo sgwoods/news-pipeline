@@ -18,7 +18,7 @@ Evidence rules (these override style):
 - Never name or quote any private person; published authors and public figures in the sources are fine. Never mention Steven, his board seats, conflicts of interest or companies he follows; that context is private and only means reading those stories more critically.
 
 Shape (in this order; each section is a short exchange of 4 to 8 turns that ends so the next can follow):
-1. "why_today": what happened this week and why it matters now (about {{w_why}} words).
+1. "why_today": what happened this week and why it matters now (about {{w_why}} words). Open on this week's newest event and say when it happened; events from earlier months come after it, as background, never first. If WHY TODAY says EVERGREEN, the host says plainly at the start that this is an explainer rather than this week's news.
 2. "plainly": the idea or result explained plainly, with one concrete analogy or worked example; the sceptic asks the questions a smart listener would (about {{w_plain}} words).
 3. "evidence": what is established and how we know, then what is claimed but not shown; the sceptic tests each claim (about {{w_evidence}} words).
 4. "readings": how the AGI-forward, AI-realist, market or policy readings differ on the same facts, only where the facts allow (about {{w_readings}} words).

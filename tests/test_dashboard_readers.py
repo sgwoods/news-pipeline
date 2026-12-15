@@ -16,7 +16,7 @@ from pipeline import weekly
 END = "2026-12-12"
 ADDRESS = re.compile(r"[\w.+-]+@example\.com")    # every address in the fixtures
 CFG = {"email": {"script_url": "https://script.google.com/macros/s/x/exec"},
-       "slack": {"post": {"channel": "cto-ai-newsletter", "channel_id": "C0CDBLD1JT1"}},
+       "slack": {"post": {"channel": "channel-a", "channel_id": "C0EXAMPLEC"}},
        "analytics": {"goatcounter": {"code": "ai-newsletter"}}}
 
 

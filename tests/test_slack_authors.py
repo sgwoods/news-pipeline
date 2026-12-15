@@ -1,4 +1,4 @@
-"""Steven 12-14: #cto-musings moves to the bot path. Links by `authors` are "Shared by Steven" (follow closely) and
+"""Steven 12-14: #channel-b moves to the bot path. Links by `authors` are "Shared by Steven" (follow closely) and
 his words on a link are take candidates; others' stay plain shared links; posters are never stored; every post is
 archived privately (data/slack/<channel>/) for historical reviews; Slack errors say the real reason."""
 import json
@@ -11,7 +11,7 @@ from unittest import mock
 from pipeline import slacksource, takes
 
 CFG = {"slack": {"enabled": False, "lookback_hours": 48,
-                 "channels": [{"channel": "cto-musings", "channel_id": "C02", "authors": ["U_ST"], "archive": True}]}}
+                 "channels": [{"channel": "channel-b", "channel_id": "C02", "authors": ["U_ST"], "archive": True}]}}
 MSGS = [{"user": "U_ST", "ts": "1793450000.0", "text": "Worth reading on agent evals <https://example.com/s|ex>",
          "attachments": [{"original_url": "https://example.com/s", "title": "Agent evals", "text": "Preview"}]},
         {"user": "U_OT", "ts": "1793450100.0", "text": "<@U_ST> see this one too <https://example.com/o>",
@@ -81,7 +81,7 @@ class Archive(unittest.TestCase):
         root = Path(tempfile.mkdtemp())
         fetch(root)
         fetch(root)                                    # same posts again: no duplicates
-        files = list((root / slacksource.SLACK_ARCHIVE / "cto-musings").glob("*.jsonl"))
+        files = list((root / slacksource.SLACK_ARCHIVE / "channel-b").glob("*.jsonl"))
         rows = [json.loads(x) for f in files for x in f.read_text().splitlines()]
         self.assertEqual(len(rows), 2)
         self.assertEqual([r["by"] for r in rows], ["steven", "member"])
@@ -100,7 +100,7 @@ class Archive(unittest.TestCase):
                 return Resp(pages.pop(0))
 
         with mock.patch("pipeline.slackpost.token", return_value="xoxb"):
-            n = slacksource.archive_history(root, CFG, "cto-musings", client=Paged([]), log=lambda *a: None)
+            n = slacksource.archive_history(root, CFG, "channel-b", client=Paged([]), log=lambda *a: None)
         self.assertEqual(n, 2)
 
 

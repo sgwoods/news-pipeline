@@ -25,7 +25,7 @@ class R:
 class Client:
     def get(self, url, params=None, headers=None):
         if url.endswith("conversations.list"):
-            return R({"ok": True, "channels": [{"name": "cto-musings", "id": "C1"}]})
+            return R({"ok": True, "channels": [{"name": "channel-b", "id": "C1"}]})
         return R({"ok": True, "messages": MSGS})
 
     def close(self):
@@ -33,7 +33,7 @@ class Client:
 
 
 def run(links_from):
-    cfg = {"slack": {"enabled": True, "channel": "cto-musings", "authors": ["U_STEVEN"], "links_from": links_from}}
+    cfg = {"slack": {"enabled": True, "channel": "channel-b", "authors": ["U_STEVEN"], "links_from": links_from}}
     with mock.patch.object(slacksource, "token", lambda: "xoxp-test"), \
             mock.patch("pipeline.linkedin.is_own_post", lambda it, cfg: False):
         return slacksource.fetch(None, cfg, "r", logging.getLogger("t"), client=Client())
@@ -52,7 +52,7 @@ class SlackLinks(unittest.TestCase):
         from pipeline.stages import display_name
         self.assertEqual(display_name(rob), "Shared internally today")              # Steven, 2026-10-27
         blob = str(items)
-        for bad in ("U_ROB", "Deepseek open-sourced its engine", "my view: big deal", "cto-musings", "U_STEVEN"):
+        for bad in ("U_ROB", "Deepseek open-sourced its engine", "my view: big deal", "channel-b", "U_STEVEN"):
             self.assertNotIn(bad, blob)
 
 

@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Subscribers{% endblock %}{% block body %}
-<h1>Subscribers <span class="muted small">everyone who gets the briefing, and how: email (your Google Sheet), Slack (#cto-ai-newsletter), podcast</span></h1>
+<h1>Subscribers <span class="muted small">everyone who gets the briefing, and how: email (your Google Sheet), Slack (#channel-a), podcast</span></h1>
 {% if action %}<div hx-get="/actions/output" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
 {% if msg %}<p class="small {{ 's-error' if msg.startswith('Failed') else 's-ok' }}">{{ msg }}</p>{% endif %}
 {% if missing %}<div class="card"><div class="k">Not set up yet</div><p>{{ missing }}</p>
@@ -8,7 +8,7 @@
 <h2>Everyone, by channel</h2>
 <div class="grid">
 <div class="card"><div class="k">Email</div><div class="v">{{ counts.active }}</div><div class="small muted">{{ counts.pending }} waiting to confirm · {{ counts.unsubscribed }} unsubscribed</div></div>
-<div class="card"><div class="k">Slack</div><div class="v">{{ slack_n }}</div><div class="small muted">members of #cto-ai-newsletter{% if slack_err %} · <span class="s-partial">{{ slack_err }}</span>{% endif %}</div></div>
+<div class="card"><div class="k">Slack</div><div class="v">{{ slack_n }}</div><div class="small muted">members of #channel-a{% if slack_err %} · <span class="s-partial">{{ slack_err }}</span>{% endif %}</div></div>
 <div class="card"><div class="k">Podcast</div><div class="v">—</div><div class="small muted">podcast apps don't say who subscribes; listeners are anonymous</div></div>
 <div class="card"><div class="k">Daily send</div><div class="v {{ 's-ok' if enabled else 's-partial' }}">{{ 'on' if enabled else 'off' }}</div><div class="small muted">config.yaml email.enabled · after each morning's publish</div></div>
 <div class="card"><div class="k">Gmail quota left today</div><div class="v">{{ quota if quota is not none else '—' }}</div><div class="small muted">about 100 recipients a day</div></div>

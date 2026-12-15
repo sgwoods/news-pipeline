@@ -5,6 +5,11 @@ articles the reader read). In the factual parts (day in brief, Top of mind, What
 Recommended reading) a sentence whose figure appears in no source is cut: Steven's rule is "cut it and send".
 In headlines it is flagged (a headline is not cut), and in the analysis (Evidence check, Our read, the other views,
 Open questions) figures may be computed, so they are flagged only. The report feeds the scorecard.
+
+check(..., leads=True) is the pre-send gate's mode (pipeline/fidelity.py, 12-15): a headline or a bullet's bold lead
+whose figure is in no source (nor in the cited link's own URL, the outlet's headline) loses that figure
+(trim_figure) instead of being flagged. A "who they are" intro (an italic block) is cut whole when it carries an
+untraced figure, so it can't take the news sentence after it along.
 """
 from __future__ import annotations
 
@@ -86,6 +91,28 @@ def traced(v: float, kind: str, pool: dict, local: dict | None = None, base: flo
     return False
 
 
+_ABBR = re.compile(r"(?:\b(?:Rep|Sen|Gov|Gen|Lt|Col|Dr|Mr|Mrs|Ms|Mx|St|Jr|Sr|Inc|Corp|Co|Ltd|No|vs|Prof|Pres|Dept|Mt|"
+                   r"approx|est|e\.g|i\.e)\.|\b[A-Z]\.(?:[A-Z]\.)*)$")
+
+
+def sentences(text: str) -> list:
+    """TEXT split into sentences, not after "Rep." or "U.S." (12-15: a cut once took "Pat Fallon ... (TechCrunch AI)."
+    and left "afterwards Rep. Howard Lutnick ...")."""
+    out = []
+    for part in re.split(r"(?<=[.!?])\s+(?=[A-Z(\[*])", text):
+        if out and _ABBR.search(out[-1]):
+            out[-1] += " " + part
+        else:
+            out.append(part)
+    return out
+
+
+def label_known(label: str) -> bool:
+    lab = label.strip().rstrip(".:").strip()
+    return bool(lab) and (any(lab.startswith(a) for a in ANALYSIS + FACTUAL + SKIP_LABELS)
+                          or lab.endswith(" view") or lab in ("who they are", "for early-stage"))
+
+
 def corpus(root: Path, ids: list) -> list:
     """Source texts for these item ids: the fetched items and any article the reader read for them."""
     from . import reader, stages
@@ -111,11 +138,71 @@ def _plain(s: str) -> str:
     return re.sub(r"https?://\S+", "", s)
 
 
-def check(md: str, texts: list, cut: bool = True, find=None) -> tuple:
+SKIP_LABELS = ("sources",)          # a Sources line lists outlets' own titles: not our claims
+
+
+def _where(label: str, section: str) -> str:
+    """The part a line belongs to: its label when it is a known one ("What happened", "Our read", "The market
+    view"), else its section. A Worth knowing bullet's bold lead is a headline, not a label: "OpenAI previews ..."
+    once counted as analysis ("view") and was only flagged (12-15)."""
+    lab = label.strip().rstrip(".:").strip()
+    if lab and (any(lab.startswith(a) for a in ANALYSIS + FACTUAL + SKIP_LABELS) or lab.endswith(" view")):
+        return lab
+    return section
+
+
+_URLS = re.compile(r"\]\((https?://[^)\s]+)\)")
+
+
+def slug_text(url: str) -> str:
+    """The words of a URL's path, figures put back ("core-scientific-gets-1-1-billion-bridge-loan" ->
+    "core scientific gets 1.1 billion bridge loan")."""
+    from urllib.parse import urlparse, unquote
+    path = unquote(urlparse(url).path)
+    path = re.sub(r"(\d+)-(\d{1,2})(?=-?(?:million|billion|trillion|bn|mn|m|b|k)\b)", r"\1.\2", path, flags=re.I)
+    path = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", path)          # a dot stays only inside a number
+    return re.sub(r"[-_/+]+", " ", path)
+
+
+def in_slugs(v: float, kind: str, base, line: str) -> bool:
+    """The figure is in the URL of a link on the line: the outlet's own headline carries it."""
+    urls = _URLS.findall(line)
+    if not urls:
+        return False
+    return traced(v, kind, corpus_values([slug_text(u) for u in urls]), None, base)
+
+
+_RNG = r"(?:\s?[–-]\s?~?[$€£]?\d[\d.,]*\s?(?:trillion|billion|million|bn|mn|[kKmMbBT])?(?![A-Za-z]))?"
+_APPROX = r"(?:about\s+|nearly\s+|over\s+|around\s+|roughly\s+|up to\s+|more than\s+|~)?"
+
+
+def trim_figure(text: str, raw: str) -> str:
+    """TEXT without the figure RAW and the words that only carry it: "Salesforce in talks to acquire Noma Security
+    for $1.6B–$1.7B." -> "Salesforce in talks to acquire Noma Security."; "raises $500M at $9.4B valuation" ->
+    "raises $500M" (for $9.4B); "leads Soket's $27M round" -> "leads Soket's round"."""
+    r = re.escape(raw) + _RNG
+    pats = [(rf",?\s+(?:at|with)\s+(?:an?\s+)?{_APPROX}{r}(?:\s+(?:post-money|pre-money))?\s+valuation\b", ""),
+            (rf"\b(raises|raised|secures|secured|lands|landed|closes|closed|gets|nabs|bags|after|following)\s+"
+             rf"(?:its\s+|an?\s+)?{_APPROX}{r}\s+(?=(?:Series|seed|pre-seed|round|extension|raise|deal)\b)", r"\1 a "),
+            (rf"\b(raises|raised|secures|secured|lands|landed|closes|closed|gets|nabs|bags)\s+{_APPROX}{r}"
+             rf"(?=\s+(?:at|in|from|led|to|for|as|after|amid)\b|\s*[.,;:]|\s*$)", r"\1 funding"),
+            (rf",?\s+(?:for|of|worth|to|from|by|at|valued at|with|in)\s+{_APPROX}{r}(?=\s*[.,;:!?)]|\s*$)", ""),
+            (rf"{_APPROX}{r}\s+(?=[A-Za-z])", ""),
+            (rf"\s*{_APPROX}{r}", "")]
+    for pat, rep in pats:
+        out, n = re.subn(pat, rep, text, count=1)
+        if n:
+            out = re.sub(r"\s{2,}", " ", out)
+            return re.sub(r"\s+([.,;:!?)])", r"\1", out)
+    return text
+
+
+def check(md: str, texts: list, cut: bool = True, find=None, leads: bool = False) -> tuple:
     """-> (md, report{cut, flagged, checked, sourced}).
 
     find(raw, v, kind, base, sentence) -> {"url", "outlet", "how"} | None is tried before a figure is cut or flagged
-    (pipeline/factsearch.Finder). A figure it finds stays; a web find gets a link after its sentence."""
+    (pipeline/factsearch.Finder). A figure it finds stays; a web find gets a link after its sentence.
+    leads=True (the pre-send gate): a headline's or bold lead's untraced figure is trimmed (trim_figure), not flagged."""
     pool = corpus_values(texts)
     report = {"cut": [], "flagged": [], "checked": 0, "sourced": []}
 
@@ -136,7 +223,10 @@ def check(md: str, texts: list, cut: bool = True, find=None) -> tuple:
             continue
         label = (re.match(r"^\s*-\s*\*\*([^*]+?):?\*\*", line) or re.match(r"^\*\*([^*]+?)\.?\*\*", line))
         label = (label.group(1).lower() if label else "")
-        where = label or section
+        where = _where(label, section)
+        if where in SKIP_LABELS:
+            out.append(line)
+            continue
         is_head = line.startswith("### ")
         analysis = any(a in where for a in ANALYSIS) and not any(f in where for f in FACTUAL)
         body = _plain(line)
@@ -148,6 +238,16 @@ def check(md: str, texts: list, cut: bool = True, find=None) -> tuple:
         local = local_derived(figs)                       # computed from figures in the same paragraph
         missing = [raw for v, raw, k, b in figs if not traced(v, k, pool, local, b)]
         if not missing:
+            out.append(line)
+            continue
+        if is_head and leads and cut:                     # the pre-send gate: the headline loses the figure
+            for v, raw, k, b in figs:
+                if raw not in line:                       # gone with the range trimmed before it
+                    continue
+                if not traced(v, k, pool, local, b) and not in_slugs(v, k, b, line) and not look(raw, v, k, b, body, where):
+                    new = trim_figure(line, raw)
+                    report["cut" if new != line else "flagged"].append(f"headline: {raw} ({body.strip()[:80]})")
+                    line = new
             out.append(line)
             continue
         if is_head or analysis or not cut:
@@ -163,7 +263,19 @@ def check(md: str, texts: list, cut: bool = True, find=None) -> tuple:
         prefix = re.match(r"^(\s*-\s*\*\*[^*]+\*\*\s*|\s*-\s*|\*\*[^*]+\*\*\s*)", line)
         head = prefix.group(1) if prefix else ""
         rest = line[len(head):]
-        sents = re.split(r"(?<=[.!?])\s+(?=[A-Z(\[*])", rest)
+        if head.strip().startswith(("- **", "**")) and not label_known(label):     # a bold lead: a headline
+            for v, raw, k, b in values(_plain(head)):
+                if raw not in head or traced(v, k, pool, local, b) or in_slugs(v, k, b, line) or look(raw, v, k, b, _plain(head), where):
+                    continue
+                if leads:
+                    new = trim_figure(head, raw)
+                    report["cut" if new != head else "flagged"].append(f"lead: {raw} ({_plain(head).strip()[:80]})")
+                    head = new
+                else:
+                    report["flagged"].append(f"lead: {raw} ({_plain(head).strip()[:80]})")
+        intro = re.match(r"^\*[^*\n]+\*\s*", rest)                  # "who they are" intro, italic: one unit
+        sents = ([intro.group(0).rstrip()] if intro else []) + \
+            sentences(rest[len(intro.group(0)):] if intro else rest)
         keep = []
         for snt in sents:
             bad, cites = [], []

@@ -41,7 +41,7 @@ SECRET_PATTERNS = [
     (r"sk-ant-[A-Za-z0-9_-]{20,}", "Anthropic key"),
     (r"gh[pousr]_[A-Za-z0-9]{30,}", "GitHub token"),
     (r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----", "private key"),
-    (r"(?m)^\s*(?:GMAIL_APP_PASSWORD|SLACK_USER_TOKEN|EMAIL_SCRIPT_KEY|ANTHROPIC_API_KEY)\s*=\s*[^\s#<]{8,}", "secret assignment"),
+    (r"(?m)^\s*(?:GMAIL_APP_PASSWORD|SLACK_USER_TOKEN|EMAIL_SCRIPT_KEY|ANTHROPIC_API_KEY|GOATCOUNTER_TOKEN)\s*=\s*[^\s#<]{8,}", "secret assignment"),
     (r"AIza[0-9A-Za-z_-]{35}", "Google API key"),
 ]
 
@@ -166,7 +166,8 @@ def check_invariants(root: Path = ROOT) -> tuple:
         ClaudeCode._help = saved
     import os
     os.environ["__RG_PROBE_GMAIL_APP_PASSWORD"] = "x"
-    for n in ("GMAIL_APP_PASSWORD", "SLACK_USER_TOKEN", "EMAIL_SCRIPT_KEY", "ANTHROPIC_API_KEY"):
+    from .vault import NAMES as _secret_names              # every secret the vault knows (12-15: GOATCOUNTER_TOKEN)
+    for n in _secret_names:
         if n in ClaudeCode.ENV_KEEP:
             bad.append(f"{n} is passed to the claude CLI")
     del os.environ["__RG_PROBE_GMAIL_APP_PASSWORD"]

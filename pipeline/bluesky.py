@@ -140,8 +140,9 @@ def _feed(client, endpoint: str, params: dict, since: dt.datetime, limit: int) -
     return out[:limit]
 
 
-def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, root=None) -> dict:
-    """Posts from each configured list (+ Steven's own) inside the window → items + per-source stats."""
+def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, root=None, budget=None) -> dict:
+    """Posts from each configured list (+ Steven's own) inside the window → items + per-source stats.
+    budget (fetchbudget.Budget): lists and accounts not started once it is spent are skipped ("skipped")."""
     from pathlib import Path
     root = Path(root) if root else Path(__file__).resolve().parent.parent
     b = bcfg(cfg)
@@ -151,9 +152,18 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
     if own_client:
         import httpx
     client = client or httpx.Client(timeout=20, headers={"User-Agent": (cfg.get("fetch") or {}).get("user_agent", "news-pipeline/0.1")})
-    items, per, members = [], [], {}
+    items, per, members, skipped = [], [], {}, []
+
+    def over(what: str) -> bool:
+        if budget is not None and budget.spent():
+            skipped.append(what)
+            log.warning("  SKIP Bluesky %s: fetch budget spent", what)
+            return True
+        return False
     try:
         for url in b["lists"]:
+            if over(url):
+                continue
             src = {"url": url, "tier": "list", "note": "From Steven's curated Bluesky list of realistic AI commentators.",
                    "wire_handles": {h.lower().lstrip("@") for h in b["wire_handles"]}}
             try:
@@ -181,6 +191,8 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
         for h in b["handles"]:
             if not isinstance(h, dict) or not h.get("handle"):
                 continue
+            if over("@" + h["handle"]):
+                continue
             xa = xaccts.get(str(h.get("x") or "").lower().lstrip("@"))
             name = h.get("name") or (xa or {}).get("name") or h["handle"]
             note = h.get("note") or ""
@@ -204,7 +216,7 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
             except Exception as e:  # noqa: BLE001
                 per.append({"person": name, "kind": "bluesky", "url": src["url"], "status": "error", "error": f"{type(e).__name__}: {e}"[:300]})
                 log.warning("  FAIL Bluesky @%s: %s", h["handle"], e)
-        if b.get("own"):
+        if b.get("own") and not over("own posts"):
             src = {"url": f"https://bsky.app/profile/{b['own']}", "tier": "own", "person_prefix": "",
                    "note": "Posted by Steven himself. It shows what he is paying attention to; cite the linked article "
                            "or the people he is replying to as the source, never his post, and never make it a story on its own."}
@@ -223,4 +235,4 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
     finally:
         if own_client:
             client.close()
-    return {"items": items, "sources": per, "lists": members}
+    return {"items": items, "sources": per, "lists": members, "skipped": skipped}

@@ -37,12 +37,17 @@ TARGETS = [
     ("critical_share", "Critiques overstated + unsupported", "15–40%", lambda v: v is None or 0.15 <= v <= 0.40),
     ("opportunity_share", "Our reads naming an opportunity", "≥25%", lambda v: v is None or v >= 0.25),
     ("aggregator_link_share", "Links to aggregators/social", "≤30%", lambda v: v is None or v <= 0.30),
-    ("quotes_removed", "Quotes not found in sources", "0", lambda v: v in (None, 0)),
+    ("quotes_removed", "Quotes not found in sources (left in the sent edition)", "0", lambda v: v in (None, 0)),
     ("directive", "Directive phrasing (Ask…, Stop…, Treat…)", "0", lambda v: v in (None, 0)),
     ("minutes", "Episode length", "≈10 min (cap 12)", lambda v: v is None or 7 <= v <= 12),
     ("script_problems", "Script sections rewritten/left out", "0", lambda v: v in (None, 0)),
     ("number_issues", "Numbers that don't add up (pipeline/numbers.py)", "0", lambda v: v in (None, 0)),
-    ("untraced", "Figures in no source (cut before sending, or flagged)", "0", lambda v: v in (None, 0)),
+    ("untraced", "Figures in no source (left in the sent edition)", "0", lambda v: v in (None, 0)),
+    ("headline_verdict", "Headlines and summaries against their own evidence check", "0", lambda v: v in (None, 0)),
+    ("long_sents", "Written sentences over 35 words, line by line (pipeline/written.py)", "≤10%",
+     lambda v: v is None or v <= 10),
+    ("link_problems", "Empty, unlinked or duplicate links", "0", lambda v: v in (None, 0)),
+    ("stock_phrases", "Stock phrases repeated from the last 7 scripts (scriptcraft.py)", "0", lambda v: v in (None, 0)),
 ]
 
 
@@ -69,6 +74,33 @@ def _untraced(root: Path, day: str):
         return None
     fc = runs[-1]["stages"]["write"]["factcheck"]
     return len(fc.get("cut") or []) + len(fc.get("flagged") or [])
+
+
+def _written(md: str) -> dict:
+    """Long sentences counted line by line, and link problems (pipeline/written.py, 12-15)."""
+    try:
+        from .written import link_problems, long_sentences
+        long_, n = long_sentences(md)
+        return {"long_sents": round(100 * long_ / n) if n else None, "link_problems": link_problems(md)}
+    except Exception:  # noqa: BLE001
+        return {"long_sents": None, "link_problems": None}
+
+
+def _fidelity(root: Path, day: str, last: dict) -> dict:
+    """What the pre-send gates left in the edition, and what they cut (pipeline/fidelity.py, headcheck.py; 12-15).
+    Before the gate ran (or without its record), the old counts: quotes the save step changed, figures the write
+    stage cut or flagged."""
+    from . import fidelity, headcheck
+    fg, hc = fidelity.load(root, day), headcheck.load(root, day)
+    out = {"quotes_removed": last.get("quotes_removed"), "untraced": _untraced(root, day), "headline_verdict": None}
+    if fg:
+        q, f = fg.get("quotes") or {}, fg.get("figures") or {}
+        out.update({"quotes_removed": len(q.get("left") or []), "untraced": len(f.get("flagged") or []),
+                    "quotes_cut": len(q.get("cut") or []) + len(q.get("unquoted") or []),
+                    "figures_cut": len(f.get("cut") or [])})
+    if hc and (hc.get("checked") or not hc.get("unchecked")):
+        out.update({"headline_verdict": len(hc.get("held") or []), "headlines_fixed": len(hc.get("fixed") or [])})
+    return out
 
 
 def _number_issues(md: str):
@@ -141,11 +173,14 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
         "headline_only": (cv.get("unverified", 0) if cv else sum(1 for x in verdicts if x == "Unverified")),
         "opportunity_share": (opp / len(reads)) if reads else None,
         "aggregator_link_share": (weak / len(urls)) if urls else None,
-        "quotes_removed": last.get("quotes_removed"), "directive": directive,
+        "directive": directive,
         "minutes": audio.get("minutes"), "script_problems": len(errs) if audio else None,
         "number_issues": _number_issues(md),
-        "untraced": _untraced(root, day),
+        **_fidelity(root, day, last),
+        **_written(md),
     }
+    from .scriptcraft import stock_repeats
+    v["stock_phrases"], v["stock_phrase_list"] = stock_repeats(bdir, day)
     checks = [{"key": k, "label": lab, "target": tgt, "value": v.get(k), "ok": bool(test(v.get(k)))}
               for k, lab, tgt, test in TARGETS if v.get(k) is not None or k in ("must_grounded", "critical_share")]
     ratings = sorted((r for r in _rows(root / RATINGS) + _rows(root / STARS) if r.get("day") == day),

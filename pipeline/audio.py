@@ -92,9 +92,23 @@ def parse_briefing(md: str) -> dict:
             "worth": worth, "top": top, "questions": questions}
 
 
+_TEASERS: dict = {}       # briefing text hash -> the cold-open teaser build_script's episode call wrote for it
+
+
+def _md_key(md: str) -> str:
+    import hashlib
+    return hashlib.sha1((md or "").encode("utf-8")).hexdigest()
+
+
 def cold_open(md: str) -> str:
-    """The first thing heard (critic 2026-10-24): the lead story's sharpest line, before the show's own opening.
-    Our read on the first Must read, else its first sentence of what happened. One sentence, at most 35 words."""
+    """The first thing heard (critic 2026-10-24), before the show's own opening. Since 12-15 (critic 12-12 #8: the
+    cold open gave the verdict away, "We think X matters more than Y" daily) it is the 1-2 sentence teaser the episode
+    script wrote for this briefing (a fact or a question, checked by scriptcraft.teaser_problem). Without one (the
+    section-by-section path, or a teaser that failed its checks): the older line, Our read on the first Must read,
+    else its first sentence of what happened. One sentence, at most 35 words."""
+    t = _TEASERS.get(_md_key(md))
+    if t:
+        return t
     b = parse_briefing(md)
     st = (b["stories"] or [{}])[0]
     for key in ("Our read", "What happened"):
@@ -306,6 +320,15 @@ def _section_problem(source: str, text: str, context: str = "") -> str:
                                   spelled_figures(text), unquoted(source, text), banned(text)) if x)[:240]
 
 
+def _briefing_day(title: str) -> str:
+    """'AI Briefing · Friday, December 11, 2026' -> '2026-12-11' (or '')."""
+    import datetime as _dt
+    try:
+        return _dt.datetime.strptime(title.split("·", 1)[1].strip(), "%A, %B %d, %Y").date().isoformat()
+    except (IndexError, ValueError):
+        return ""
+
+
 def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
     """-> (list of (section_name, text), prompt_version, errors).
 
@@ -323,6 +346,17 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
     errors = []
     drafts = {}
     version = version_s
+    from . import scriptcraft                        # phrases the last 7 scripts leaned on (critic 12-12 #8)
+    avoid = ""
+    try:
+        bdir = Path(__file__).resolve().parent.parent / (cfg.get("paths") or {}).get("briefings", "briefings")
+        day = _briefing_day(b["title"])
+        avoid = scriptcraft.avoid_note(scriptcraft.repeated_phrases(bdir, day)) if day else ""
+        if avoid:
+            log.info("  script: asked to avoid %s", avoid.split(": ", 1)[-1][:200])
+    except Exception as e:  # noqa: BLE001 - a craft hint never stops the script
+        log.warning("script: stock-phrase lookback failed: %s", e)
+    teaser = ""
     if mode == "episode":
         tmpl_e, version = prompt("script_episode")
         blocks = []
@@ -333,7 +367,8 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
         t0 = time.monotonic()
         try:
             res = _ask(llm, system, tmpl_e.replace("{{sections}}", "\n\n".join(blocks))
-                       .replace("{{style}}", ("Voice: " + style) if style else ""), 8000)
+                       .replace("{{style}}", ("Voice: " + style) if style else "").replace("{{avoid}}", avoid), 8000)
+            teaser = re.sub(r"https?://\S+", "", str(res.get("cold_open") or "")).replace("*", "").strip()
             for s in res.get("sections") or []:
                 if isinstance(s, dict) and str(s.get("id", "")).startswith("s"):
                     drafts[str(s["id"])] = re.sub(r"https?://\S+", "", str(s.get("text", ""))).replace("*", "").strip()
@@ -360,7 +395,8 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
                    "keep figures exactly as written, and quote only words quoted in the section.")
             try:
                 res = _ask(llm, system, tmpl_s.replace("{{section}}", source).replace("{{length}}", length)
-                           .replace("{{role}}", ((style + " ") if style else "") + role + fix).replace("{{voices}}", ""), 1500)
+                           .replace("{{role}}", ((style + " ") if style else "") + role + fix).replace("{{voices}}", "")
+                           .replace("{{avoid}}", avoid), 1500)
                 text = re.sub(r"https?://\S+", "", str(res.get("text", ""))).replace("*", "").strip()
                 problem = _section_problem(check, text, everything) if text else "empty"
             except Exception as e:  # noqa: BLE001
@@ -382,6 +418,21 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
         out, dropped = _trim_to_cap(out, int(float(acfg.get("max_minutes", 12)) * voice_wpm(acfg.get("voice", ""))), log)
         if dropped:
             errors.append(f"script: over the {acfg.get('max_minutes', 10)}-minute cap, left out {', '.join(dropped)}")
+    _TEASERS.pop(_md_key(md), None)
+    if teaser:                                          # the cold open: a teaser, checked like any section
+        everything_md = everything + "\n" + md
+        problem = scriptcraft.teaser_problem(teaser) or _section_problem(everything_md, teaser, everything_md)
+        if not problem:
+            from .links import strip_disclosures
+            from .stages import private_names, scrub_private
+            names = private_names()
+            teaser, hits = scrub_private(strip_disclosures(teaser)[0], names, [n for n in names if n in md])
+            problem = "private name" if hits else ""
+        if problem:
+            log.warning("script: cold-open teaser not used (%s)", problem)
+        else:
+            _TEASERS[_md_key(md)] = teaser
+    out = scriptcraft.split_parts(out)                  # ~90-word spoken paragraphs, beats first (critic 12-12 #7)
     return out, version, errors
 
 
@@ -527,6 +578,9 @@ def _write_wav(path: Path, samples, rate: int) -> None:
         w.writeframes((a * 32767).astype("<i2").tobytes())
 
 
+PARA_PAUSE = 0.6   # seconds of silence at a paragraph break (a sentence end inside Kokoro gets 0.25, a section 0.9)
+
+
 class Kokoro:
     name = "kokoro"
     rate = 24000
@@ -547,9 +601,13 @@ class Kokoro:
             from kokoro import KPipeline
             self._pipe = KPipeline(lang_code=self.lang)
         chunks = []
-        for _, _, audio in self._pipe(text, voice=self.voice, speed=self.speed, split_pattern=r"\n+"):
-            a = audio.numpy() if hasattr(audio, "numpy") else np.asarray(audio)
-            chunks += [a, np.zeros(int(self.rate * 0.25), dtype="float32")]
+        paras = [p for p in re.split(r"\n\s*\n", text) if p.strip()] or [text]
+        for k, para in enumerate(paras):
+            for _, _, audio in self._pipe(para, voice=self.voice, speed=self.speed, split_pattern=r"\n+"):
+                a = audio.numpy() if hasattr(audio, "numpy") else np.asarray(audio)
+                chunks += [a, np.zeros(int(self.rate * 0.25), dtype="float32")]
+            if k < len(paras) - 1 and chunks:       # a paragraph break is heard (12-15): longer than a sentence end
+                chunks.append(np.zeros(int(self.rate * (PARA_PAUSE - 0.25)), dtype="float32"))
         _write_wav(out_wav, np.concatenate(chunks) if chunks else np.zeros(1, dtype="float32"), self.rate)
 
 
@@ -566,6 +624,7 @@ class MacSay:
     def synth(self, text: str, out_wav: Path) -> None:
         aiff = out_wav.with_suffix(".aiff")
         args = ["say", "-r", str(self.wpm), "-o", str(aiff)] + (["-v", self.voice] if self.voice else [])
+        text = re.sub(r"\s*\n\s*\n\s*", f" [[slnc {int(PARA_PAUSE * 1000)}]] ", text)   # paragraph pause
         subprocess.run(args, input=text, text=True, check=True)
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(aiff), "-ac", "1", "-ar", "24000", str(out_wav)],
                        check=True)

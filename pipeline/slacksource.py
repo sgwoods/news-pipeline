@@ -13,7 +13,7 @@ Setup (docs/SLACK.md): accept the Slack Connect invite with you+briefing@example
 in that free workspace with user scopes channels:history, groups:history, channels:read, groups:read, install
 it, put the User OAuth Token (xoxp-...) in .env as SLACK_USER_TOKEN, then ./np slack test.
 
-config.yaml slack: {enabled, channel: cto-musings, authors: [U...] or emails, lookback_hours: 48}
+config.yaml slack: {enabled, channel: channel-b, authors: [U...] or emails, lookback_hours: 48}
 """
 from __future__ import annotations
 
@@ -351,7 +351,7 @@ def _take_rows(m: dict, when) -> list:
 
 def fetch_channels(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None,
                    takes_only: bool = False) -> dict:
-    """The links posted in each configured channel since the lookback (Steven, 2026-10-31, #discuss-generative-ai).
+    """The links posted in each configured channel since the lookback (Steven, 2026-10-31, #channel-c).
     Only the linked content becomes the item; the poster's message is kept as a private cue (source_note) for the
     model to judge relevance, never quoted, never attributed, and the poster is never stored. Every pull is logged
     with its date and time and the links it found (data/state/slack-pulls.jsonl), to find them again."""

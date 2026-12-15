@@ -100,7 +100,8 @@ def probe(client, instance: str, handle: str) -> tuple:
     return True, parsed.entries
 
 
-def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None) -> dict:
+def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, budget=None) -> dict:
+    """budget (fetchbudget.Budget): accounts not started once it is spent are skipped ("skipped"), not failed."""
     x = load_x(root)
     if not x["accounts"] or not x["instances"]:
         return {"items": [], "sources": [], "instance": ""}
@@ -112,7 +113,7 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
         client = httpx.Client(follow_redirects=True, timeout=20,
                               headers={"User-Agent": (cfg.get("fetch") or {}).get("user_agent", "news-pipeline/0.1")})
     health = _health(root)
-    items, per, used = [], [], ""
+    items, per, used, skipped = [], [], "", []
     try:
         # pick an instance: last known good first, then the configured order
         order = x["instances"]
@@ -136,6 +137,10 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
         health["last_good"] = used
         import time
         for k, a in enumerate(x["accounts"]):
+            if budget is not None and budget.spent():
+                skipped = [b["name"] for b in x["accounts"][k:]]
+                log.warning("  SKIP X: fetch budget spent, %d account(s) left for the next run", len(skipped))
+                break
             if k and x.get("delay"):
                 time.sleep(x["delay"])           # one account at a time, spaced: a few requests a minute at most
             ok, res = probe(client, used, a["handle"])
@@ -168,7 +173,7 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
     finally:
         if own:
             client.close()
-    return {"items": items, "sources": per, "instance": used}
+    return {"items": items, "sources": per, "instance": used, "skipped": skipped}
 
 
 LISTS = "data/state/x-lists.json"       # Steven's X lists and their members, read in the browser

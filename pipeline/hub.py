@@ -4,7 +4,8 @@ Contract: sgwoods/public AI-BRIEFING-EXPORT.md, PUBLIC_STATUS_INTERFACE.md, PROJ
 This project owns exactly two hub files and writes nothing else there:
   data/projects/ai-briefing.json   schema 1.0: the 15 base fields, then source_commit, source_commit_at,
                                    source_ref, source_dirty
-  ai-briefing.html                 its page: hub stylesheet, shell/hero/panel, the freshness panel
+  ai-briefing.html                 its page: hub stylesheet, shell/hero/panel, the freshness panel; release notes
+                                   as titles only (the full notes, with their settings, stay on the site)
 
 The source identity is the RELEASED PUBLIC code: the version tag (VERSION -> v0.1.0-beta) in the public code repo
 (config.yaml code_repo, local copy .public/). Export refuses, explicitly, when:
@@ -13,7 +14,8 @@ The source identity is the RELEASED PUBLIC code: the version tag (VERSION -> v0.
 
     ./np hub status     # the two files it would write, and whether the source resolves (writes nothing)
     ./np hub push       # after a publish: write both files into .hub/ (a clone of sgwoods/public) and push
-                        # only those two paths, commit message "Update public status manifest for ai-briefing"
+                        # only those two paths, commit message "Update public status manifest for ai-briefing";
+                        # then hub/ in this repo is set to what the hub holds (the record of the export)
 
 The daily publish calls push(); a failure is reported and never blocks the briefing.
 Public facts only: no subscriber counts, addresses, source lists, private names, settings or local URLs.
@@ -249,7 +251,7 @@ def page(m: dict, cfg: dict, root: Path) -> str:
   <section class="panel" id="repository-freshness"
            data-project-freshness="{e(PROJECT_ID)}"
            data-source-commit="{e(sha)}"
-           data-source-dirty="false" aria-live="polite">
+           data-source-dirty="{'true' if m['source_dirty'] else 'false'}" aria-live="polite">
     <h2>Repository freshness</h2>
     <p>See <a href="index.html#repository-activity">the latest hub observation</a>.
        A current repository comparison has not yet been loaded.</p>
@@ -260,18 +262,31 @@ def page(m: dict, cfg: dict, root: Path) -> str:
 """
 
 
-def release_notes(root: Path, site: str, e) -> str:
-    """The latest releases' notes (CHANGELOG.md), newest first, with a link to all of them."""
+def _title(item: str) -> str:
+    """A release-note item's title for the hub page: its leading **bold** text, else a short 'Label:' lead, else ''.
+    Parentheses (attributions, dates) and `code` (settings, paths, commands) are dropped."""
     import re
+    m = re.match(r"\*\*([^*]+)\*\*", item) or re.match(r"([A-Z][A-Za-z ,'-]{1,30}):\s", item)
+    if not m:
+        return ""
+    t = re.sub(r"`[^`]*`", "", m.group(1))
+    while re.search(r"\([^()]*\)", t):
+        t = re.sub(r"\s*\([^()]*\)", "", t)
+    return re.sub(r"\s+", " ", t).strip(" .:;,")
+
+
+def release_notes(root: Path, site: str, e) -> str:
+    """The latest releases (CHANGELOG.md), newest first: each one's heading and its items' titles, with a link to
+    the full notes on the site. Titles only (AI-BRIEFING-EXPORT.md: no settings or operational identifiers in the
+    hub's two files): the full notes carry config keys, channel ids and attributions."""
     from .version import releases
     rel = releases(root)[:2]
     if not rel:
         return ""
     from .scrub import local_urls
-    def inline(t):
-        t = e(local_urls(t))
-        t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
-        return re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
+    from .owner import get as owner
+    who = owner(root).get("name") or ""
+    who = "" if who == "the editor" else who          # the editor's own name stays off the page
     parts = []
     for head, body in rel:
         items, cur = [], ""
@@ -286,13 +301,23 @@ def release_notes(root: Path, site: str, e) -> str:
                 items.append(ln.strip())
         if cur:
             items.append(cur)
-        lis = "\n".join(f"      <li>{inline(i)}</li>" for i in items)
-        parts.append(f"    <h3>{e(head)}</h3>\n    <ul>\n{lis}\n    </ul>")
+        titles = []
+        for i in items:
+            t = _title(i)
+            if t and t not in titles and not (who and who.lower() in t.lower()):
+                titles.append(t)
+        rest = len(items) - len(titles)
+        lis = [f"      <li>{e(local_urls(t))}</li>" for t in titles]
+        if rest > 0:
+            lis.append(f"      <li>{'and ' if titles else ''}{rest} {'more ' if titles else ''}"
+                       f"change{'s' if rest != 1 else ''}</li>")
+        parts.append(f"    <h3>{e(head)}</h3>\n    <ul>\n" + "\n".join(lis) + "\n    </ul>")
     more = f'\n    <p><a href="{e(site)}releases/index.html">All release notes</a></p>' if site else ""
     return '  <section class="panel">\n    <h2>Release notes</h2>\n' + "\n".join(parts) + more + "\n  </section>\n"
 
 
 def build(root: Path, cfg: dict, remote_check: bool = True) -> dict:
+    """Both files, checked for private terms. Writes nothing (./np hub status); push() keeps the record."""
     src = source(root, cfg, remote_check=remote_check)
     m = manifest(root, cfg, src)
     files = {ALLOW[0]: dumps(m), ALLOW[1]: page(m, cfg, root)}
@@ -311,11 +336,15 @@ def build(root: Path, cfg: dict, remote_check: bool = True) -> dict:
         hits = scan(Path(tmp), terms + ["127.0.0.1", "localhost"])
     if hits:
         raise HubExportError("private terms in the hub files: " + "; ".join(hits[:5]))
-    for rel, txt in files.items():                      # kept here too, as the record of what was exported
+    return {"manifest": m, "files": files}
+
+
+def _record(root: Path, files: dict) -> None:
+    """hub/ in this repo: the two files exactly as the hub holds them after a push (or a no-op)."""
+    for rel, txt in files.items():
         p = root / "hub" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(txt, "utf-8")
-    return {"manifest": m, "files": files}
 
 
 def _same(a: str, b: str) -> bool:
@@ -340,10 +369,10 @@ def push(root: Path, cfg: dict, log=print, retries: int = 3) -> str:
         _git(hub, "fetch", "-q", "origin", "main")
         _git(hub, "checkout", "-q", "main")
         _git(hub, "reset", "-q", "--hard", "origin/main")   # our own clone: always start from current hub main
-        changed = False
+        changed, olds = False, {}
         for rel, txt in b["files"].items():
             p = hub / rel
-            old = p.read_text("utf-8") if p.exists() else ""
+            old = olds[rel] = p.read_text("utf-8") if p.exists() else ""
             if not _same(old, txt):
                 changed = True
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -351,6 +380,7 @@ def push(root: Path, cfg: dict, log=print, retries: int = 3) -> str:
         if not changed:
             _git(hub, "checkout", "-q", "--", *[r for r in ALLOW if (hub / r).exists()], check=False)
             _git(hub, "reset", "-q", "--hard", "origin/main")
+            _record(root, olds)
             return "hub: already current (nothing to push)"
         _git(hub, "add", "--", *ALLOW)
         staged = [s for s in _git(hub, "diff", "--cached", "--name-only").stdout.split("\n") if s]
@@ -365,6 +395,7 @@ def push(root: Path, cfg: dict, log=print, retries: int = 3) -> str:
         r = _git(hub, "push", "-q", "origin", "HEAD:main", check=False)
         if r.returncode == 0:
             sha = _git(hub, "rev-parse", "HEAD").stdout.strip()
+            _record(root, b["files"])
             log(f"hub: pushed {sha[:12]} ({b['manifest']['status_value']}; source {b['manifest']['source_commit'][:12]})")
             return sha
         log(f"hub: push rejected (attempt {attempt + 1}), reconciling with hub main and retrying")

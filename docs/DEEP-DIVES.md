@@ -11,10 +11,18 @@ at inference time), a change in the trajectory of the field, or a story that has
   people when the news gives it a hook (how something works and why it changes what can be built, what it costs or
   who wins; standing themes in `deepdive.technical_themes`). One a day (`deepdive.max_per_week` 7, since 2026-10-19), no repeat within 21 days unless something
   material is new. `./np deepdive --topic "..."` sets the topic yourself.
+- **Why today, this week (12-15):** every suggestion carries a `hook_date`, the dated event that makes it the
+  moment. A hook older than `deepdive.hook_days` (7), or a queued topic suggested more than 7 days before it airs,
+  makes the dive **evergreen**: the writer is told so and its first sentence says it is an explainer rather than this
+  week's news. A model "best" with no fresh hook gives way to the strongest fresh one (4+). The writer opens on the
+  newest dated event; older events come after it as background. The deep-dive log records `stale_opening` when the first
+  two sentences still name a date older than 7 days ("In July, ...").
 - **How it is written:** an explainer for the ear, in six parts: why today → the idea plainly → what is
   established vs claimed → how the AGI-forward / AI-realist / market / policy readings differ (only where the
   facts allow) → our read and one diligence question → what would settle it. Claude may search the web for
-  the paper, the lab's post and the strongest critique.
+  the paper, the lab's post and the strongest critique. Before voicing, the script is split into spoken paragraphs
+  of at most about 90 words at sentence ends (`pipeline/scriptcraft.py`, as for the briefing), which the voice reads
+  with a longer pause.
 - **Checks before it airs:** every source link is opened with a browser User-Agent (dead ones dropped; a 403 or
   429 counts as live when archive.org holds a snapshot; a known paywalled outlet — WSJ, FT, NYT, The Information,
   Reuters, Bloomberg and similar — keeps its citation labelled "(paywalled)" in Sources and its text is not read;
@@ -39,7 +47,7 @@ at inference time), a change in the trajectory of the field, or a story that has
 - **The weekly flagship (v0.2.18):** Saturday's deep dive is a two-voice episode of about 22 minutes on the
   week's topic most worth understanding (the first topic in Up next, drawing on the whole week's Must reads). Bella
   hosts; Michael is the sceptic, whose job is to push back on the evidence. Same evidence rules and checks as the
-  daily deep dive; the article reads as a conversation under the usual headings. The evening note on Friday says
+  daily deep dive; the article reads as a conversation under the usual headings. The editor's note on Friday says
   so. `deepdive.flagship` in config.yaml (weekday, minutes, names, the sceptic's voice) or `enabled: false`.
   We review it after four weeks with the weekly critic.
 - **Sceptic interjections in the daily dive (2026-12-10):** on other days the flagship's format comes in small
@@ -52,8 +60,10 @@ at inference time), a change in the trajectory of the field, or a story that has
   Dive", with its own cover). The daily show keeps the deep dive after the briefing, through the host's hand-off.
   The site's Deep dives section, each deep-dive page and the email link to the deep-dive feed.
 - **When:** planned during the morning run before the briefing audio (so the briefing hands off to it), written and voiced right after, then published and mentioned in the email.
-- **Picking from the evening note:** your private note (sent by the daily run after the subscriber email) gives every
-  topic its own buttons: tomorrow's (Add your take, Move down, Dismiss), the rest of Up next (Make next, ↑, ↓, Add your
+- **Picking from the editor's note:** your private note (since 12-15 inside the 15:30 draft email, after the draft;
+  alone at 15:30 when no draft email goes out; `email.editor_note: true` = the old note after the morning email) gives
+  every topic its own buttons: the next to air (Add your take, Brief the editor, Move down, Dismiss; in the draft email
+  that is the topic after tomorrow's, since the draft is tomorrow's), the rest of Up next (Make next, ↑, ↓, Add your
   take, Dismiss), each new suggestion (Make next, Add to Up next, Add your take, Dismiss), and "Suggest as a deep dive"
   on today's deep dive and each watchlist mention. Each button opens the private queue page with that one change ready
   to confirm (an email link never changes anything by itself); the page has the same buttons and a take box on every
@@ -71,25 +81,25 @@ at inference time), a change in the trajectory of the field, or a story that has
   "<day> · Deep dive · <title> (draft)" with a nudge and an email. Two boxes at the end: **Steven's take** (read
   verbatim after the episode) and **Notes for the editor** (what to change). At 05:00 the take goes in and notes make
   the writer revise the draft, which is checked again; then it is voiced and shipped. Only the two boxes are read.
-- **The draft email mirrors the takes email** (v0.2.63, Steven 11-20): the evening email carries the whole draft
+- **The draft email mirrors the takes email** (v0.2.63, Steven 11-20): the 15:30 draft email carries the whole draft
   section by section, then two slots — **D** (your take, read after the episode) and **N** (notes for the editor) —
   with "Add" buttons that open a reply with the slot filled in, the same one-page form as the morning takes
   (`action=review&d=<day>`), and the Google Doc link. The 05:00 run reads all three (reply thread, form, the Doc's two
   sections); the latest words win per slot, notes are joined. The Doc stays the route for the car: open it and talk
   it through with Claude, which writes into the two sections. The mail script's `takes` action accepts D and N
   (deploy it after the release: Queue → deploy-mailer).
-- **Brief for the editor** (Unreleased, Steven 12-13): every scheduled, queued or suggested topic has a brief, the
+- **Brief for the editor** (v0.2.65, Steven 12-13): every scheduled, queued or suggested topic has a brief, the
   topic's angle (up to 1,000 characters), which the writer works from (`deepdive.angle_for`, plus the topic's search
   hints as "Look up: …"). Edit it on the dashboard's Deep dives page (a box under each topic, with search hints; saved
-  through `/api/deep-dives/<id>/brief`), on the email queue page (a box per topic, op `brief`; the evening note's
-  "✎ Brief the editor" button opens it), or by email: reply **B: <brief>** to the evening note about tomorrow's deep
-  dive (or to the draft email, or in the one-page form's B box). At 15:30 `draft_tomorrow` reads the latest B for
+  through `/api/deep-dives/<id>/brief`), on the email queue page (a box per topic, op `brief`; the editor's note's
+  "✎ Brief the editor" button opens it), or by email: reply **B: <brief>** to the draft email (or, with the
+  old morning note, to that note about tomorrow's deep dive; or in the one-page form's B box). At 15:30 `draft_tomorrow` reads the latest B for
   tomorrow (`takes.fetch_dd_brief`) and puts it on the topic it just scheduled, before the draft is written. A B sent
   after the draft makes the 05:00 run revise the draft to follow it (as a note), and the topic keeps it. Emptying the
   brief puts the topic back as the angle. The mail script's `dd` action accepts `brief` and its `takes` action
   accepts B (deploy it after the release: Queue → deploy-mailer).
-- **Not relevant, and why** (Unreleased, 12-14): every deep-dive suggestion and every watchlist mention in the
-  evening note has a "✕ Not relevant" button. It opens the email queue page (op `irrelevant`; a mention travels as
+- **Not relevant, and why** (v0.2.66, 12-14): every deep-dive suggestion and every watchlist mention in the
+  editor's note has a "✕ Not relevant" button. It opens the email queue page (op `irrelevant`; a mention travels as
   `m-<mention id>`, its "Company: title" in the topic column), which always asks "Why? e.g. a different company with
   the same name" in a short optional box. The same box is under each suggested or queued topic on that page and on
   the dashboard's Deep dives page (`/api/deep-dives/<id>/irrelevant`, with CSRF) and under each mention on the

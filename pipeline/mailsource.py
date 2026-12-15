@@ -326,7 +326,7 @@ def _cut_footer(body: str) -> str:
 
 
 def _to_share_address(msg) -> bool:
-    """Addressed to one of the owner's shareable routes (owner.yaml share_addresses, e.g. stevenwoods.ai+briefing@):
+    """Addressed to one of the owner's shareable routes (owner.yaml share_addresses, e.g. briefing+briefing@example.com):
     what arrives there from the owner's own addresses is cleared for public use, internal origin included."""
     from .owner import get as owner
     targets = {a.lower() for a in owner().get("share_addresses") or []}
@@ -405,7 +405,7 @@ def parse_message(raw: bytes, newsletters: list, cfg_m: dict, run_id: str, now: 
         internal = _internal_domain(orig_dom)
         restricted = bool(RESTRICTED_RE.search(body))
         if shared and internal and not restricted and orig_dom:
-            # Internal material Steven sent to the shareable address (stevenwoods.ai+briefing@): he has cleared it
+            # Internal material Steven sent to the shareable address (briefing+briefing@example.com): he has cleared it
             # for public use. Credited to the firm, never to the colleague who wrote it; footers are cut.
             body = _cut_footer(body)
             from .owner import get as owner
@@ -480,8 +480,12 @@ def connect(cfg: dict, purpose: str = "newsletters"):
     return GuardedIMAP(box, cfg, purpose)
 
 
-def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = None) -> dict:
-    """New emails under the label → items (same shape as fetch.py's) + per-newsletter stats."""
+def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = None, budget=None) -> dict:
+    """New emails under the label → items (same shape as fetch.py's) + per-newsletter stats.
+    budget (fetchbudget.Budget, the fetch stage's): no new message is started once it is spent (the rest wait for the
+    next run, still unseen), and at the deadline the IMAP socket is cut, so a read blocked on a dead connection returns.
+    A connection error mid-read (12-08: BrokenPipeError after 13 hours) keeps what was read and is reported as a
+    failed source ("stopped"), never raised: the run goes on."""
     m = mcfg(cfg)
     newsletters = load_newsletters(root)
     now = dt.datetime.now(UTC)
@@ -496,6 +500,11 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
     if added:
         newsletters = load_newsletters(root)
         stats.update({n["name"]: {"new": 0, "latest": ""} for n in newsletters if n["name"] not in stats})
+    stop = None
+    if budget is not None:
+        from .fetchbudget import on_deadline
+        stop = on_deadline(budget, box.abort)
+    stopped, left_over = "", 0
     try:
         typ, _ = box.select(m["label"], readonly=True)
         if typ != "OK":
@@ -505,8 +514,23 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
         acct = m["account"].lower()
         fresh = [u for u in uids if f"{acct}:{u.decode()}" not in seen]
         log.info("  gmail %s: %d message(s) since %s, %d not seen", m["label"], len(uids), since.date(), len(fresh))
-        for u in fresh[-200:]:
-            typ, parts = box.fetch(u, "(RFC822)")
+        todo = fresh[-200:]
+        for k, u in enumerate(todo):
+            if budget is not None and budget.spent():
+                left_over = len(todo) - k
+                log.warning("  SKIP gmail: fetch budget spent, %d message(s) left unread for the next run", left_over)
+                break
+            try:
+                typ, parts = box.fetch(u, "(RFC822)")
+            except (OSError, imaplib.IMAP4.error) as e:      # a dead connection (12-08), or the deadline's cut
+                left_over = len(todo) - k
+                if budget is not None and budget.spent():
+                    log.warning("  SKIP gmail: fetch budget spent mid-read, %d message(s) left unread for the next "
+                                "run", left_over)
+                    break
+                stopped = f"{type(e).__name__}: {e}"[:200]
+                log.warning("  FAIL gmail: connection lost after %d of %d message(s): %s", k, len(todo), stopped)
+                break
             if typ != "OK" or not parts or not isinstance(parts[0], tuple):
                 continue
             it = parse_message(parts[0][1], newsletters, m, run_id, now)
@@ -535,10 +559,15 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
             st["new"] += 1
             st["latest"] = max(st["latest"], it["published"][:10])
     finally:
+        if stop is not None:
+            stop.set()
         try:
             box.logout()
         except Exception:  # noqa: BLE001
             pass
+    if budget is not None and budget.overrun():      # the run stopped waiting for us: save nothing, so the messages
+        log.warning("  gmail: finished after the run stopped waiting; nothing saved, the next run reads them")
+        return {"items": [], "sources": [], "unlisted": {}, "confirms": {}, "added": [], "skipped": ["Gmail newsletters"]}
     _save_seen(root, seen)
     if unlisted or added:
         p = root / "data" / "state" / "email-unlisted.json"
@@ -569,7 +598,11 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
         log.warning("  %d subscription(s) need a confirm click (under the label): %s",
                     len(confirms), ", ".join(confirms))
     per = [{"person": n, "kind": "email", "url": f"gmail:{m['label']}", "status": "ok", **s} for n, s in stats.items()]
-    return {"items": items, "sources": per, "unlisted": unlisted, "confirms": confirms, "added": added}
+    if stopped:
+        per.append({"person": "Gmail newsletters", "kind": "email", "url": "gmail", "status": "error",
+                    "error": f"stopped: {stopped}; {left_over} message(s) left for the next run"[:300]})
+    return {"items": items, "sources": per, "unlisted": unlisted, "confirms": confirms, "added": added,
+            "skipped": ["Gmail newsletters"] if left_over and not stopped else []}
 
 
 def adopt_unlisted(root: Path, m: dict, log=None) -> list:

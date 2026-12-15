@@ -12,7 +12,9 @@ you@example.com with the subject "Re: AI Briefing · ...".
 The pipeline reads only that label, read-only, with the app password the newsletters already use.
 
 ## Every day
-`./np daily` ends with `./np feedback fetch` then `./np feedback triage`. Claude classifies each reply
+`./np daily` ends with `./np feedback fetch` then `./np feedback triage`. Every fetch first tidies (`feedback.tidy`):
+copies of one reply count once ("duplicate"), and the editor's own W:/D:/B: replies are takes ("take"), not reader
+feedback; neither is triaged or counted in the weekly report. Claude classifies each reply
 (correction, content, format, podcast, source-suggestion, request, praise, unsubscribe, delivery, other),
 gives it a severity (high / medium / low), a one-line summary and a suggested next step, and refreshes the
 themes across all open feedback. The run report (logs/last-report.md) lists high-severity items. The dashboard
@@ -44,7 +46,7 @@ page **Feedback** shows the queue, with buttons: working on it, done, won't fix,
   ratings. One rating per subscriber per day; a second one replaces the first.
 - **Site:** the same stars at the end of each day page, anonymous (`who: web`), capped at 60 an hour. Reported
   separately and never counted toward the quality breakpoint.
-- **Who counts as Steven:** a rating from any OWNER_EMAIL address (sgwoods@, stevenwoods.ai@). Owner links carry a
+- **Who counts as Steven:** a rating from any OWNER_EMAIL address (you@example.com, briefing@example.com). Owner links carry a
   signed, scoped token (`o` + r|q + date + HMAC): rating links expire after 35 days, queue-page links after 8.
   Rotating the SECRET script property voids them all (security review 2026-10-18, H2).
 - **Storage:** the `ratings` tab of the subscriber Sheet. `./np quality pull` (and the daily run) fetch them

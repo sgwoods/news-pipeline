@@ -67,7 +67,7 @@ class Numbers(unittest.TestCase):
 
         def call(client, method, **kw):
             return {"messages": msgs} if method == "conversations.history" else {"channel": {"num_members": 17}}
-        s = weekly.slack({"slack": {"post": {"channel": "cto-ai-newsletter", "channel_id": "C0CDBLD1JT1"}}},
+        s = weekly.slack({"slack": {"post": {"channel": "channel-a", "channel_id": "C0EXAMPLEC"}}},
                          "2026-12-06", client=object(), call=call)
         self.assertEqual((s["posts"], s["reactions"], s["replies"], s["others"], s["members"]), (2, 2, 1, 1, 17))
 

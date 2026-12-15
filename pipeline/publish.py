@@ -43,6 +43,21 @@ def setup(root: Path, repo: str) -> str:
 CREDENTIAL = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.|[?&](?:amp;)?(?:access_?token|id_?token|auth_?token|api_?key|apikey|token)=", re.I)
 
 
+def slack_terms(root: Path) -> list:
+    """Slack channel names and ids from config.yaml: operational identifiers, never public (12-15: the private links
+    channel and its id reached the releases page and the hub page through CHANGELOG)."""
+    import yaml
+    try:
+        sl = (yaml.safe_load((root / "config.yaml").read_text("utf-8")) or {}).get("slack") or {}
+    except (OSError, ValueError):
+        return []
+    out = {sl.get("channel"), (sl.get("post") or {}).get("channel"), (sl.get("post") or {}).get("channel_id")}
+    for c in sl.get("channels") or []:
+        if isinstance(c, dict):
+            out |= {c.get("channel"), c.get("channel_id")}
+    return sorted(str(t).lstrip("#") for t in out if t and len(str(t)) > 3)
+
+
 def scan_site(root: Path, site: Path) -> list:
     """Everything about to go public, checked: private names, Steven's addresses, tracker/account links,
     and files that must never be published. -> problems (empty = clean)."""
@@ -66,6 +81,10 @@ def scan_site(root: Path, site: Path) -> list:
         for n in names:
             if _re.search(r"\b" + _re.escape(n) + r"\b", t):
                 problems.append(f"{rel}: private name")
+                break
+        for term in slack_terms(root):
+            if _re.search(r"(?<![\w-])#?" + _re.escape(term) + r"(?![\w-])", t):
+                problems.append(f"{rel}: a Slack channel name or id")
                 break
         from .links import DISCLOSURE_FLAG
         if p.suffix.lower() in (".html", ".xml", ".txt", ".md") and DISCLOSURE_FLAG.search(t):

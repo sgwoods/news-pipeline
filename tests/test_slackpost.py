@@ -26,7 +26,7 @@ NOTES = {"overall": {"title": "The day overall", "text": "Liability evolution is
          "k1": {"title": "Story", "text": "Massive demand or bust."},
          "k3": {"title": "Family sues OpenAI", "text": "Regulated industries are regulated for a reason. Giving medical advice without a licence is a regulated activity, and courts may ask why software gets to do it."}}
 CFG = {"paths": {"briefings": "briefings"}, "publish": {"site_url": "https://u.github.io/b/"},
-       "slack": {"channel": "cto-musings", "post": {"enabled": True}}}
+       "slack": {"channel": "channel-b", "post": {"enabled": True}}}
 
 
 def make_root():
@@ -84,7 +84,7 @@ class Post(unittest.TestCase):
             def post(self, url, **kw):
                 calls.append(url)
                 if url.endswith("conversations.list"):
-                    return R({"ok": True, "channels": [{"name": "cto-musings", "id": "C1"}]})
+                    return R({"ok": True, "channels": [{"name": "channel-b", "id": "C1"}]})
                 if url.endswith("chat.postMessage"):
                     return R({"ok": True, "ts": "1"})
                 return R({"ok": True})
@@ -120,7 +120,7 @@ class Post(unittest.TestCase):
             def post(self, url, **kw):
                 calls.append((url, kw))
                 if url.endswith("conversations.list"):
-                    return R({"ok": True, "channels": [{"name": "cto-musings", "id": "C1"}]})
+                    return R({"ok": True, "channels": [{"name": "channel-b", "id": "C1"}]})
                 if url.endswith("chat.postMessage"):
                     return R({"ok": True, "ts": "100.1" if "thread_ts" not in (kw.get("data") or {}) else "100.2"})
                 return R({"ok": True})

@@ -12,13 +12,17 @@ Include at least one "technical" candidate whenever today's briefing or the past
 
 Suggest up to five candidate subjects, strongest first, and mark the one where an explanation adds the most beyond the briefing as "best". Prefer substance over noise: a real change in what is possible, what it costs, or what we know beats a funding round or a product tweak. Do not pick a subject covered by a deep dive in the last few weeks (listed below) unless something material is new, and say what.
 
+Every candidate needs a hook: a dated event from today or the past seven days (a paper, a release, a filing, a ruling, a reported incident) that makes this the moment. Give its date as "hook_date" and name that event in "why_today". Background from earlier months is not a hook. A subject with no hook in the past seven days can still be suggested, as an evergreen explainer: set "evergreen": true and leave "hook_date" empty; it airs only when no subject with a fresh hook is as strong, and the episode will say it is an explainer.
+
 Rate each candidate's strength from 1 to 5 (5: a real change in what is possible, what it costs or what we know, with enough evidence to explain well). Set "best" to -1 when nothing today reaches 4: a weak deep dive is worse than none. Also skip anything already waiting in the queue (listed below).
 
 Return ONLY JSON:
 {"candidates": [
    {"topic": "short title, at most 10 words, as a listener would say it",
     "kind": "technical | breakthrough | controversy | concept | trajectory | developing",
-    "why_today": "one sentence: what happened that makes this the moment",
+    "why_today": "one sentence: the dated event in the past seven days that makes this the moment",
+    "hook_date": "YYYY-MM-DD, the date of that event (empty when evergreen)",
+    "evergreen": false,
     "angle": "two sentences: the question the episode answers and why it matters for people building or investing in AI",
     "story_numbers": [1, 3],
     "search_hints": ["the paper, the original announcement, the strongest critique"],

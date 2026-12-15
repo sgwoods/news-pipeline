@@ -81,9 +81,12 @@ def _sources_commit(cfg: dict, msg: str) -> None:
 
 def cmd_sources(cfg: dict, argv: list) -> int:
     """./np sources list | suggest [N] | find NAME [NOTE] | add NAME URL [URL] [NOTE] | accept ID | deny ID [REASON] |
-    reconsider ID | recheck ID | remove URL [REASON] | restore URL"""
-    from pipeline import suggest
+    reconsider ID | recheck ID | remove URL [REASON] | restore URL | yield [DAYS] [--md FILE]"""
     sub, rest = (argv[0] if argv else "list"), argv[1:]
+    if sub == "yield":                           # read-only: what each source gave the editions (ingestion part 3)
+        from pipeline import yieldreport
+        return yieldreport.main(rest, ROOT)
+    from pipeline import suggest
     store = suggest.load_store(ROOT)
     if sub == "list":
         groups = suggest.summary(store)
@@ -606,10 +609,12 @@ def cmd_dive(cfg: dict, day: str, key: str) -> int:
 def save_briefing(run, cfg, day, md, order, entries, models, prompt_versions, briefings_log, extra=None) -> dict:
     paths = cfg["paths"]
     ids = [e.get("id") for e in entries if e.get("id")]
-    md, unq = stages.verify_quotes(md, stages.source_texts(ROOT, ids) + [str(e.get("title", "")) for e in entries])
+    from pipeline import factcheck, fidelity          # quotes against the articles read too, not just teasers (12-15)
+    md, qr = fidelity.verify_quotes(md, factcheck.corpus(ROOT, ids) + [str(e.get("title", "")) for e in entries])
+    unq = qr["cut"] + qr["unquoted"]
     if unq:
-        run.log.warning("briefing: %d quotation(s) not found word for word in the sources, quote marks removed: %s",
-                        len(unq), "; ".join(q[:50] for q in unq[:5]))
+        run.log.warning("briefing: %d quotation(s) not found word for word in the sources (sentence cut or marks "
+                        "removed): %s", len(unq), "; ".join(q[:60] for q in unq[:5]))
     from pipeline.editorial import money_style
     md = money_style(md)
     names = stages.private_names()
@@ -769,6 +774,13 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                                                       int((cfg.get("analysis") or {}).get("who_they_are_days", 14)))
             except Exception as e:  # noqa: BLE001 - never stops the edition
                 run.log.warning("who they are skipped: %s", e)
+        try:                                     # sentences over 35 words split at a safe clause boundary, by code
+            from pipeline import written         # first; what's left goes to tighten's model pass (12-15, item 12)
+            md, st["split"] = written.split_long(md)
+            if st["split"]["split"]:
+                run.log.info("  write: %d long sentence(s) split", st["split"]["split"])
+        except Exception as e:  # noqa: BLE001 - never stops the edition
+            run.log.warning("sentence split skipped: %s", e)
         if (cfg.get("analysis") or {}).get("tighten", True):
             try:                                 # long sentences split, over-used phrases varied; facts checked by code
                 from pipeline import tighten
@@ -817,6 +829,12 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                              x_["earlier_day"], x_["earlier"][:120])
         except Exception as e:  # noqa: BLE001
             run.log.warning("consistency check skipped: %s", e)
+        try:                                     # links linted, then the word cap held on the text that is saved
+            from pipeline import written         # (12-15, items 11-12: over 1,500 words on 13 of 14 days)
+            md, st["cap"] = written.finish(md, int(acfg.get("max_words", 1500)), run.log.info)
+            order = written.prune(order, srec, sel, st["cap"]["trimmed"])
+        except Exception as e:  # noqa: BLE001 - never stops the edition
+            run.log.warning("word cap skipped: %s", e)
         if experiment:
             out = experiment_dir(cfg, day)
             out.mkdir(parents=True, exist_ok=True)
@@ -1624,6 +1642,28 @@ def _presend_check(run, cfg: dict, day: str) -> dict:
     return res
 
 
+def _fidelity(run, cfg: dict, day: str) -> None:
+    """Quotes and figures that can't be traced are cut, then headlines and summaries are matched to their own evidence
+    check (pipeline/fidelity.py, pipeline/headcheck.py; quality push 12-15). Before the audio; never fails the run."""
+    from pipeline import audit, fidelity, headcheck
+    a, w = cfg.get("analysis") or {}, run.record["stages"].setdefault("write", {})
+    if a.get("fidelity_gate", True):
+        try:
+            ids = [i for s_ in audit._stories(ROOT, day) for i in s_.get("ids", [])]
+            r = fidelity.gate(ROOT, day, factcheck_finder(cfg, ids, run.log), log=run.log.info)
+            w["fidelity_gate"] = {"quotes_cut": len(r["quotes"]["cut"]), "unquoted": len(r["quotes"]["unquoted"]),
+                                  "figures_cut": len(r["figures"]["cut"]), "flagged": len(r["figures"]["flagged"])}
+        except Exception as e:  # noqa: BLE001
+            run.log.warning("fidelity gate skipped: %s", e)
+    if a.get("headline_check", True):
+        try:
+            r = headcheck.run(ROOT, cfg, day, log=run.log.info)
+            w["headline_check"] = {"checked": r["checked"], "fixed": len(r["fixed"]), "held": len(r["held"]),
+                                   "unchecked": r["unchecked"]}
+        except Exception as e:  # noqa: BLE001
+            run.log.warning("headline check skipped: %s", e)
+
+
 def _accuracy_audit(cfg: dict, day: str, alert: bool = True) -> dict:
     """The daily accuracy audit (pipeline/audit.py). Never fails the run; one alert when a claim needs a look."""
     try:
@@ -1966,19 +2006,41 @@ def cmd_secrets(cfg: dict, argv: list) -> int:
 
 
 def cmd_note(cfg: dict, argv: list) -> int:
-    """./np note [preview|send] [DAY]: Steven's private note (tomorrow's deep dive, suggestions, watchlist)"""
+    """./np note [preview|send] [DAY]: Steven's private note (the deep-dive queue, suggestions, watchlist). Since 12-15
+    it goes out inside the 15:30 draft email: preview shows that email (the note alone when tomorrow isn't drafted;
+    the HTML is saved to logs/note-preview.html); send sends it again (the draft email with the note), or says why not."""
     from pipeline import editor_note
     sub = argv[0] if argv else "preview"
     day = argv[1] if len(argv) > 1 else dt.date.today().isoformat()
     if sub == "preview":
-        m = editor_note.build(ROOT, cfg, day)
-        print(m["subject"] + "\n\n" + m["text"])
+        m = editor_note.preview(ROOT, cfg, day)
+        out = ROOT / "logs" / "note-preview.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(m["html"], "utf-8")
+        print(m["subject"] + "\n\n" + m["text"] + f"\n\n(HTML: {out})")
         return 0
     if sub == "send":
-        print(editor_note.send(ROOT, cfg, day, force=True))
-        return 0
+        return _note_send(cfg, day)
     print(cmd_note.__doc__)
     return 1
+
+
+def _note_send(cfg: dict, day: str) -> int:
+    from pipeline import editor_note
+    if editor_note.mode(cfg) != "draft":
+        print(editor_note.send(ROOT, cfg, day, force=True))
+        return 0
+    target = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
+    rec = editor_note.drafted(ROOT, target)
+    if not rec:
+        print(f"The editor's note now goes out with the 15:30 draft email, and {target} has no draft yet. "
+              f"./np advance drafts it and sends the email with the note; ./np note preview shows the note.")
+        return 1
+    from pipeline import takes
+    review = takes.upload_dd_review(ROOT, cfg, target, rec.get("title", ""))
+    print(editor_note.send_draft(ROOT, cfg, target, rec.get("title", ""), doc=editor_note._doc(ROOT, day, target),
+                                 review=review, log=print))
+    return 0
 
 
 def cmd_watchlist(cfg: dict, argv: list) -> int:
@@ -2751,6 +2813,26 @@ def run_llm_stages(run: Run, cfg: dict, archive: Archive, reprocess_day=None, li
     return status
 
 
+def _fetch_more(run: Run, budget, res: dict, row: dict, fn) -> dict | None:
+    """One more fetcher in the fetch stage (Gmail, Bluesky, Slack, X) under the stage's wall clock
+    (pipeline/fetchbudget.py). Its items and source rows are merged into res. It can never fail the run: 12-08 a Gmail
+    BrokenPipeError after a 13-hour read failed the whole run and there was no edition. -> its result, or None."""
+    from pipeline import fetchbudget
+    state, out = fetchbudget.call(fn, budget, name=f"fetch-{row['kind']}")
+    if state == "ok":
+        res["items"] += out["items"]
+        res["sources"] += out["sources"]
+        res["skipped"] = (res.get("skipped") or []) + list(out.get("skipped") or [])
+        return out
+    if state == "skipped":
+        res["skipped"] = (res.get("skipped") or []) + [row["person"]]
+        run.log.warning("  SKIP %s: %s", row["person"], out)
+    else:
+        res["sources"].append({**row, "status": "error", "error": out})
+        run.log.warning("  FAIL %s: %s", row["person"], out)
+    return None
+
+
 def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_only=False,
             reprocess_day=None, limit=None, rebrief_day=None, experiment=None, analyze_only: bool = False,
             light: bool = False, net: dict | None = None) -> int:
@@ -2779,21 +2861,25 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
         if not fetching:
             run.skip("fetch", "stages-only run" if stages_only else f"reprocess {reprocess_day or rebrief_day}")
         elif not net["ok"]:
-            run.skip("fetch", "network down")
+            run.skip("fetch", net.get("skip_reason") or "network down")
             if analyze_only:                           # overnight / morning check: nothing new to read; next slot
                 for s in ("filter", "rank", "critique", "cluster", "editorial", "write", "audio"):
                     run.skip(s, "network down")
                 no_llm = True
             else:                                      # the daily run, past the wait: write from the archive
-                run.record["limited"] = "built from archive: network down"
-                run.log.warning("network still down: building from the archived items, no live fetch")
+                run.record["limited"] = net.get("limited") or "built from archive: network down"
+                run.log.warning("%s: building from the archived items, no live fetch",
+                                net.get("skip_reason") or "network still down")
             status = "partial"
         else:
             with run.stage("fetch") as st:
                 run.log.info("fetching %d sources", len(rows))
-                res = fetch.fetch_all(rows, cfg, archive, run.run_id, run.log, lookback_hours)
+                from pipeline import fetchbudget           # quality push 2: a wall clock on the whole stage (12-08)
+                budget = fetchbudget.from_cfg(cfg)
+                res = fetch.fetch_all(rows, cfg, archive, run.run_id, run.log, lookback_hours, budget=budget)
                 res, out = netcheck.retry_on_outage(
-                    res, rows, lambda again: fetch.fetch_all(again, cfg, archive, run.run_id, run.log, lookback_hours),
+                    res, rows, lambda again: fetch.fetch_all(again, cfg, archive, run.run_id, run.log, lookback_hours,
+                                                             budget=budget),
                     cfg, log=run.log.warning)
                 if out:
                     st["outage"] = out
@@ -2804,41 +2890,42 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                         run.record["limited"] = "built from archive: network down during fetch"
                 if (cfg.get("email_sources") or {}).get("enabled") and not light:
                     from pipeline import mailsource
-                    try:
-                        mres = mailsource.fetch(ROOT, cfg, run.run_id, run.log)
-                        res["items"] += mres["items"]
-                        res["sources"] += mres["sources"]
+                    mres = _fetch_more(run, budget, res, {"person": "Gmail newsletters", "kind": "email", "url": "gmail"},
+                                       lambda: mailsource.fetch(ROOT, cfg, run.run_id, run.log, budget=budget))
+                    if mres is not None:
                         st["newsletters"] = {"new": len(mres["items"]), "unlisted": len(mres["unlisted"])}
                         run.log.info("  gmail newsletters: %d new item(s), %d unlisted sender(s)",
                                      len(mres["items"]), len(mres["unlisted"]))
-                    except mailsource.MailError as e:
-                        run.log.warning("  FAIL gmail newsletters: %s", e)
-                        res["sources"].append({"person": "Gmail newsletters", "kind": "email", "url": "gmail",
-                                               "status": "error", "error": str(e)[:300]})
                 if (cfg.get("bluesky") or {}).get("lists") or (cfg.get("bluesky") or {}).get("own"):
                     from pipeline import bluesky
-                    bres = bluesky.fetch(cfg, run.run_id, run.log, lookback_hours)
-                    res["items"] += bres["items"]
-                    res["sources"] += bres["sources"]
-                    st["bluesky_lists"] = {"new": len(bres["items"])}
+                    bres = _fetch_more(run, budget, res, {"person": "Bluesky", "kind": "bluesky", "url": "bluesky"},
+                                       lambda: bluesky.fetch(cfg, run.run_id, run.log, lookback_hours, budget=budget))
+                    if bres is not None:
+                        st["bluesky_lists"] = {"new": len(bres["items"])}
                 if (cfg.get("slack") or {}).get("enabled") and not light:
                     from pipeline import slacksource
-                    sres = slacksource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours)
-                    res["items"] += sres["items"]
-                    res["sources"] += sres["sources"]
-                    st["shared_links"] = {"new": len(sres["items"])}
+                    sres = _fetch_more(run, budget, res, {"person": "Links Steven shared", "kind": "shared", "url": "slack"},
+                                       lambda: slacksource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours))
+                    if sres is not None:
+                        st["shared_links"] = {"new": len(sres["items"])}
                 if (cfg.get("slack") or {}).get("channels") and not light:
                     from pipeline import slacksource as _ss       # more channels' links, read by the bot (10-31)
-                    cres = _ss.fetch_channels(ROOT, cfg, run.run_id, run.log, lookback_hours)
-                    res["items"] += cres["items"]
-                    res["sources"] += cres["sources"]
-                    st["shared_channels"] = {"new": len(cres["items"])}
+                    cres = _fetch_more(run, budget, res, {"person": "Slack channels", "kind": "shared", "url": "slack"},
+                                       lambda: _ss.fetch_channels(ROOT, cfg, run.run_id, run.log, lookback_hours))
+                    if cres is not None:
+                        st["shared_channels"] = {"new": len(cres["items"])}
                 if (ROOT / "x.yaml").exists() and (cfg.get("x") or {}).get("enabled", True):
                     from pipeline import xsource
-                    xres = xsource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours)
-                    res["items"] += xres["items"]
-                    res["sources"] += xres["sources"]
-                    st["x"] = {"new": len(xres["items"]), "mirror": xres["instance"]}
+                    xres = _fetch_more(run, budget, res, {"person": "X", "kind": "x", "url": "x"},
+                                       lambda: xsource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours, budget=budget))
+                    if xres is not None:
+                        st["x"] = {"new": len(xres["items"]), "mirror": xres["instance"]}
+                if res.get("skipped"):
+                    st["budget"] = {"minutes": round(budget.seconds / 60, 1), "skipped": res["skipped"]}
+                    st["status"] = "partial"
+                    status = "partial"
+                    run.log.warning("fetch budget (%.0f min) spent: skipped %s", budget.seconds / 60,
+                                    ", ".join(res["skipped"])[:300])
                 before = archive.known_ids()
                 added = archive.add_items(res["items"], run.day)
                 try:                            # public record: who/what of Steven's world is mentioned
@@ -2883,6 +2970,8 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                     _deepdive_missing(run, cfg)
                 if not experiment and (cfg.get("analysis") or {}).get("presend_check", True):
                     _presend_check(run, cfg, rebrief_day or reprocess_day or run.day)   # before the audio and the takes
+                if not experiment:
+                    _fidelity(run, cfg, rebrief_day or reprocess_day or run.day)
                 make_audio(run, cfg, rebrief_day or reprocess_day or run.day, experiment)
     except Exception as e:  # noqa: BLE001
         import traceback
@@ -3066,6 +3155,14 @@ def _publish_with_retry(cfg: dict, sleep=None) -> int:
             print("publish: still no network; waiting")
 
 
+def _publish_standalone(cfg: dict, sleep=None) -> int:
+    """./np publish (corrections, takes, queue jobs) retries like the daily run, for publish.standalone_retry_minutes
+    (30): on 12-10 one HTTP 408 at the push and the standalone publish gave up until a manual retry the next day."""
+    pc = cfg.get("publish") or {}
+    return _publish_with_retry({**cfg, "publish": {**pc, "retry_minutes": int(pc.get("standalone_retry_minutes", 30))}},
+                               sleep=sleep)
+
+
 def _alert(cfg: dict, kind: str, **kw) -> None:
     try:
         from pipeline import alerts
@@ -3168,13 +3265,7 @@ def _retry_outbound(cfg: dict, today: str) -> int:
     drivedocs.save_day(ROOT, cfg, today, final=True, log=print)
     if cmd_email(cfg, ["send", today]):
         _alert(cfg, "email", detail="See the latest logs/cmd-daily-*.txt for the error.")
-    if (cfg.get("email") or {}).get("editor_note", True):
-        try:
-            from pipeline import editor_note
-            r = editor_note.send(ROOT, cfg, today)
-            print(f"Editor's note: {r.get('subject') or r.get('skipped') or r.get('error')}")
-        except Exception as e:  # noqa: BLE001
-            print(f"editor's note skipped: {e}")
+    _morning_note(cfg, today)
     if (cfg.get("email_sources") or {}).get("enabled") and (cfg.get("email_sources") or {}).get("day_labels", True):
         cmd_newsletters(cfg, ["label", today])
     try:                                         # the Slack morning post too (2026-11-01: the held path skipped it)
@@ -3245,6 +3336,57 @@ def cmd_overnight(cfg: dict, slot: str = "") -> int:
     return code
 
 
+def _rebuild_net(why: str) -> dict:
+    """cmd_run's `net` for the watchdog's rebuild: skip the fetch, build from the archive, say why on the record."""
+    return {"ok": False, "note": why, "skip_reason": why, "limited": f"built from archive: {why}"}
+
+
+def _edition_watchdog(cfg: dict, today: str) -> int | None:
+    """The 08:00 check's first question (quality push 1): was today's edition built? 12-08 the 05:00 run hung on a
+    Gmail read for 13 hours and this check said "nothing to do". If the edition is missing, or the run that should
+    write it is stuck (pipeline/morning.py watchdog) or dead, Steven is alerted and the edition is rebuilt from the
+    items already archived (cmd_daily with no fetch: takes, publish and email follow as on any morning). A stuck run
+    is stopped first; one that can't be stopped is only reported. -> None when there is nothing to do (the usual
+    morning check goes on), else the rebuild's exit code."""
+    from pipeline import morning, schedule, clock
+    w = morning.wcfg(cfg)
+    if not w["watchdog"]:
+        return None
+    first = (schedule.times(cfg, "daily") or ["05:00"])[0]
+    if clock.now(cfg).strftime("%H:%M") < first:
+        return None                                    # before today's first run (a forced check at night)
+
+    def daily_pids() -> list:
+        import os
+        import subprocess
+        if os.environ.get("NP_TESTING"):               # tests never look at the machine's real processes
+            return []
+        r = subprocess.run(["pgrep", "-f", "run.py --daily"], capture_output=True, text=True)
+        return [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+    v = morning.watchdog(ROOT, cfg, today, daily_pids=daily_pids)
+    if v["state"] == "built":
+        return None
+    print(f"watchdog: {v['why']}")
+    if v["state"] == "running":
+        morning.record(ROOT, today, {"watchdog": "running", "why": v["why"]})
+        return None
+    if v["state"] == "stuck" and not (v.get("pid") and morning.stop_run(v["pid"])):
+        detail = f"{v['why']}. It could not be stopped from here, so no rebuild was started."
+        morning.record(ROOT, today, {"watchdog": "stuck", "why": v["why"], "stopped": False})
+        _notify("News pipeline: today's run is stuck", detail)
+        _alert(cfg, "missing", day=today, detail=detail)
+        return 1
+    if v["state"] in ("stuck", "dead"):
+        morning.close_run(ROOT, cfg, v)
+    detail = f"{v['why']}. Rebuilding now from the items already fetched (no new fetch)."
+    _notify("News pipeline: rebuilding today's edition", detail)
+    _alert(cfg, "missing", day=today, detail=detail)
+    rc = cmd_daily(cfg, rebuild=f"watchdog rebuild ({v['state']})")
+    morning.record(ROOT, today, {"watchdog": v["state"], "why": v["why"], "rebuilt": rc == 0})
+    return rc
+
+
 def cmd_morning(cfg: dict, force: bool = False) -> int:
     """./np morning (schedule.morning, 08:00, on the daily agent's tick): while the edition is held for takes, a light
     fetch, the new items analysed, and one Claude call on whether anything would displace the lead or enter the top
@@ -3252,6 +3394,9 @@ def cmd_morning(cfg: dict, force: bool = False) -> int:
     from pipeline import morning, takes
     m = morning.mcfg(cfg)
     today = dt.date.today().isoformat()
+    rc = _edition_watchdog(cfg, today)           # first: was today's edition built at all? (12-08)
+    if rc is not None:
+        return rc
     if not m["enabled"] and not force:
         print("morning check off (morning.enabled: false)")
         return 0
@@ -3381,12 +3526,38 @@ def cmd_advance(cfg: dict) -> int:
     from pipeline import deepdive
     if not (cfg.get("deepdive") or {}).get("enabled"):
         print("deep dives are off")
+        _note_after_draft(cfg, {})
         return 0
     r = deepdive.draft_tomorrow(ROOT, cfg, log=print)
     print("Advance deep dive:", r.get("status") or r.get("skipped"), "·", r.get("title", ""), "·", r.get("doc", ""))
+    _note_after_draft(cfg, r)
     if cfg.get("archive", {}).get("git_commit", True) and r.get("status") == "drafted":
         print("git:", Archive(ROOT, cfg["paths"]).git_commit(f"deep dive draft {r['day']}", paths=(deepdive.DIR, deepdive.LOG, "data/deepdive_queue.json")))
     return 0
+
+
+def _morning_note(cfg: dict, today: str) -> None:
+    """The separate editor's note after the morning email: only with email.editor_note: true / "morning". Since
+    12-15 the default ("draft") folds it into the 15:30 draft email (pipeline/editor_note.py)."""
+    try:
+        from pipeline import editor_note
+        if not editor_note.in_morning(cfg):
+            print(f"Editor's note: goes out with the {(cfg.get('schedule') or {}).get('advance', '15:30')} draft email"
+                  if editor_note.mode(cfg) == "draft" else "Editor's note: off")
+            return
+        r = editor_note.send(ROOT, cfg, today)          # Steven only: tomorrow's deep dive, suggestions, watchlist
+        print(f"Editor's note: {r.get('subject') or r.get('skipped') or r.get('error')}")
+    except Exception as e:  # noqa: BLE001
+        print(f"editor's note skipped: {e}")
+
+
+def _note_after_draft(cfg: dict, r: dict) -> None:
+    """15:30 (12-15): the note rode in the draft email, or goes on its own when no draft email went out."""
+    try:
+        from pipeline import editor_note
+        editor_note.after_draft(ROOT, cfg, dt.date.today().isoformat(), r, log=print)
+    except Exception as e:  # noqa: BLE001
+        print(f"editor's note skipped: {e}")
 
 
 def _claude_probe(cfg: dict) -> bool:
@@ -3448,8 +3619,9 @@ def _network_alert(cfg: dict, day: str, net: dict, notify: bool = True) -> None:
     _alert(cfg, "network", day=day, detail=detail)
 
 
-def cmd_daily(cfg: dict) -> int:
-    """Scheduled entry point: run once per day, skip if today's briefing already came from a good run."""
+def cmd_daily(cfg: dict, rebuild: str = "") -> int:
+    """Scheduled entry point: run once per day, skip if today's briefing already came from a good run.
+    rebuild: the 08:00 watchdog's reason (_edition_watchdog): no fetch, the edition is built from the archived items."""
     import subprocess
     from pipeline.archive import read_jsonl
     today = dt.date.today().isoformat()
@@ -3461,8 +3633,9 @@ def cmd_daily(cfg: dict) -> int:
         print(f"Today's briefing already produced by run {done[-1]['run_id']}.")
         return _retry_outbound(cfg, today)
     from pipeline import netcheck                # 12-01 → 12-08: no DNS on five mornings. Wait for it until
-    net = netcheck.wait(cfg, until_deadline=True)  # network.wait_until (07:30), then write from the archive
-    if not net["ok"]:
+    net = (_rebuild_net(rebuild) if rebuild       # network.wait_until (07:30), then write from the archive
+           else netcheck.wait(cfg, until_deadline=True))
+    if not net["ok"] and not rebuild:
         _network_alert(cfg, today, net)
     try:                                         # Steven's clicks on the email queue page, before today's pick
         from pipeline import deepdive
@@ -3471,7 +3644,7 @@ def cmd_daily(cfg: dict) -> int:
     except Exception as e:  # noqa: BLE001
         print(f"deep-dive queue page skipped: {e}")
     code = cmd_run(cfg, net=net)
-    if not net["ok"]:
+    if not net["ok"] and not rebuild:
         _network_alert(cfg, today, net, notify=False)   # the email again, once the network may be back (sent once a day)
     runs = read_jsonl(ROOT / cfg["paths"]["runs"])
     last = runs[-1] if runs else {}
@@ -3580,13 +3753,8 @@ def cmd_daily(cfg: dict) -> int:
                 cmd_watchlist(cfg, ["weekly"])
     except Exception as e:  # noqa: BLE001
         print(f"watchlist skipped: {e}")
-    if (cfg.get("email") or {}).get("enabled") and (cfg.get("email") or {}).get("editor_note", True):
-        try:                                     # Steven only: tomorrow's deep dive, suggestions, watchlist
-            from pipeline import editor_note
-            r = editor_note.send(ROOT, cfg, today)
-            print(f"Editor's note: {r.get('subject') or r.get('skipped') or r.get('error')}")
-        except Exception as e:  # noqa: BLE001
-            print(f"editor's note skipped: {e}")
+    if (cfg.get("email") or {}).get("enabled"):
+        _morning_note(cfg, today)
     try:
         from pipeline import quality
         try:                                     # yesterday's stars arrive after its scorecard: rescore the week
@@ -3798,7 +3966,7 @@ def main() -> int:
     ap.add_argument("--deepdive", nargs="*", metavar="ARG", help='[DAY] [--topic "..."] [--force] [--no-audio]: topical deep-dive episode')
     ap.add_argument("--review", nargs="*", metavar="ARG", help="weekly [DAY]: the weekly quality review")
     ap.add_argument("--print-slot", action="store_true", help="with --due: print the scheduled time that matched")
-    ap.add_argument("--due", metavar="KIND", help="daily|preflight|advance: exit 0 if a scheduled time just passed (local clock)")
+    ap.add_argument("--due", metavar="KIND", help="daily|preflight|advance|overnight|rehearsal|morning: exit 0 if a scheduled time just passed (local clock)")
     ap.add_argument("--preflight", action="store_true", help="evening check: is the release gate approval current?")
     ap.add_argument("--special", nargs="*", metavar="ARG",
                     help='draft QID | revise DAY "notes" | decide DAY "F1: B" | release DAY | email DAY [--to ADDR] | status')
@@ -3839,7 +4007,7 @@ def main() -> int:
     ap.add_argument("--relink", metavar="YYYY-MM-DD", help="fix links + labels in an existing briefing (no model, no audio)")
     ap.add_argument("--feedback", nargs="*", metavar="ARG", help="list | fetch [DAYS] | triage | set ID STATUS | todo ID")
     ap.add_argument("--linkedin", nargs="*", metavar="ARG", help="import [PATH] | list [N]  (Steven's LinkedIn export)")
-    ap.add_argument("--slack", nargs="*", metavar="ARG", help="test | fetch [HOURS]  (links Steven shares in Slack)")
+    ap.add_argument("--slack", nargs="*", metavar="ARG", help="test | fetch [HOURS] | archive CHANNEL [DAYS|all]  (links shared in Slack)")
     ap.add_argument("--profile", metavar="NAME", help="use this tuning profile instead of the active one")
     ap.add_argument("--preview", metavar="YYYY-MM-DD", help="rebuild DAY's briefing + audio with --profile into "
                     "briefings/experiments/DAY/ (the real briefing is untouched)")
@@ -4018,7 +4186,7 @@ def main() -> int:
     if args.site:
         return cmd_site(cfg)
     if args.publish:
-        return cmd_publish(cfg, args.publish)
+        return _publish_standalone(cfg) if args.publish == "run" else cmd_publish(cfg, args.publish)
     if args.dashboard:
         from pipeline import localport
         if args.status:                                  # every registered project's /whoami (shared agreement)

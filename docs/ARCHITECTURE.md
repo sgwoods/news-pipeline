@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.66-beta (2026-12-14)
+- **Release:** v0.2.67-beta (2026-12-15)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 99 in `pipeline/`
+- **Modules:** 105 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -54,24 +54,24 @@ _Generated at build time._
 
 | Stage | What happens | Module |
 |---|---|---|
-| fetch | New items from every verified source: RSS and sitemaps, Bluesky lists, a newsletter label (read-only IMAP), shared Slack links, watchlist news search. Archived append-only. Watchlist news counts only when the company's qualifiers (or a startup cue) are in the headline or description; for a name that is a common word, a local model also answers "is this headline about the company?", shown the owner's past "not relevant" marks and their reasons, and its no's are logged for audit (capped and cached; if the model is down the headlines pass). | `fetch.py`, `pages.py`, `bluesky.py`, `mailsource.py`, `slacksource.py`, `watchlist.py`, `watchgate.py`, `archive.py` |
+| fetch | New items from every verified source: RSS and sitemaps, Bluesky lists, a newsletter label (read-only IMAP), shared Slack links, watchlist news search. Archived append-only. Watchlist news counts only when the company's qualifiers (or a startup cue) are in the headline or description; for a name that is a common word, a local model also answers "is this headline about the company?", given the company's own one-line description from its site and shown the owner's past "not relevant" marks and their reasons, and its no's are logged for audit (capped and cached; if the model is down the headlines pass). Every read has a clock (`fetchbudget.py`, since 12-08): a timeout per network operation, a wall clock per web source with bodies included (`fetch.source_seconds`, 180 s), and one for the whole stage (`fetch.budget_minutes`, 20): sources not started by then are skipped and logged (`budget.skipped` on the stage, not counted as failing) and the run goes on. Gmail's socket is cut at the deadline, and a lost connection mid-read keeps what was read instead of failing the run; Gmail, Bluesky, Slack and X are each abandoned if still busy 30 s past the budget. | `fetch.py`, `fetchbudget.py`, `pages.py`, `bluesky.py`, `mailsource.py`, `slacksource.py`, `watchlist.py`, `watchgate.py`, `archive.py` |
 | filter | Rules drop known noise; feed items that carry only the headline (Sifted, Hugging Face, OpenAI news, TechCrunch) get their article read first, through the headless browser when the page needs JavaScript (`reader.py`); then a local model keeps what matters to the audience against an explicit KEEP list. Publications from portfolio, follow-closely and beat sources (legal AI, robotics, Canadian startups) and any deal with an amount never go through the model; Claude takes one second look at the day's dropped publication items and rescues what the filter got wrong. | `stages.py` |
 | summarize / rank | A summary, tags and a relevance score per item; the best are read in full. | `stages.py`, `reader.py` |
 | cluster | Items about the same thing become one story, with an evidence mix, and a first ranking. | `editorial.py`, `profiles.py` |
 | select | Claude chooses the day's stories from the top candidates: Must read, Worth knowing and Money, with a one-line reason for each pick, the next five left out and why, and a note on the lead. Code keeps the guards (grounded, not sponsored or a homepage, no post-only lead in Must read, per-source caps, story fatigue, a capability slot and a portfolio/beat slot) and demotes rather than drops; if the call fails the mechanical selector runs. The picks and reasons are kept with the day's stories for the Selection page. | `selection.py` |
 | critique / verify | Each claim gets a verdict: holds, mixed, overstated, unsupported, unverified. Every Must read gets an evidence check. | `stages.py`, `dive.py` |
-| editorial / write | Day in brief, Top of mind, Must read, Worth knowing, Money (rounds, valuations, M&A with an amount), Open questions; citations point at the real article. One chart a day: a Must read with 3-6 comparable figures gets HTML bars, every value checked against that story's sources. | `editorial.py`, `links.py`, `questions.py`, `chart.py` |
-| fact check | Figures traced to their source, searched before they are cut, flagged when unconfirmed; numbers cross-checked; quotes kept only if word for word. Then the pre-send check: every factual sentence of the top section, What happened and Worth knowing is checked against its sources, rewritten when a second model confirms the fix, or listed to the owner in the takes email. | `factcheck.py`, `factsearch.py`, `numbers.py`, `audit.py` |
+| editorial / write | Day in brief, Top of mind, Must read, Worth knowing, Money (rounds, valuations, M&A with an amount), Open questions; citations point at the real article. One chart a day: a Must read with 3-6 comparable figures gets HTML bars, every value checked against that story's sources. Then tighten's model pass, and last a deterministic pass on the text that is saved: long sentences split, links linted, the 1,500-word cap held (`written.py`, below). | `editorial.py`, `links.py`, `questions.py`, `chart.py`, `tighten.py`, `written.py` |
+| fact check | Figures traced to their source, searched before they are cut, flagged when unconfirmed; numbers cross-checked; quotes kept only if word for word. Then the pre-send check: every factual sentence of the top section, What happened and Worth knowing is checked against its sources, rewritten when a second model confirms the fix, or listed to the owner in the takes email. Last, before the audio, the fidelity gate cuts any quote or figure still in no source (headlines and bold leads lose the figure), and the headline check has the local model compare each Must read's headline and summary line with its own Evidence check and body, rewriting what asserts a disputed claim or what the body contradicts. | `factcheck.py`, `factsearch.py`, `numbers.py`, `audit.py`, `fidelity.py`, `headcheck.py` |
 | first lines | The day in brief, Top of mind, deep-dive summaries, "Why today" and Agenda lines checked against the checked body and the item's own source; "not disclosed" claims compared with the last 14 editions; after the deep dive is written, the briefing is aligned with it (no story twice, no contradictions). | `consistency.py` |
-| deep dive | A second segment on the day's focal topic, from a queue the owner curates; its script is fact checked turn by turn before it is recorded. | `deepdive.py`, `audit.py` |
+| deep dive | A second segment on the day's focal topic, from a queue the owner curates; its "why today" hook must be dated within 7 days (`deepdive.hook_days`), otherwise it is written as an evergreen explainer and says so; its script is fact checked turn by turn before it is recorded. | `deepdive.py`, `audit.py` |
 | takes | A private email asks the owner for takes; the edition waits until the cutoff (09:15) or "done"; clean takes go into the site, email and audio. | `takes.py` |
-| morning check | At 08:00, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. It has its own launchd agent: at 08:00 the daily agent is still holding the edition. | `morning.py` |
-| audio | The script becomes speech: a cold open with the lead story's sharpest line, pronunciations and a lint for words the voice may garble, acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. A script that kept no story section (or fewer than two after model errors) is not voiced (`audio.episode_floor`): the written edition still goes out, the podcast is held with an alert, and `remaster DAY` fills it in later. | `audio.py`, `speech.py` |
+| morning check | First, at 08:00, the missing-edition watchdog (12-08: the 05:00 run hung 13 hours in its fetch and this check said "nothing to do"): if no run wrote today's edition, or the run that should is stuck (a stage running over `morning.stuck_minutes`, 60) or its process is gone, Steven gets an action-needed email and a notification, a stuck run is stopped (only a run.py process; one that can't be stopped is only reported) and closed in the run log, and the edition is rebuilt from the items already archived (the daily flow with no fetch: takes, publish, email). Off with `morning.watchdog: false`. Then, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. It has its own launchd agent: at 08:00 the daily agent is still holding the edition. | `morning.py` |
+| audio | The script becomes speech: a cold open that teases the lead story (a fact or a question written with the script, no verdict; else the lead story's sharpest line), spoken paragraphs split at about 90 words at the beats and voiced with a longer pause (`scriptcraft.py`; the deep dive uses the same splitter), stock phrases from the last 7 scripts passed to the script prompt to avoid and counted in the daily scorecard, pronunciations and a lint for words the voice may garble, acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. A script that kept no story section (or fewer than two after model errors) is not voiced (`audio.episode_floor`): the written edition still goes out, the podcast is held with an alert, and `remaster DAY` fills it in later. | `audio.py`, `speech.py`, `scriptcraft.py` |
 | release gate | Tests, a secret scan, privacy invariants, approval of security-sensitive changes. | `release.py` |
-| publish | The static site, RSS and the podcast feed, after a privacy scan (a link carrying a credential, such as a token or signed link, blocks it); then a wait until the pages answer. If today's page still isn't served, the GitHub Pages build is checked, an errored build is rebuilt once, and the email is held with an alert rather than sending dead links. A push still going after 35 min is cut and retried once; a publish that fails on the network is retried every 10 min for up to 2 h, and a connection lost before the live check is waited out, not taken for a failed build. | `site.py`, `publish.py`, `episodes.py` |
-| email | The edition to subscribers through an Apps Script mailer, only once the site is live. A send gets up to 10 min to answer and is never retried blind (the script may have sent); read calls are retried once. | `mailer.py` |
+| publish | The static site, RSS and the podcast feed, after a privacy scan (a link carrying a credential, such as a token or signed link, blocks it); then a wait until the pages answer. If today's page still isn't served, the GitHub Pages build is checked, an errored build is rebuilt once, and the email is held with an alert rather than sending dead links. A push still going after 35 min is cut and retried once; a publish that fails on the network is retried every 10 min for up to 2 h (`publish.retry_minutes`; a standalone `./np publish` for a correction, takes or a queue job retries for up to 30 min, `publish.standalone_retry_minutes`), and a connection lost before the live check is waited out, not taken for a failed build. Production pages count views and audio plays with GoatCounter, and the podcast feed's enclosures go through OP3 to count downloads (below). | `site.py`, `publish.py`, `episodes.py` |
+| email | The edition to subscribers through an Apps Script mailer, only once the site is live. Links to the reader's own edition carry `?utm_source=email` (share links stay plain). A send gets up to 10 min to answer and is never retried blind (the script may have sent); read calls are retried once. | `mailer.py` |
 | hub status | The project's status file and page on the public project hub. | `hub.py` |
-| afterwards | Source labels in the mailbox, reader feedback collected and triaged, a quality scorecard, a private backup. | `mailsource.py`, `feedback.py`, `quality.py`, `publish.py` |
+| afterwards | Source labels in the mailbox, reader feedback collected, tidied (copies and the owner's own takes set aside) and triaged, the day's pronunciation research, a quality scorecard, on Saturdays the weekly report's numbers if the critic sent none, a private backup. | `mailsource.py`, `feedback.py`, `pronauto.py`, `quality.py`, `weekly.py`, `publish.py` |
 
 A run records every stage's status, counts and timings (`runlog.py`). A short report goes in `logs/last-report.md`.
 
@@ -90,7 +90,10 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   tomorrow's deep dive is written and checked in the afternoon and saved to Drive as a draft with "Steven's take"
   and "Notes for the editor" sections. The morning run reads the Doc back: the take goes in; notes make the writer
   revise the draft (checked again, the take kept); then it is voiced and shipped with the edition. Before writing,
-  the latest emailed "B: <brief>" for tomorrow becomes the topic's brief (its angle; `apply_brief_reply`).
+  the latest emailed "B: <brief>" for tomorrow becomes the topic's brief (its angle; `apply_brief_reply`). The
+  15:30 draft email also carries the owner's private editor's note after the draft (`editor_note.py`, 12-15: Up
+  next after tomorrow, today's suggestions, watchlist mentions, the queue page); `email.editor_note: true` brings
+  back the separate note after the morning email, `false` turns it off.
 - **The schedule** (`schedule_page.py`): the day's timetable as a table, built from config: what is produced, when,
   where it goes, and the window for Steven's feedback on each piece and how it is picked up (dashboard /schedule,
   `./np schedule`).
@@ -116,6 +119,13 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   module runs the checks before sending (`audit.presend`) and before a deep dive is recorded
   (`audit.check_sections`); `./np audit deepdive DAY` is a dry run on a recorded dive. Details:
   [Fact checking](FACT-CHECKING.md) 4d and 4e.
+- **Fidelity gate and headline check** (`fidelity.py`, `headcheck.py`; quality push 12-15): the last checks before
+  the audio and the send. The gate cuts a quotation or a figure no source carries (the save step uses its quote
+  check too) and logs each cut in `data/audit/DAY-fidelity.json`; the headline check asks the local model whether a
+  Must read's headline or summary line states what its own Evidence check calls overstated, or what its body
+  contradicts, rewrites the line (deterministically where it can), checks it again and logs to
+  `data/audit/DAY-headcheck.json`. Neither blocks the send. The scorecard shows what each left. Details:
+  [Fact checking](FACT-CHECKING.md) 4g and 4h.
 - **The top of the edition** (`textutil.legacy_top`): with `briefing.top_format: merged` one 5-bullet "Today in 30
   seconds" with the diligence question replaces the day in brief and Top of mind; every reader of the markdown sees
   it in the classic shape through one function.
@@ -135,6 +145,13 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   the advance deep dive, the overnight analysis, the nightly rehearsal and the morning check (`./np service status` lists them all).
 - **Local ports** (`localport.py`): the shared localhost agreement: dashboard ports 8770-8779 (default 8775), one copy at a time via `~/.config/news-pipeline/server.json` and `/whoami`, the `~/.config/local-ports.tsv` registry, `./np dash --status`.
 - **Craft** (`craft.py`): pace, paragraphs, long sentences, repeated phrases and filler, measured for our editions and the benchmark newsletters; the daily craft checks and the Quality page table.
+- **Written** (`written.py`, 12-15): the written edition's deterministic last pass. Sentences over 35 words are split
+  at a safe clause boundary before tighten's model pass; links are linted (empty link text, unlinked citations,
+  the same link or link text twice in one bullet); and the 1,500-word cap (`analysis.max_words`) is held on the text
+  that is saved: In brief, then Worth knowing (lowest ranked first, never one the top section cites), then Money and
+  Open questions down to one each only when that reaches the cap. Must read and the top section are never trimmed;
+  what was left out is logged and leaves the item order and story records. Scorecard: long sentences line by line
+  and link problems (`quality.py`).
 - **Tighten** (`tighten.py`): splits long sentences and varies over-used phrases after writing; every rewrite is checked by code to keep numbers, citations, quotations and names.
 - **Sonic** (`sonic.py`): the audio branding (sound logo, stings, close), synthesised locally; the style is chosen on the dashboard.
 - **Intros** (`intros.py`): "Who they are" lines: an intro the first time a company is named, a short reminder when it returns after two weeks, built on earlier lines kept in data/state/companies.json.
@@ -143,6 +160,13 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
 - **Headless last try** (`headless.py`): a page the plain fetch couldn't read (a bot check, a page that needs JavaScript) is opened once in the Mac's Chrome, headless, with a throwaway profile, only where robots.txt allows, public hosts only, capped per run.
 - **Network outages** (`netcheck.py`): before the fetch the run resolves two known hosts (`network.check_hosts`). With no DNS the 05:00 run waits, re-checking every 10 min, until `network.wait_until` (07:30), then writes the edition from the archive (`limited` on the run record) and the owner gets a notification and an action-needed email; overnight runs and the 08:00 check skip the fetch instead. More than half the web sources failing with network errors mid-fetch is an outage: the run waits 10 min and retries the failed sources once. A failed DNS lookup is a `DNSError` in `netguard.py`, no longer a blocked URL. None of this reaches subscriber-facing text.
 - **Source health** (`sourcehealth.py`): every known source (feeds, pages, X, Bluesky, email newsletters, Slack, and sites our deep dives keep citing but can't open; outage runs left out) with a status (failing, known but not ingested, quiet, ingesting), an error category and a priority, at the top of the dashboard's Sources page. A newsletter marked `backup: true` counts as ingesting while its web feed is; `every_days` gives a newsletter its own cadence for "quiet" (docs/NEWSLETTERS.md).
+- **Source yield** (`yieldreport.py`, ingestion plan part 3): per source over the last 30 days, what it gave the published editions (fetched, kept by the filter, considered, stories in Must read / Worth knowing / In brief, Money and reading, leads, deep-dive citations, days used, fetch failures on non-outage runs) and a proposed monitor tier (core, watch, quiet, broken). Read-only; it proposes and Steven decides. `./np sources yield [DAYS]` (docs/plans/ingestion-part3-yield.md).
+- **Reader analytics** (`site.py`, `weekly.py`; 12-14): production pages load GoatCounter (`analytics.goatcounter.code`;
+  free, no cookies; never on previews), which counts page views and audio plays as events. Links from the email,
+  the Slack post and the podcast carry `?utm_source=email|slack|podcast`, so visits are told apart by where they came
+  from. Podcast apps download from the feed, not the site, so the feed's enclosures go through OP3 (op3.dev, free and
+  open; `podcast.downloads: op3`, production only), which counts the download and redirects to the MP3; the listen
+  check fetches the MP3 directly. The weekly report reads GoatCounter with a read-only token (`GOATCOUNTER_TOKEN`).
 - **Campaigns** (`campaigns.py`): invite lists and their outcome (signed up, subscribed, abandoned, replies) for the dashboard's Campaigns page.
 - **Secrets** (`vault.py`): macOS Keychain first, then `.env` (gitignored, mode 600).
 
@@ -151,7 +175,7 @@ Smaller pieces:
 | Area | Modules |
 |---|---|
 | Sources | `sources.py` (resolve and verify feeds for tracked people), `suggest.py` (source suggestions), `xsource.py` (X accounts and the members of named X lists through RSS: public mirrors or a local RSS generator, never the paid API; `./np x probe`), `xdigest.py` (a weekly X digest by web search for accounts no mirror reaches), `linkedin.py` (the owner's own posts from LinkedIn's export), `record.py` (the owner's public record) |
-| Owner touchpoints | `editor_note.py` (the owner's private evening note), `notrelevant.py` (the owner's "not relevant, and why" marks on watchlist mentions and deep-dive suggestions: hides or dismisses them, and feeds the news gate, the suggestion prompt and the weekly critic email), `alerts.py` (an action-needed email when an edition can't go out), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
+| Owner touchpoints | `editor_note.py` (the owner's private editor's note, folded into the 15:30 deep-dive draft email), `notrelevant.py` (the owner's "not relevant, and why" marks on watchlist mentions and deep-dive suggestions: hides or dismisses them, and feeds the news gate, the suggestion prompt and the weekly critic email), `alerts.py` (an action-needed email when an edition can't go out), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
 | Quality | `review.py` (the weekly review, from local files only), `critic.py` (the Saturday email: the weekly critic's scores against ten benchmark shows, charts, suggestions; owner only), `weekly.py` (the same email's numbers: emails sent, subscribers, reader replies, star ratings, Slack reactions, site visits, the quality scorecard, failing sources, dashboard links; sent alone when the critic has no result), `trends.py` (running line charts on the dashboard's Quality page: every show's rubric score by week, and our daily edition metrics) |
 | Settings and time | `owner.py` (who runs this instance), `settings.py` (edit single config values without disturbing comments), `schedule.py` (when scheduled jobs actually run), `clock.py` (the zone they run in: `schedule.timezone`, Eastern wherever the Mac is; it also turns those times into the Mac's own clock for the wake schedule and the stay-awake window) |
 | Public surfaces | `version.py` (the running version), `docs.py` (these pages on the site), `scrub.py` (scrubbing shared by the public code export and the docs; local addresses become plain words on public pages) |
@@ -204,6 +228,12 @@ options; the owner picks what to build that week (`critic.py`). Method, rubric, 
 ## Data and storage
 - **Archive:** append-only files under `data/` (items, analyses, stories, runs). Nothing deletes or rewrites history.
 - **Editions:** `briefings/<day>.md`, the audio and the deep dives. The site is rebuilt from these each publish.
+- **Checks and measurements:** `data/audit/<day>-*.json` (pre-send, deep dive, fidelity, headline check, decisions),
+  `data/quality/<day>.json` (the scorecard), `data/critic/` (the weekly critic), `data/positions/ledger.jsonl` (the
+  house-view calls), `data/pronunciation/decisions.jsonl`, `data/state/morning.jsonl` (the 08:00 check's verdicts).
+- **Owner marks:** `data/feedback/not-relevant.jsonl` (watchlist mentions and suggestions marked not relevant),
+  `data/watchlist/gated.jsonl` (headlines the news gate dropped) and `data/watchlist/about.json` (each company's
+  one-line description from its own site, cached 30 days).
 - **Editorial inputs:** the perspective, source lists, newsletter rules, watchlist, source profiles and
   pronunciations. They're hand-edited or edited from the dashboard.
 - **People:** subscribers live in a Google Sheet behind the mailer. Feedback is stored with a hashed sender id and a
@@ -400,7 +430,7 @@ _Generated from each module's own description at build time._
 | `dive.py` | Deep dive on one story |
 | `docs.py` | Public documentation on the site |
 | `drivedocs.py` | The day's edition and deep dive as Google Docs in Drive (Steven, 2026-10-26). |
-| `editor_note.py` | Steven's private evening note |
+| `editor_note.py` | Steven's private editor's note |
 | `editorial.py` | Briefing v2 |
 | `env.py` | Production or staging. |
 | `episodes.py` | Which days are published |
@@ -409,6 +439,9 @@ _Generated from each module's own description at build time._
 | `factsearch.py` | Look for a figure before the fact check cuts it (Steven, 2026-10-18 |
 | `feedback.py` | Reader feedback |
 | `fetch.py` | Fetch new items from every verified source. |
+| `fetchbudget.py` | Wall clocks for the fetch stage (quality push item 2; the 12-08 hang). |
+| `fidelity.py` | The fidelity gate (quality push 12-15, item 4) |
+| `headcheck.py` | Headline and summary match the verdict (quality push 12-15, item 5; weekly critic of 12-12, suggestion 3). |
 | `headless.py` | A local headless browser as the last try for a page the plain fetch couldn't read (Steven, 2026-11-04). |
 | `health.py` | The system status board (Steven, 2026-11-11 |
 | `home.py` | The dashboard's home screen (Steven, 2026-11-01 |
@@ -450,6 +483,7 @@ _Generated from each module's own description at build time._
 | `runner.py` | Run queue |
 | `schedule.py` | When the scheduled jobs actually run |
 | `schedule_page.py` | The day's schedule as a table (Steven, 2026-10-29) |
+| `scriptcraft.py` | Spoken-script craft, by code (quality push 2026-12-15, items 7 and 8; critic 2026-12-12 #7, #8). |
 | `scrub.py` | Scrubbing shared by the public code export and the public docs |
 | `selection.py` | Claude chooses the day's stories (selection review, 2026-11-13). |
 | `service.py` | Background services on macOS (launchd user agents) + health of what the pipeline depends on. |
@@ -476,8 +510,10 @@ _Generated from each module's own description at build time._
 | `watchgate.py` | The watchlist news gate (Steven, 12-14) |
 | `watchlist.py` | Company watchlist |
 | `weekly.py` | The weekly numbers for the Saturday email (Steven, 12-14 |
+| `written.py` | The written edition's last deterministic pass (quality push 12-15, items 11 and 12) |
 | `xdigest.py` | Weekly X digest by Claude web search, for the accounts in x.yaml no mirror can reach. |
 | `xsource.py` | X / Twitter accounts via Nitter-style mirrors (public RSS), never via X's paid API. |
+| `yieldreport.py` | Source yield report (ingestion plan part 3, Steven 12-15) |
 
 ## Running your own instance
 See the README: copy `owner.example.yaml` and `source_profiles.example.yaml`, write your own `config.yaml`,

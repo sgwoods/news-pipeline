@@ -19,7 +19,7 @@ Every step runs in the morning run, before the email and the audio.
 | Archive | `pipeline/archive.py` | Every fetched item is stored append-only with its text, so later checks search what the source actually said. |
 | Reader | `pipeline/reader.py`, stage `verify` | An item under 600 characters (headline, teaser, social post with a link) gets its linked article fetched through the network guard. If it's unreadable, the verdict is "Unverified". A post with no link is judged as a post. |
 | Source weighting | `pipeline/profiles.py`, `source_profiles.yaml`, docs/SOURCE-PROFILES.md | Sources are weighed by how they know things. A Must read needs a primary source, a report or a first-hand test. Company posts count as self-reported. |
-| Citations | `pipeline/links.py` | Links point at the real article, not an aggregator or tracker. |
+| Citations | `pipeline/links.py`, `pipeline/written.py` | Links point at the real article, not an aggregator or tracker. On the saved text (12-15), empty link text, unlinked entries in a Sources line and the same link or link text twice in one bullet are fixed or dropped; an In brief bullet left with no link is dropped. |
 
 ## 2. Judge: how strong is each claim
 | Step | Where | What it does |
@@ -33,10 +33,10 @@ Every step runs in the morning run, before the email and the audio.
 |---|---|---|
 | Figure trace | `pipeline/factcheck.py`, write stage | Every figure in the edition is looked up in the text of its sources (raw items, plus articles the reader read). Dates, years and chapter numbers are ignored. Differences and ratios of source figures count as traced. |
 | Search before cut | `pipeline/factsearch.py` | An untraced figure is looked for in the story's own linked articles, then on the web (Bing's public RSS search: free, no account, top 3 results). A page counts only if the figure sits within ~600 characters of the name nearest to it in the sentence. If it's found on the web, the sentence stays, with a link to the outlet. At most 8 figures per edition. Requests are logged to `logs/news-search.jsonl`. Switch it off with `factcheck.search: false`. |
-| Cut or flag | `factcheck.check` | If a figure is still untraced, the sentence is cut in factual sections (day in brief, Top of mind, What happened, Worth knowing, In brief, Recommended reading). In headlines and analysis (Evidence check, Our read, views, Open questions) it's flagged in the run log only. |
+| Cut or flag | `factcheck.check` | If a figure is still untraced, the sentence is cut in factual sections (day in brief, Top of mind, What happened, Worth knowing, In brief, Recommended reading). A "who they are" intro (italics) is one unit, so cutting it never takes the news sentence after it, and "Rep." or "U.S." doesn't end a sentence. In headlines and analysis (Evidence check, Our read, views, Open questions) it's flagged at this stage; the fidelity gate (4g) then trims a headline's or bold lead's untraced figure. A Sources line (outlets' own titles) isn't checked. |
 | Number check | `pipeline/numbers.py` | A stated difference that doesn't add up is corrected. Changes and near-twin figures are flagged. |
-| Quotes | `stages.verify_quotes` | Words in quotation marks must appear word for word in the source material. If they don't, the quotation marks come off and the words stay as a paraphrase. |
-| Speech | `pipeline/speech.py` | Prices, rates, ranges and model sizes are spoken correctly ("two dollars for input and ten for output"). Model and chip names are said the way people say them (GPT-4o "four-oh", GB300 "G B three hundred"), and a comma after a number is kept as a pause, not read as a thousands separator (v0.2.56). Acronyms of 3-4 letters that start with A are spelled out with "Ay" (AMD "Ay M D") so the voice doesn't read the A as the article; "AI" is left alone (v0.2.61). |
+| Quotes | `fidelity.verify_quotes` (at save, and again in 4g) | Words in quotation marks (double, or single quotes that open after a space) must appear word for word in the source material: the fetched items and the articles the reader read (until 12-15 only the items' teasers, so all six December "quotes not found" were real quotes). If they don't: in a factual part, when the sentence gives them as someone's words ("says", "told", "wrote"...), that sentence, or just its clause before or after a semicolon, is cut; otherwise (headlines, analysis, one- or two-word terms, a phrase nobody is said to have spoken) the quotation marks come off and the words stay as a paraphrase. |
+| Speech | `pipeline/speech.py` | Prices, rates, ranges and model sizes are spoken correctly ("two dollars for input and ten for output"). Model and chip names are said the way people say them (GPT-4o "four-oh", GB300 "G B three hundred"), and a comma after a number is kept as a pause, not read as a thousands separator (v0.2.56). Acronyms of 3-4 letters that start with A are spelled out with "Ay" (AMD "Ay M D") so the voice doesn't read the A as the article; "AI" is left alone (v0.2.61). Since 12-15: "10^25" is "ten to the twenty-fifth", "8-GW" "eight-gigawatt", WER becomes "word error rate", VLA "V L A", 4D "four D" and R&D "R and D", "USD" after dollars is dropped, and typed takes get sentence capitals and lose a trailing "...". |
 | Pronunciation review | `pipeline/pronreview.py` | Weekly, in the Saturday critic email (top ten), and on demand with `./np pronounce review [DAYS]`. Offline, from the week's files: names the listen check didn't hear as written (`listen.recent_names`), the odd tokens `speech.lint` logged before voicing, prefix compounds written solid that the voice's G2P (misaki) reads with a reduced prefix ("pretraining" said "prih-training"; the hyphenated form gets "pree-training"; Whisper hears both the same, so the listen check can't catch it), and words misaki has no entry for (the voice falls back to espeak's guess). Each candidate comes with an example and, where one can be derived, a proposed `pronunciations.yaml` entry checked to change what the voice says. Entries are applied by hand. |
 | Pronunciation auto and research | `pipeline/pronauto.py` | Daily. Before voicing (edition and deep dive): prefix compounds misaki reads with a reduced prefix are added to `pronunciations.yaml` (hyphenated, verified by misaki), and the same voicing uses them. Unknown words that split into two known words (hyphenated form fully known, same consonants as espeak's guess, more than a stress change) are only proposals for research, since misaki can't tell a wrong espeak guess from a right one. After the email: up to 8 remaining unknown names and split proposals a day are researched by Claude with web search; an answer is added only with a source page that loads (`# source: <url>, <date>`), "fine" is recorded, and unsourced words become numbered questions in the Saturday critic email. Decisions in `data/pronunciation/decisions.jsonl`; nothing is researched twice. `./np pronounce auto [DAY] [--dry]`. |
 
@@ -140,6 +140,45 @@ A keep the rewrite, B go back to the original. A line to look at: A keep as writ
 doesn't answer gets the recommendation. The choices are applied to the edition and the deep dive before
 publishing, and the podcast is re-recorded if what it says changed. Saved in `data/audit/DAY-decisions.json`.
 
+## 4g. The fidelity gate (since 12-15)
+The scorecard reported "Quotes not found in sources" and "Figures in no source" while editions went out (critic
+12-12). Most of those had in fact been handled (figures cut at the write stage, quote marks removed), but two kinds
+did ship: a bold lead kept a figure whose sentence the trace had cut (12-12 "Salesforce in talks to acquire Noma
+Security for $1.6B–$1.7B.", the outlet said "up to $1.7 billion"), and a check that ran before a later rewrite
+couldn't see what the rewrite added. So after the pre-send check (4d) and the deep-dive alignment (4b), and before
+the audio, the takes email and the send, `pipeline/fidelity.gate` checks the finished draft once more:
+
+- every quotation against the stories' sources and the pages the line links to (rules as in section 3);
+- every figure with `factcheck.check(leads=True)`: as in section 3, plus a headline or bold lead loses a figure that
+  no source, no search and not its own link's URL (the outlet's headline) carries ("Nord Quantique raises $34M
+  Series A extension" -> "Nord Quantique raises a Series A extension"). A figure the write stage found on the web
+  is found again on the page its sentence now links to.
+
+Each cut and paraphrase is logged in `data/audit/DAY-fidelity.json` and the run log. Analysis lines are still only
+flagged (their figures may be computed). Nothing here blocks the send. `analysis.fidelity_gate: false` turns it off.
+
+## 4h. Headlines that match their own evidence (since 12-15)
+12-12 ran "Horizon Surgical Systems' Polaris robot achieves 5-micron precision in cataract surgery" over an Evidence
+check of "Overstated. The precision and outcome claims are the CEO's own and were not measured in the study"; 12-11
+ran "Anthropic raises its AI R&D and misalignment risk ratings" over "Misalignment risk stays rated 'low'". The body
+was right both times, and the line readers see first wasn't. `pipeline/headcheck.py` puts each Must read to the
+local model (`llm.local`), with its headline, its line in Today in 30 seconds, What happened, Evidence check and Our
+read. The model only extracts; the code decides:
+
+- the headline fails when the model splits it into statements, marks one as contradicted, and the sentence it quotes
+  for that is really in What happened; or when the Evidence check says Overstated or Unsupported, the model says the
+  headline states that disputed claim as fact, and the headline hedges nothing ("says", "claims", "reportedly",
+  "may"...);
+- the summary line fails the same two ways.
+
+A failing headline is first rewritten deterministically when its verdict allows and its form fits ("<Company>'s
+<product> <verb>s" -> "<Company> says its <product> <verb>s"), else by one local-model rewrite; either is checked
+again and kept only if it passes, adds no figure or name the story doesn't have, and keeps every hedge the old line
+had. A failing summary line gets one rewrite under the same rules. What still fails is logged for Steven. If the
+local model is down, the edition goes out unchecked and the record says so. Saved in `data/audit/DAY-headcheck.json`.
+`analysis.headline_check: false` turns it off; `analysis.headline_check_think` (default true) lets the model reason
+first, which it needs to split "A and B" headlines (about 1-2 minutes a story).
+
 ## 5. Privacy gate: the one check that blocks
 `links.py`, `mailer.privacy_gate`, `publish.scan_site`, `stages.scrub_private`: private names, the owner's
 addresses, board-seat notes and tracker links never leave. Credentials in links (a paid feed's per-reader token, a
@@ -155,7 +194,7 @@ the gate, the send is blocked.
   errors are retried first. If they don't, the previous site is restored and the email waits. If today's page is
   not served after the wait, the GitHub Pages build is checked and an errored build rebuilt once; a page still
   missing holds the email and sends an alert (v0.2.60).
-- **Measuring.** The scorecard (`./np quality`) reports "Figures in no source" (target 0). The weekly review
+- **Measuring.** The scorecard (`./np quality`) reports what the gates left in the sent edition: "Quotes not found in sources", "Figures in no source" and "Headlines and summaries against their own evidence check" (target 0 each); what they cut is kept beside them (quotes_cut, figures_cut, headlines_fixed). The weekly review
   (`pipeline/review.py`) reads a week of editions side by side and catches what a single day can't, such as two
   days disagreeing about the same fact.
 
@@ -176,7 +215,8 @@ cut, and the summary and "Why today" lines checked as in section 4.
 - Only "not disclosed" claims are compared across days. Other contradictions between days (different figures for
   the same thing) are left to the weekly review.
 - The figure and consistency checks match names, not meaning; the pre-send check (4d) reads meaning, but only up
-  to 24 sentences, and Evidence check / Our read / Open questions are analysis and aren't rewritten.
+  to 24 sentences, and Evidence check / Our read / Open questions are analysis and aren't rewritten. The headline
+  check (4h) covers Must read headlines and their summary lines only, not Worth knowing leads.
 - A claim is only as good as its source: a report that misreads a release passes against that report. The search
   in 4d prefers the primary source, which catches this when the release is findable; otherwise it is caught only
   by the accuracy audit or a reader.

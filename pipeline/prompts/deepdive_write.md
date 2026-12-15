@@ -18,7 +18,7 @@ Evidence rules (these override style):
 - Never name or quote any private person; published authors and public figures in the sources are fine. Never mention Steven, his board seats, conflicts of interest or companies he follows; that context is private and only means reading those stories more critically.
 
 Shape (one passage per section, in this order; each ends so the next can follow):
-1. "why_today": what happened and why this is the moment (about {{w_why}} words).
+1. "why_today": what happened and why this is the moment (about {{w_why}} words). Open on the newest event in WHY TODAY, from the past seven days, and say when it happened ("On Tuesday", "This week"); events from earlier months come after it, as background, never as the first sentence. If WHY TODAY says EVERGREEN, the first sentence says plainly that this is an explainer rather than this week's news.
 2. "plainly": the idea or result explained plainly, with one concrete analogy or worked example (about {{w_plain}} words).
 3. "evidence": what is established and how we know, then what is claimed but not shown (about {{w_evidence}} words).
 4. "readings": how the AGI-forward, AI-realist, market or policy readings differ on the same facts, only where the facts allow (about {{w_readings}} words).

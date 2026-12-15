@@ -58,6 +58,23 @@ def num_words(s: str) -> str:
     return int_words(int(s)) if s.isdigit() else s
 
 
+_ORD = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth",
+        "twelve": "twelfth"}
+
+
+def ordinal_words(n: int) -> str:
+    """25 -> 'twenty-fifth', 3 -> 'third', 20 -> 'twentieth', -6 -> 'minus sixth' (for powers: 'ten to the ...')."""
+    w = int_words(n)
+    head, sep, last = w.rpartition("-") if "-" in w.split()[-1] else w.rpartition(" ")
+    if last in _ORD:
+        last = _ORD[last]
+    elif last.endswith("y"):
+        last = last[:-1] + "ieth"
+    else:
+        last += "th"
+    return head + sep + last
+
+
 def year_words(y: int) -> str:
     if 2000 <= y <= 2009:
         return int_words(y)
@@ -161,12 +178,15 @@ def expand(text: str) -> str:
     # token pricing "$2/$10 per million tokens": input, then output
     t = re.sub(r"([$€£]" + NUM + r"(?:\s?[kKmMbB])?)\s?/\s?([$€£]" + NUM + r"(?:\s?[kKmMbB])?)(?=\s+(?:per|a|/)\s*(?:1M|M|million|1,000,000|thousand|1K|K)?\s*(?:input\s+|output\s+)?tokens)",
                lambda m: f"{m.group(1)} for input and {m.group(2)} for output", t)
+    t = gaps(t)
     t = _MONEY.sub(_money, t)
     t = _PCT.sub(lambda m: (num_words(m.group(1)) + " to " + num_words(m.group(2)) if m.group(2)
                             else num_words(m.group(1))) + " percent", t)
     t = _MULT.sub(lambda m: num_words(m.group(1)) + " times", t)
     t = _UNIT.sub(lambda m: num_words(m.group(1)) + " " + (UNITS[m.group(2)].rstrip("s") if _adjectival(m.string[m.end():])
                                                              else UNITS[m.group(2)]), t)
+    t = re.sub(r"\bGW\b(?=-)", "gigawatt", t)          # a bare GW left after the figures ("GW-scale")
+    t = re.sub(r"\bGW\b", "gigawatts", t)
     t = _SCALED.sub(lambda m: num_words(m.group(1)) + " " + SUFFIX[m.group(2)], t)
     t = _VERSION.sub(lambda m: m.group(1) + " " + " point ".join(int_words(int(x)) for x in m.group(2).split("."))
                      + (" " + m.group(3) if m.group(3) else ""), t)
@@ -175,7 +195,60 @@ def expand(text: str) -> str:
     t = _RANGE.sub(lambda m: num_words(m.group(1)) + " to " + num_words(m.group(2)), t)
     t = _PLAIN.sub(lambda m: num_words(m.group(1)), t)
     t = re.sub(r"(dollars?|euros?|pounds?|cents?|percent)\s?/\s?", r"\1 and ", t)
+    t = drop_usd(t)
     t = re.sub(r"[ \t]{2,}", " ", t)
+    return t
+
+
+# 12-15 (critic 12-12 #6): tokens the voice read raw. Letters said one by one, with spaces (hyphens were misread).
+SPELL = {"VLA": "V L A", "VAM": "V A M", "VLM": "V L M"}
+EXPAND = {"WER": "word error rate"}
+
+
+def gaps(t: str) -> str:
+    """The normaliser gaps the 12-12 critic heard, before the figures are expanded: powers ('10^25 FLOP' -> 'ten to
+    the twenty-fifth FLOP'), unit compounds ('8-GW Monarch campus' -> 'eight-gigawatt'), 4D, R&D, WER, VLA and
+    'USD' after an amount already in dollars."""
+    t = re.sub(r"(?<![\w.])(" + NUM + r")\s?\^\s?(-?\d+)\b",
+               lambda m: f"{num_words(m.group(1))} to the {ordinal_words(int(m.group(2)))}", t)
+    t = re.sub(r"(?<![\w.])(" + NUM + r")-(" + "|".join(sorted(UNITS, key=len, reverse=True)) + r")\b",
+               lambda m: f"{num_words(m.group(1))}-{UNITS[m.group(2)].rstrip('s')}", t)
+    t = re.sub(r"(?<![\w.])([1-9])D\b", lambda m: f"{ONES[int(m.group(1))]} D", t)          # 4D, 3D
+    t = re.sub(r"(?<![\w&])([A-Z])&([A-Z])(?![\w&])", r"\1 and \2", t)                     # R&D, M&A, Q&A
+    t = re.sub(r"(?<=\w)-versus-(?=\w)", " versus ", t)                                 # "VAM-versus-VLA framing"
+    for k, v in EXPAND.items():
+        t = re.sub(rf"\b{k}(s?)\b", lambda m, v=v: v + m.group(1), t)
+    for k, v in SPELL.items():
+        t = re.sub(rf"\b{k}(s?)\b", lambda m, v=v: v + m.group(1), t)
+    return t
+
+
+def drop_usd(t: str) -> str:
+    """'two hundred fifty million dollars USD' -> '... dollars' (the currency said twice)."""
+    return re.sub(r"\b(dollars?)\s+(?:USD|US dollars?)\b", r"\1", t)
+
+
+_ELLIPSIS = re.compile(r"\s*(?:\.{3,}|…+)\s*")
+
+
+def tidy(text: str) -> str:
+    """Typed text (Steven's takes, 12-10: read in lowercase with a trailing '...') made ready for the voice: an
+    ellipsis becomes a comma, or a full stop at the end or before a capital; a lowercase word right after a sentence
+    end gets its capital ('iPhone', 'eBay' and anything else with a capital inside is left alone); a lone 'i' is
+    'I'. The start of the text is left as it is (a take always follows its spoken lead-in, "Here's Steven's take.").
+    Line breaks are kept (they are paragraph pauses)."""
+    def ell(m):
+        after = m.string[m.end():m.end() + 1]
+        if not after or after == "\n":
+            return "."
+        return ". " if after.isupper() else ", "
+    t = _ELLIPSIS.sub(ell, text)
+    t = re.sub(r"(?<![\w'’.-])i(?=(?:['’](?:m|d|ll|ve))?\b(?![.'’-]))", "I", t)
+    def cap(m):
+        if re.search(r"(?:\b[A-Za-z]\.){2,}$", m.string[:m.start()]):     # "a U.S. model" is mid-sentence
+            return m.group(0)
+        return m.group(1) + m.group(2)[0].upper() + m.group(2)[1:]
+    t = re.sub(r"(?<=[.!?])(\s+)([a-z][a-z'’]*)(?=[\s,;:.!?]|$)", cap, t)
     return t
 
 
@@ -248,7 +321,7 @@ def spoken(text: str, table: dict) -> str:
     """Pronounce first (so names like 'GPT-6.1 Sol' can have entries), then spell acronyms that start with A, then
     expand figures. A name glued to its version number is split first, so the table's entry for the name applies and
     the number is read as a number."""
-    return expand(spell_a_acronyms(pronounce(_GLUED.sub(r"\1 \2", text), table)[0], table))
+    return tidy(expand(spell_a_acronyms(pronounce(_GLUED.sub(r"\1 \2", text), table)[0], table)))
 
 
 _ODD = re.compile(r"\b(?:[A-Za-z]+\d+[A-Za-z\d.]*|[A-Z]{4,}|[a-z]+[A-Z][A-Za-z]+)\b")

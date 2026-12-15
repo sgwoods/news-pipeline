@@ -33,7 +33,9 @@ DOCS = [("ARCHITECTURE.md", "architecture", "Architecture", "How the pipeline is
         ("FACT-CHECKING.md", "fact-checking", "Fact checking", "What is checked before anything goes out."),
         ("SOURCE-PROFILES.md", "source-profiles", "Source profiles", "Weighing evidence by the kind of source."),
         ("DEEP-DIVES.md", "deep-dives", "Deep dives", "The second segment: how topics are chosen and made."),
-        ("CRITIC.md", "critic", "The critic", "How the briefing is rated against the top shows, every week.")]
+        ("CRITIC.md", "critic", "The critic", "How the briefing is rated against the top shows, every week."),
+        ("QUALITY.md", "quality", "Quality", "How quality is measured: the checks before sending, the scorecard, comparisons."),
+        ("VOICE.md", "voice", "Voice and viewpoint", "How sources are weighed, how views are taken, and the tone rules.")]
 MARK = re.compile(r"^<!-- GENERATED: (\w+) -->\s*$", re.M)
 
 
@@ -144,16 +146,17 @@ def build(root: Path, cfg: dict, out: Path, page) -> int:
     from .owner import get as owner
     from .version import full
     o = owner(root)
+    slack = export.slack_names(export._config(root))      # 12-15: the team's channel names and ids, as in the export
     d = out / "docs"
     (d / "img").mkdir(parents=True, exist_ok=True)
     for svg in (root / "docs" / "img").glob("*.svg"):
-        (d / "img" / svg.name).write_text(export.scrub(svg.read_text("utf-8"), o), "utf-8")
+        (d / "img" / svg.name).write_text(export.slack_scrub(export.scrub(svg.read_text("utf-8"), o), slack), "utf-8")
     items, n = [], 0
     for fname, slug, title, blurb in DOCS:
         src = root / "docs" / fname
         if not src.is_file():
             continue
-        text = expand(export.scrub(src.read_text("utf-8"), o), root, cfg)
+        text = export.slack_scrub(expand(export.scrub(src.read_text("utf-8"), o), root, cfg), slack)
         meta = (f'<p class="small muted">Running v{htmllib.escape(full(root))} · this page last changed '
                 f'{last_changed(root, f"docs/{fname}")} · <a href="index.html">All docs</a></p>')
         (d / f"{slug}.html").write_text(page(f"AI Briefing · {title}", meta + f'<div class="doc">{render_md(text)}</div>',

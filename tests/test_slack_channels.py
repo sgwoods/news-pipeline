@@ -1,4 +1,4 @@
-"""Steven 2026-10-31: links posted in #discuss-generative-ai are ingested; only the linked content becomes the item,
+"""Steven 2026-10-31: links posted in #channel-c are ingested; only the linked content becomes the item,
 the message is a private cue (no mentions, no links), the poster is never stored, and each pull is logged with its time."""
 import json
 import logging
@@ -10,7 +10,7 @@ from unittest import mock
 from pipeline import slacksource
 
 CFG = {"slack": {"enabled": True, "lookback_hours": 48,
-                 "channels": [{"channel": "discuss-generative-ai", "channel_id": "C123"}]}}
+                 "channels": [{"channel": "channel-c", "channel_id": "C123"}]}}
 
 
 class Resp:
@@ -52,12 +52,12 @@ class Channels(unittest.TestCase):
         self.assertNotIn("https://", it["source_note"])
         self.assertTrue(it["pulled_at"])
         log = [json.loads(x) for x in (root / slacksource.PULLS).read_text().splitlines()]
-        self.assertEqual(log[0]["channel"], "discuss-generative-ai")
+        self.assertEqual(log[0]["channel"], "channel-c")
         self.assertEqual(log[0]["links"][0]["url"], "https://example.com/a")
         self.assertTrue(log[0]["pulled_at"])
 
     def test_no_channel_id_means_nothing_is_read(self):
-        cfg = {"slack": {"channels": [{"channel": "discuss-generative-ai"}]}}
+        cfg = {"slack": {"channels": [{"channel": "channel-c"}]}}
         self.assertEqual(slacksource.fetch_channels(Path(tempfile.mkdtemp()), cfg, "r", logging.getLogger("t")),
                          {"items": [], "sources": []})
 

@@ -3,21 +3,23 @@
 ## What runs where
 | Piece | How it runs | Managed by |
 |---|---|---|
-| Daily run (fetch → briefing → fact check → deep dive → audio → publish → email) | launchd agent `com.sgwoods.news-pipeline`, at `schedule.times` (05:00, retries 06:30, 07:30) | `./np service … daily` |
+| Daily run (fetch → briefing → fact check → deep dive → audio → publish → email) | launchd agent `com.sgwoods.news-pipeline`, at `schedule.times` (05:00, retries 06:30, 07:30; with takes on, also 09:30, 10:30 and 12:00 to send a held edition, `schedule.after_takes`) | `./np service … daily` |
 | Evening preflight (is the release approval current? notifies if not; the reminder comes again at 23:00) | launchd agent `com.sgwoods.news-pipeline.preflight`, at `schedule.preflight` (21:00, 23:00) | `./np service … preflight` |
 | Overnight analysis (fetch and judge new items, no edition; the last slot also checks the deep-dive draft) | launchd agent `com.sgwoods.news-pipeline.overnight`, at `schedule.overnight` (23:30, 01:30, 03:30); keeps the Mac awake until 05:45 | `./np service … overnight` |
 | Nightly rehearsal (dev code rebuilds the latest edition and is compared; a pass lets the next ship of that code skip its soak) | launchd agent `com.sgwoods.news-pipeline.rehearsal` queues a `rehearse` job at `schedule.rehearsal` (00:30) | `./np service … rehearsal` |
-| Morning check (08:00, while the edition is held for takes: light fetch, Claude decides, rebuild with the cutoff extended 20 min if news broke) | launchd agent `com.sgwoods.news-pipeline.morning`, at `schedule.morning` (its own agent: the daily agent is still holding the edition at 08:00); `morning:` in config.yaml (`enabled: false` turns it off) | `./np service install morning` once (Queue page: service-install, kind morning); `./np morning`; log `data/state/morning.jsonl` |
+| Morning check (08:00: first the missing-edition watchdog — no edition, or a stuck or dead run, means an alert and a rebuild from the archived items; then, while the edition is held for takes: light fetch, Claude decides, rebuild with the cutoff extended 20 min if news broke) | launchd agent `com.sgwoods.news-pipeline.morning`, at `schedule.morning` (its own agent: the daily agent is still holding the edition at 08:00); `morning:` in config.yaml (`enabled: false` turns it off) | `./np service install morning` once (Queue page: service-install, kind morning); `./np morning`; log `data/state/morning.jsonl` |
 | Dashboard (http://127.0.0.1:8775, ports 8770–8779; README "Local ports") | launchd agent `com.sgwoods.news-pipeline.dashboard`, always on, restarts on crash | `./np service … dashboard` |
-| Advance deep dive (tomorrow's draft into Drive) | launchd agent `com.sgwoods.news-pipeline.advance`, at `schedule.advance` (15:30) | `./np service … advance` |
+| Advance deep dive (tomorrow's draft into Drive, and one email: the draft with the editor's note after it; the note goes alone when no draft email goes out) | launchd agent `com.sgwoods.news-pipeline.advance`, at `schedule.advance` (15:30); `email.editor_note`: `draft` (default), `true` = the old separate note after the morning email, `false` = none | `./np service … advance`; `./np note preview` (HTML in logs/note-preview.html), `./np note send`; log line "Draft email sent to the owner" in logs/cmd-advance-*.txt |
 | Run queue (jobs Claude queues; approvals) + Drive takes sync every 20 min | launchd agent `com.sgwoods.news-pipeline.runner`, every minute | `./np runner status` |
 | Phone notifications and one-tap approvals | ntfy.sh, private topics in the Keychain (`NP_NTFY_TOPIC`, `NP_NTFY_REPLY`) | `./np ntfy test`; `ntfy-setup` job |
-| Morning post in #cto-ai-newsletter | Slack bot "AI Briefing", token in the Keychain (`SLACK_BOT_TOKEN`) | `./np slack-post …`; `slack-setup` job |
+| Morning post in the newsletter channel | Slack bot "AI Briefing", token in the Keychain (`SLACK_BOT_TOKEN`) | `./np slack-post …`; `slack-setup` job |
 | Jev shadow filter | TypeSafe API, key in the Keychain (`TYPESAFE_API_KEY`), 400k tokens/day cap | `./np jev report`; `jev-setup` job |
 | Local model | Ollama, `brew services start ollama` | `./np service restart ollama` |
 | Critical pass, clustering, editorial | Claude Code (`claude -p`) on your subscription | — |
 | Public site + podcast feed (+ hub status files under /hub/, docs/HUB.md) | GitHub Pages, repo `publish.repo` (public, single commit) | `./np publish` |
-| Subscriber email + your evening note | Apps Script "AI Briefing mailer" in briefing@example.com (docs/security/MIGRATION-stevenwoods-ai.md) | `./np email …`, `./np note …` |
+| Site and podcast counts | GoatCounter (`analytics.goatcounter.code`; read-only token `GOATCOUNTER_TOKEN` in the Keychain for the weekly report) and OP3 for feed downloads (`podcast.downloads: op3`); both free, production only | dashboard Readers page; Saturday weekly report |
+| Weekly report (Saturday) | with the critic's email; if the critic saves no result, the daily run sends the numbers alone after the edition's email (`weekly_report:`) | `./np critic preview` |
+| Subscriber email + your editor's note (15:30 draft email) | Apps Script "AI Briefing mailer" in briefing@example.com (docs/security/MIGRATION-stevenwoods-ai.md) | `./np email …`, `./np note …` |
 | Private backup of this repo (code + full archive) | GitHub, repo `archive.remote_repo` (private) | `./np backup` |
 
 How readers are doing is on the dashboard's **Readers** page (http://127.0.0.1:8775/readers, first in the menus,
@@ -30,13 +32,13 @@ Travelling: set `schedule.timezone: America/Toronto` in config.yaml and the sche
 
 ## Commands
 ```
-./np service install            # write + load both launchd agents for THIS checkout
+./np service install            # write + load every launchd agent for THIS checkout (or name one: morning, advance, ...)
 ./np service status             # services, Ollama, Claude Code
 ./np service restart dashboard  # after code changes to the dashboard
-./np service run daily          # run the scheduled job now, same environment as 06:30
+./np service run daily          # run the scheduled job now, same environment as the scheduled run
 ./np service pause daily        # stop the schedule (keeps the plist); resume daily to restart
 ./np service restart ollama
-./np service remove             # unload + delete both agents
+./np service remove             # unload + delete every agent (or name one)
 ```
 Tuning and exploring (same as the dashboard Tuning / Threads / Questions pages):
 ```
@@ -64,6 +66,10 @@ Quality and checks:
 ./np review weekly                weekly review against the house rules and benchmarks (The AI Daily Brief, The Batch)
 ./np factcheck [DAY]              fact-check dry run (docs/FACT-CHECKING.md)
 ./np verify                       re-verify every source; failures are listed, never silently dropped
+./np sources yield [DAYS]         per source over DAYS (30): what reached the published editions, fetch failures
+                                  outside outages, and a proposed tier (core / watch / quiet / broken); read-only,
+                                  --md FILE writes Markdown. Steven decides any change to the source files.
+./np critic preview [DATE]        the Saturday email: critic scores and the week's numbers (docs/QUALITY.md)
 ```
 Email timing: after publishing, the run waits until GitHub Pages serves today's page (and deep dive) before emailing,
 checking every 10 seconds for up to `publish.wait_live_seconds` (300). When that runs out the Pages build is looked up
@@ -72,9 +78,32 @@ running gets one more round. If the page is still not live the email is **held**
 retry (06:30, 07:30) publishes again. Before 11-09 the email went anyway, and on 11-09 it carried links to a page
 whose Pages build had failed; the site served the previous day for nine hours.
 
+Publish retries: in the daily run a publish that fails on the network is retried every `publish.retry_every_minutes`
+(10) for up to `publish.retry_minutes` (120). A standalone `./np publish` (a correction, takes, a queue job) retries
+the same way for up to `publish.standalone_retry_minutes` (30); on 12-10 one HTTP 408 had made it give up.
+
+Fetch clocks (12-08: the 05:00 run hung 13 hours on a Gmail read): every network read has a timeout
+(`fetch.timeout_seconds`, 20), each web source a wall clock with bodies included (`fetch.source_seconds`, 180) and
+the whole stage a budget (`fetch.budget_minutes`, 20). Sources not started when the budget is spent are skipped and
+listed on the run record (`budget.skipped`, not counted as failing), and the run goes on. Gmail's socket is cut at
+the deadline (a lost connection keeps what was read), and Gmail, Bluesky, Slack and X are abandoned if still busy
+30 s past the budget, so none of them can fail the run.
+
+Network outages (`network:` in config.yaml, `pipeline/netcheck.py`): with no DNS the 05:00 run re-checks every 10 min
+until `network.wait_until` (07:30), then builds the edition from the archive and tells only the owner; overnight
+runs and the 08:00 check skip the fetch. More than half the web sources failing with network errors mid-fetch is an
+outage: the run waits 10 min and retries the failed ones once. Outage runs are left out of source health.
+
 When something needs you: an "Action needed: AI Briefing …" email (to email.test_to) says what happened and which
 commands to run: a pending approval (evening check or morning), a failed release-gate check, a run with no briefing,
-a failed publish or email. One email per issue per day; the Mac notification still shows too. The Mac being off or asleep all
+a failed publish or email. One email per issue per day; the Mac notification still shows too.
+
+A run that hangs or dies before writing the edition is caught at 08:00 by the morning check's own watchdog
+(`pipeline/morning.py`; `morning.watchdog`, `morning.stuck_minutes`): an "Action needed: today's edition was not built
+by 08:00" email, the stuck run stopped and closed in data/runs.jsonl, and the edition rebuilt from the archive with no
+fetch (the daily flow from the archived items: takes, publish, email); its verdict goes to data/state/morning.jsonl.
+Only a run.py process is stopped; one that can't be stopped is only reported. The fetch itself can no longer hang for
+long (fetch clocks above). The Mac being off or asleep all
 morning is caught from outside: the "AI Briefing watchdog" (a Claude scheduled task in the cloud, daily 08:24
 Toronto) checks the public site for today's edition (hub/data/projects/ai-briefing.json and today's page) and, if it
 is missing, emails you@example.com with what to do. It only reads the public site; it changes nothing.
@@ -101,8 +130,9 @@ is optional for the same reason; the podcast feed doesn't need it.
 1. MacBook: `./np backup` (push everything), then `./np service remove`.
 2. iMac: the one-time setup above (clone from the private backup repo).
 3. iMac: secrets are in the MacBook's Keychain, not in git: `./np secrets set NAME` for each one `./np secrets status`
-   lists (Gmail app password for stevenwoods.ai, EMAIL_SCRIPT_KEY, Slack token). Good moment to rotate the email key:
-   `./np email key new`, then paste it as the SECRET script property.
+   lists (GMAIL_APP_PASSWORD for the briefing account, EMAIL_SCRIPT_KEY, GOATCOUNTER_TOKEN); the others come from their
+   setup jobs (slack-setup, jev-setup, ntfy-setup, phone-setup; docs/SETUP.md step 8). Good moment to rotate the
+   email key: `./np email key new`, then paste it as the SECRET script property.
 4. iMac: `./np release-check` then approve, `./np service install`, then `./np service run daily` to test.
 Only one machine should have the services installed, or both will publish and email.
 

@@ -27,8 +27,8 @@ Dark mode (the reader's setting) swaps the pale surface for deep-teal surfaces (
   day's Slack card is the page's link-preview image.
 - **Email** (`pipeline/mailer.py`): `C = brand.email_palette()` (mail apps take inline styles only), the taglines.
 - **Slack cards** (`pipeline/card.py`): colours, taglines and the author image.
-- **Slack channel banner** (`brand/slack-channel-banner.png`): pinned in #cto-ai-newsletter; the monthly promo in
-  #cto-musings carries it.
+- **Slack channel banner** (`brand/slack-channel-banner.png`): pinned in the newsletter channel; the monthly promo in
+  the links channel carries it.
 - **Slack app icon** (`brand/author-icon-512.png`): uploaded by hand in the Slack app's settings when it changes.
 - **Podcast covers** (`assets/podcast-cover.png`, `assets/deepdive-cover.png`): `brand.render_cover()`; the feeds
   publish them under versioned names so podcast apps refetch.
