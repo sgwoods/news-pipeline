@@ -421,6 +421,35 @@ def apply_day(root: Path, cfg: dict, day: str, log=print) -> dict:
     return st
 
 
+def late_new(root: Path, cfg: dict, day: str, now: dt.datetime | None = None, replies: list | None = None) -> bool:
+    """A take (email reply or site box) for DAY that arrived after the send and is not yet on the site, while it is
+    before takes.late_until (Steven, 12-15: send at ~06:30; a later take updates the site, not the email)."""
+    until = str((cfg.get("takes") or {}).get("late_until", "12:00"))
+    now = now or dt.datetime.now()
+    h, m = (int(x) for x in until.split(":"))
+    if now.time() > dt.time(h, m):
+        return False
+    if replies is None:
+        replies = []
+        for f in (lambda: fetch_replies(root, cfg, day, lambda *a: None), lambda: fetch_site(cfg, day)):
+            try:
+                replies += f()
+            except Exception:  # noqa: BLE001 - a failed read is not a new take
+                pass
+    st = state(root, day)
+    seen = {p.get("slot"): p.get("original", p.get("text"))
+            for p in (st.get("published") or []) + (st.get("held") or []) + (st.get("unknown") or [])}
+    if st.get("skip"):
+        return False
+    for r in sorted(replies, key=lambda r: str(r.get("received", ""))):
+        for k, v in (r.get("takes") or {}).items():
+            if k in dict(DD_SLOTS):
+                continue
+            if seen.get(k) != v[:tcfg(cfg)["max_chars"]]:
+                return True
+    return False
+
+
 def send_email(root: Path, cfg: dict, day: str, log=print, drive: str = "") -> str:
     st = state(root, day)
     if st.get("emailed_at"):
@@ -683,7 +712,7 @@ def collect(root: Path, cfg: dict, day: str, replies: list | None = None, log=pr
     for k, text in sorted(merged.items()):
         s = by_slot.get(k)
         if not s:
-            unknown.append({"slot": k, "text": text[:200]})
+            unknown.append({"slot": k, "text": text[:200], "original": text[:t["max_chars"]]})
             continue
         text = text[:t["max_chars"]]
         original, edits = text, []
@@ -695,7 +724,7 @@ def collect(root: Path, cfg: dict, day: str, replies: list | None = None, log=pr
                 text, edits = copyedit(text, llm_edit)
         why = problems(text, cfg)
         if why:
-            held.append({"slot": k, "title": s["title"], "text": text, "why": why, "from": origin[k]})
+            held.append({"slot": k, "title": s["title"], "text": text, "why": why, "from": origin[k], "original": original})
             continue
         cur = notes.load(root, day).get("notes", {}).get(s["key"], {})
         if cur.get("text") != text:

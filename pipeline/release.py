@@ -41,7 +41,7 @@ SECRET_PATTERNS = [
     (r"sk-ant-[A-Za-z0-9_-]{20,}", "Anthropic key"),
     (r"gh[pousr]_[A-Za-z0-9]{30,}", "GitHub token"),
     (r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----", "private key"),
-    (r"(?m)^\s*(?:GMAIL_APP_PASSWORD|SLACK_USER_TOKEN|EMAIL_SCRIPT_KEY|ANTHROPIC_API_KEY|GOATCOUNTER_TOKEN)\s*=\s*[^\s#<]{8,}", "secret assignment"),
+    (r"(?m)^\s*(?:GMAIL_APP_PASSWORD|SLACK_USER_TOKEN|EMAIL_SCRIPT_KEY|ANTHROPIC_API_KEY|GOATCOUNTER_TOKEN|BLUESKY_APP_PASSWORD)\s*=\s*[^\s#<]{8,}", "secret assignment"),
     (r"AIza[0-9A-Za-z_-]{35}", "Google API key"),
 ]
 
@@ -182,6 +182,12 @@ def check_invariants(root: Path = ROOT) -> tuple:
         bad.append("publish.push does not scan the site")
     if "PRIVATE" not in src["pipeline/publish.py"].split("def backup_push", 1)[-1]:
         bad.append("backup push does not check the repo is private")
+    # 4b email attachments (pipeline/mailassets.py) stay private: never exported, refused by the site scan
+    if "private_hashes(" not in src["pipeline/publish.py"].split("def scan_site", 1)[-1].split("\ndef ", 1)[0]:
+        bad.append("the site scan does not refuse private email attachments")
+    if (root / "pipeline/export.py").exists() and '"data/*"' not in _read(root / "pipeline/export.py"):
+        # (12-17) export.py is private and absent from the public copy, which therefore cannot export anything
+        bad.append("the code export may include data/ (email attachments)")
     # 5 dashboard
     if 'host="127.0.0.1"' not in src["dashboard/app.py"] or "def localhost_only" not in src["dashboard/app.py"]:
         bad.append("dashboard is not localhost-only")

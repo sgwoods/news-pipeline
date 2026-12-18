@@ -38,4 +38,4 @@ audio:
   host_name: Michael
   deepdive_voice: af_bella   # changeable on the Tuning page; samples at /voices
   deepdive_host: Bella
-  speed: 1.0
+  speed: 1.08                # about 150 words a minute (12-15)

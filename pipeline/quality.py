@@ -48,6 +48,7 @@ TARGETS = [
      lambda v: v is None or v <= 10),
     ("link_problems", "Empty, unlinked or duplicate links", "0", lambda v: v in (None, 0)),
     ("stock_phrases", "Stock phrases repeated from the last 7 scripts (scriptcraft.py)", "0", lambda v: v in (None, 0)),
+    ("chart_of_day", "Chart of the day: sourced and linked", "ok", lambda v: v in (None, "ok")),
 ]
 
 
@@ -101,6 +102,19 @@ def _fidelity(root: Path, day: str, last: dict) -> dict:
     if hc and (hc.get("checked") or not hc.get("unchecked")):
         out.update({"headline_verdict": len(hc.get("held") or []), "headlines_fixed": len(hc.get("fixed") or [])})
     return out
+
+
+def _chart_of_day(md: str):
+    """Days with a chart of the day (pipeline/chartday.py): "ok" when it has a public image with alt text, a credit
+    with a link and a related story in the edition, else what it lacks. None on days without one."""
+    try:
+        from .chartday import problems
+        p = problems(md)
+    except Exception:  # noqa: BLE001
+        return None
+    if p is None:
+        return None
+    return "ok" if not p else "; ".join(p)
 
 
 def _number_issues(md: str):
@@ -178,6 +192,7 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
         "number_issues": _number_issues(md),
         **_fidelity(root, day, last),
         **_written(md),
+        "chart_of_day": _chart_of_day(md),
     }
     from .scriptcraft import stock_repeats
     v["stock_phrases"], v["stock_phrase_list"] = stock_repeats(bdir, day)

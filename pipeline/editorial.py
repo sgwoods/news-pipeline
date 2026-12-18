@@ -377,8 +377,20 @@ def editorial_prompt(tmpl: str, lines: list, cfg: dict, earlier: list, views: li
             .replace("{{tone}}", e["tone"]).replace("{{top_rule}}", top_rule)
             .replace("{{questions_rule}}", q_rule).replace("{{continues_rule}}", c_rule)
             .replace("{{house_views_rule}}", HOUSE_RULE if views else "")
-            .replace("{{house_views}}", houseviews.prompt_block(views or []))
+            .replace("{{house_views}}", houseviews.prompt_block(views or []) + _reference_block(cfg))
             .replace("{{stories}}", "\n".join(lines)).replace("{{earlier}}", earlier_block))
+
+
+def _reference_block(cfg) -> str:
+    """The year's reference reports (pipeline/reference.py; Steven, 12-15), unless editorial.reference is false."""
+    if not ((cfg or {}).get("editorial") or {}).get("reference", True):
+        return ""
+    try:
+        from pathlib import Path
+        from . import reference
+        return reference.prompt_block(Path(__file__).resolve().parent.parent)
+    except Exception:  # noqa: BLE001 - background only: never stops the edition
+        return ""
 
 
 def run_editorial(llm, sel: dict, system: str, log, cfg: dict | None = None, earlier: list | None = None,

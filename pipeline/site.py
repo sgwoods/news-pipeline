@@ -111,7 +111,7 @@ footer .tagl{display:block;color:var(--teal);font-weight:600;margin-bottom:4px}
 .panel{padding:20px 18px;border-radius:20px}main{padding:18px 16px 30px;border-radius:20px;margin:12px 10px 0}
 .bio{flex-direction:column}.lead{font-size:17px}.mast .in{padding:14px 16px 10px}.mast a.home{display:none}
 .bar{gap:6px}.bar button,.bar .button{padding:7px 11px;font-size:13px}.baracts{gap:6px}}
-.doc img{max-width:100%;height:auto;margin:12px 0}.doc table{border-collapse:collapse;width:100%;font-size:14px;margin:10px 0}.doc td,.doc th{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}.doc pre{overflow:auto;padding:10px;background:var(--pale)}.doc code{font-size:.92em}
+#brief img{display:block;max-width:100%;height:auto;margin:12px 0;border-radius:10px;background:#fff}.doc img{max-width:100%;height:auto;margin:12px 0}.doc table{border-collapse:collapse;width:100%;font-size:14px;margin:10px 0}.doc td,.doc th{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}.doc pre{overflow:auto;padding:10px;background:var(--pale)}.doc code{font-size:.92em}
 '''
 
 
@@ -170,6 +170,8 @@ def _md_to_html(text: str) -> str:
     import markdown
     out = markdown.markdown(text.replace("&", "&amp;").replace("<", "&lt;"), extensions=["tables"])
     out = re.sub(r'href="(?!https?://|#)[^"]*"', 'href="#"', out)
+    out = re.sub(r'<img (?![^>]*src="https://)[^>]*>', "", out)      # images only from a public https URL
+    out = out.replace("<img ", '<img loading="lazy" referrerpolicy="no-referrer" ')   # chart of the day (chartday.py)
     return out.replace("<a href=\"http", "<a rel=\"noopener\" target=\"_blank\" href=\"http")
 
 
@@ -961,6 +963,11 @@ def _show_notes(md: str) -> str:
             keep.append("## Must read\n\n" + "\n".join(f"- [{h}]({u}) ({w})" for h, w, u in heads))
         elif sec.startswith(("## Top of mind", "## Today in 30 seconds")) or sec.startswith("# "):
             keep.append(sec.strip())
+        elif sec.startswith("## Chart of the day"):          # the chart is linked, never read out (chartday.py)
+            from .chartday import parse
+            c = parse(sec)
+            if c and c["src"] and c["link"]:
+                keep.append("## Chart of the day\n\n" + f"- [The chart]({c['src']}) · Chart: [{c['source']}]({c['link']})")
     return _md_to_html("\n\n".join(keep))
 
 

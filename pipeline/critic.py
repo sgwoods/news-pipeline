@@ -44,6 +44,127 @@ def overall(scores: dict) -> float:
     return round(sum(scores.get(k, 0) * w for k, _, w in DIMS) / 10, 1)
 
 
+# Two pillars (docs/CRITIC.md "Trend reporting", Steven 12-15): Timeliness & cadence is reliability (the machines),
+# the other nine are show quality (the editorial and generation work). Reporting only: the rubric, weights and
+# scores are unchanged. Each pillar is 0-100 with its characteristics' weights rescaled within the pillar, so
+# overall = 0.1 * reliability + 0.9 * quality.
+PILLARS = {"reliability": ("timeliness",), "quality": tuple(k for k, _, _ in DIMS if k != "timeliness")}
+PILLAR_LABELS = [("reliability", "Reliability (timeliness & cadence)"), ("quality", "Show quality (the other nine)"),
+                 ("overall", "Combined (overall)")]
+TREND_WEEKS = 4
+# Steven, 12-15: "newsletter quality too - related but not identical": each product apart, beside the pillars
+PRODUCT_LABELS = [("newsletter", "Newsletter (written edition)", "written_overall"),
+                  ("podcast", "Podcast (audio)", "podcast_overall")]
+
+
+def _pillar(scores: dict, keys: tuple) -> float | None:
+    """Weighted mean of KEYS on a 0-100 scale. A characteristic missing from SCORES is left out (its weight with it)
+    rather than counted as 0; None when none of them is there."""
+    w = {k: wt for k, _, wt in DIMS if k in keys and isinstance(scores.get(k), (int, float))}
+    if not w:
+        return None
+    return round(sum(scores[k] * wt for k, wt in w.items()) / sum(w.values()) * 10, 1)
+
+
+def pillars(record: dict) -> dict:
+    """-> {"reliability", "quality", "overall"} (0-100) for one critic record (data/critic/<date>.json), computed
+    from ours.scores, so it works on records saved before the split too. "overall" is the record's own blended
+    score (ours.overall), recomputed only when missing."""
+    ours = record.get("ours") or {}
+    scores = ours.get("scores") or {}
+    out = {p: _pillar(scores, keys) for p, keys in PILLARS.items()}
+    out["overall"] = ours["overall"] if isinstance(ours.get("overall"), (int, float)) else \
+        (overall(scores) if scores else None)
+    return out
+
+
+def _trend(records: list, date: str | None = None, weeks: int = TREND_WEEKS) -> dict:
+    """The trailing trend at DATE (default: the latest record): the plain mean of each pillar and the overall over
+    the records dated within the last WEEKS weeks, DATE included (DATE-7*WEEKS < d <= DATE). A missing week (no
+    critic run, e.g. 2026-11-28) is skipped, not counted as 0, so the mean is over the weeks available; "weeks" lists
+    the dates used. Spec ambiguity ("a trailing 4-week average or slope"): the simplest reading, a calendar-window
+    average, not a slope and not the last 4 records."""
+    records = sorted((r for r in records if r.get("date")), key=lambda r: r["date"])
+    if date is None:
+        date = records[-1]["date"] if records else None
+    if not date:
+        return {"reliability": None, "quality": None, "overall": None, "weeks": []}
+    end = dt.date.fromisoformat(date)
+    start = end - dt.timedelta(days=7 * weeks)
+    used = [r for r in records if start < dt.date.fromisoformat(r["date"]) <= end]
+    vals = [pillars(r) for r in used]
+    out = {}
+    for p, _ in PILLAR_LABELS:
+        xs = [v[p] for v in vals if v[p] is not None]
+        out[p] = round(sum(xs) / len(xs), 1) if xs else None
+    out["weeks"] = [r["date"] for r in used]
+    return out
+
+
+def products(record: dict) -> dict:
+    """-> {"newsletter", "podcast"}: the record's own written and podcast scores (None when not stored)."""
+    ours = record.get("ours") or {}
+    return {k: ours[src] if isinstance(ours.get(src), (int, float)) else None for k, _, src in PRODUCT_LABELS}
+
+
+def product_trend(records: list, date: str | None = None, weeks: int = TREND_WEEKS) -> dict:
+    """The same calendar-window mean as _trend, for the newsletter and the podcast."""
+    records = sorted((r for r in records if r.get("date")), key=lambda r: r["date"])
+    date = date or (records[-1]["date"] if records else None)
+    if not date:
+        return {k: None for k, _, _ in PRODUCT_LABELS}
+    end = dt.date.fromisoformat(date)
+    used = [products(r) for r in records if end - dt.timedelta(days=7 * weeks) < dt.date.fromisoformat(r["date"]) <= end]
+    out = {}
+    for k, _, _ in PRODUCT_LABELS:
+        xs = [u[k] for u in used if u[k] is not None]
+        out[k] = round(sum(xs) / len(xs), 1) if xs else None
+    return out
+
+
+def trend(root: Path, weeks: int = TREND_WEEKS, date: str | None = None) -> dict:
+    """-> {"reliability", "quality", "overall", "weeks": [dates used]}: the trailing WEEKS-week average at DATE
+    (default the latest critic record), read from data/critic/*.json. For the hub page and the dashboard."""
+    return _trend(history(root), date, weeks)
+
+
+def chart_pillars(week: dict, records: list) -> tuple:
+    """-> (html, text lines): This week / 4-week trend for Reliability, Show quality and Combined."""
+    now, tr = pillars(week), _trend(records, week["date"])
+    f = lambda v: "–" if v is None else f"{v:.1f}"                       # noqa: E731
+    td = f'style="font-size:13px;padding:4px 10px;text-align:right;color:{C["text"]}"'
+    head = "".join(f'<td style="font-size:11px;color:{C["muted"]};text-align:right;padding:0 10px">{h}</td>'
+                   for h in ("This week", f"{TREND_WEEKS}-week trend", "vs trend"))
+    rows, text = [], []
+    for p, label in PILLAR_LABELS:
+        a, b = now[p], tr[p]
+        d = None if a is None or b is None else round(a - b, 1)
+        col = C["muted"] if not d else (C["best"] if d > 0 else C["low"])
+        rows.append(f'<tr><td style="font-size:13px;padding:4px 8px 4px 0;white-space:nowrap;color:{C["text"]}">'
+                    f'{_esc(label)}</td><td {td}><b>{f(a)}</b></td><td {td}>{f(b)}</td>'
+                    f'<td {td}><span style="color:{col}">{"–" if d is None else f"{d:+.1f}"}</span></td></tr>')
+        text.append(f"  {label}: {f(a)} this week, {f(b)} {TREND_WEEKS}-week trend")
+    pn, pt = products(week), product_trend(records, week["date"])   # each product apart (Steven, 12-15)
+    for k, label, _ in PRODUCT_LABELS:
+        a, b = pn[k], pt[k]
+        if a is None and b is None:
+            continue
+        d = None if a is None or b is None else round(a - b, 1)
+        col = C["muted"] if not d else (C["best"] if d > 0 else C["low"])
+        rows.append(f'<tr><td style="font-size:13px;padding:4px 8px 4px 0;white-space:nowrap;color:{C["text"]}">'
+                    f'{_esc(label)}</td><td {td}><b>{f(a)}</b></td><td {td}>{f(b)}</td>'
+                    f'<td {td}><span style="color:{col}">{"–" if d is None else f"{d:+.1f}"}</span></td></tr>')
+        text.append(f"  {label}: {f(a)} this week, {f(b)} {TREND_WEEKS}-week trend")
+    n = len(tr["weeks"])
+    note = (f'<p style="margin:8px 0 0;font-size:12px;color:{C["muted"]}">Out of 100. Reliability is Timeliness &amp; '
+            f'cadence alone (the machines); show quality is the other nine characteristics, weights rescaled; combined '
+            f'is the overall score; the newsletter and the podcast are also scored on their own. Trend: mean of the {n} critic week{"s" if n != 1 else ""} in the last '
+            f'{TREND_WEEKS} ({_esc(", ".join(x[5:] for x in tr["weeks"]))}); a missing week is skipped.</p>')
+    html = (f'<table role="presentation" cellpadding="0" cellspacing="0"><tr><td></td>{head}</tr>{"".join(rows)}'
+            f'</table>' + note)
+    return html, text
+
+
 def history(root: Path) -> list:
     out = []
     for p in sorted((root / DIR).glob("????-??-??.json")):
@@ -58,6 +179,11 @@ def save(root: Path, week: dict) -> Path:
     for s in week.get("shows", []):
         s["overall"] = overall(s["scores"])
     week["ours"]["overall"] = overall(week["ours"]["scores"])
+    # The pillar split and the trailing trend, saved on the record for `./np critic list` and the dashboard
+    # (docs/CRITIC.md "Trend reporting"). Past records are not rewritten: pillars()/trend() compute them on the fly.
+    week["ours"]["pillars"] = pillars(week)
+    others = [w for w in history(root) if w.get("date") != week["date"]]
+    week["ours"]["trend"] = _trend(others + [week], week["date"])
     p = root / DIR / f"{week['date']}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(week, indent=1, ensure_ascii=False) + "\n", "utf-8")
@@ -387,6 +513,7 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None, slack_c
     m, weekly = _metrics(root, cfg, week["date"], slack_call, lister)
     subject = (f"AI Briefing · Weekly critic and report · {d.strftime('%a %b')} {d.day}: {ours['overall']:.1f}/100, "
                f"#{rank} of {len(rank_rows)} · {weekly.headline(m)}")
+    pillars_html, pillars_text = chart_pillars(week, upto)
     cell = f'style="padding:20px 22px;background:{C["panel"]};border:1px solid {C["border"]};border-radius:14px"'
     H2 = f'style="margin:0 0 10px;font-size:17px;color:{C["text"]}"'
     P = f'style="margin:0 0 10px;font-size:14px;line-height:1.55;color:{C["text"]}"'
@@ -406,6 +533,7 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None, slack_c
                   for s in top) + "</ol>"
         + (f'<p {P}><b>Suggested first batch:</b> {_esc("; ".join(week.get("first_batch", [])))}</p>' if week.get("first_batch") else "")
         + "</td></tr>",
+        sp + f'<tr><td {cell}><h2 {H2}>Reliability and show quality</h2>{pillars_html}</td></tr>',
         sp + f'<tr><td {cell}><h2 {H2}>How we stack up, by characteristic</h2>{chart_by_dimension(week)}</td></tr>',
         *([sp + f'<tr><td {cell}><h2 {H2}>Craft: pace, paragraphs, focus, clarity, repetition</h2>{chart_craft(week)}</td></tr>']
           if chart_craft(week) else []),
@@ -444,6 +572,7 @@ def render(root: Path, date: str | None = None, cfg: dict | None = None, slack_c
     L = [subject, "", f"{ours['overall']:.1f}/100, #{rank} of {len(rank_rows)} ({delta}).", "", "TOP SUGGESTIONS"]
     L += [f"{i}. {s['title']}: {s.get('evidence', '')}" for i, s in enumerate(top, 1)]
     L += m_text[:m_text.index("SOURCES") - 1]
+    L += ["", f"RELIABILITY AND SHOW QUALITY (this week, {TREND_WEEKS}-week trend)"] + pillars_text
     L += ["", "BY CHARACTERISTIC (us / field avg)"]
     for k, label, w in DIMS:
         vals = [s["scores"].get(k, 0) for s in week["shows"]]

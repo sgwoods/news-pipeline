@@ -2,6 +2,9 @@
 
 config.yaml bluesky:
   lists: [https://bsky.app/profile/example.com/lists/LIST_ID]   # curated people; one tap to add someone
+  feeds:                          # custom feeds (feed generators), e.g. a community's blended ML feed
+    - {uri: at://DID/app.bsky.feed.generator/NAME, name: "...", max: 40}
+    - {uri: ..., name: "...", login: true}   # personalised: read as the owner (BLUESKY_APP_PASSWORD, read-only)
   own: example.com                # the owner's own posts: an interest signal, never a story's only source
   lookback_hours: 36
 
@@ -16,11 +19,12 @@ import re
 from .textutil import UTC, clean_url, iso, item_id, parse_date
 
 API = "https://public.api.bsky.app/xrpc"
+PDS = "https://bsky.social/xrpc"                 # a signed-in read goes through the owner's PDS (personalised feeds)
 LIST_URL_RE = re.compile(r"bsky\.app/profile/([^/]+)/lists/([a-z0-9]+)")
 
 
 def bcfg(cfg: dict) -> dict:
-    return {"lists": [], "own": "", "lookback_hours": 36, "max_posts": 100, "wire_handles": [], "handles": [],
+    return {"lists": [], "feeds": [], "own": "", "lookback_hours": 36, "max_posts": 100, "wire_handles": [], "handles": [],
             **(cfg.get("bluesky") or {})}
 
 
@@ -123,10 +127,20 @@ def _post_item(p: dict, src: dict, run_id: str, now: dt.datetime) -> dict | None
             "fetched_at": iso(now), "run_id": run_id}
 
 
-def _feed(client, endpoint: str, params: dict, since: dt.datetime, limit: int) -> list:
+def session(client, handle: str, password: str) -> str:
+    """An access token for the owner's account (app password: it can read and post, never change the account;
+    this module only reads). Never logged."""
+    r = client.post(f"{PDS}/com.atproto.server.createSession", json={"identifier": handle, "password": password})
+    r.raise_for_status()
+    return r.json()["accessJwt"]
+
+
+def _feed(client, endpoint: str, params: dict, since: dt.datetime, limit: int, base: str = API,
+          headers: dict | None = None) -> list:
     out, cursor = [], None
     while len(out) < limit:
-        r = client.get(f"{API}/{endpoint}", params={**params, "limit": 50, **({"cursor": cursor} if cursor else {})})
+        kw = {"headers": headers} if headers else {}        # only a signed-in read sends a header
+        r = client.get(f"{base}/{endpoint}", params={**params, "limit": 50, **({"cursor": cursor} if cursor else {})}, **kw)
         r.raise_for_status()
         d = r.json()
         feed = d.get("feed", [])
@@ -142,12 +156,27 @@ def _feed(client, endpoint: str, params: dict, since: dt.datetime, limit: int) -
 
 def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, root=None, budget=None) -> dict:
     """Posts from each configured list (+ Steven's own) inside the window → items + per-source stats.
-    budget (fetchbudget.Budget): lists and accounts not started once it is spent are skipped ("skipped")."""
+    budget (fetchbudget.Budget): lists and accounts not started once it is spent are skipped ("skipped").
+    source_decisions.yaml (pipeline/sourcedecisions.py): a list or account not due today is left out
+    ("cadence_skipped", not a failure; a weekly one reads back to its last fetch). A list member can only be paused
+    (by handle or name): the list is read daily, so their posts are dropped from it."""
     from pathlib import Path
+
+    from . import sourcedecisions
     root = Path(root) if root else Path(__file__).resolve().parent.parent
     b = bcfg(cfg)
     now = dt.datetime.now(UTC)
-    since = now - dt.timedelta(hours=lookback_hours or b["lookback_hours"])
+    hours = float(lookback_hours or b["lookback_hours"])
+    since = now - dt.timedelta(hours=hours)
+    plan = sourcedecisions.plan(root)
+    paused = [e for e in plan.entries if e["cadence"] == "paused" and e["channel"] in ("", "Bluesky")
+              and sourcedecisions.due(e, None, plan.today) is False]
+
+    def member_paused(it: dict) -> bool:
+        if sourcedecisions.find(paused, it.get("person", ""), "Bluesky", (), it.get("handle") or ()):
+            plan.skipped.append(f"{it.get('person') or it.get('handle')} (paused, list member)")
+            return True
+        return False
     own_client = client is None
     if own_client:
         import httpx
@@ -164,6 +193,8 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
         for url in b["lists"]:
             if over(url):
                 continue
+            if not plan.check("", "Bluesky", url, "", hours)[0]:
+                continue
             src = {"url": url, "tier": "list", "note": "From Steven's curated Bluesky list of realistic AI commentators.",
                    "wire_handles": {h.lower().lstrip("@") for h in b["wire_handles"]}}
             try:
@@ -172,6 +203,7 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
                 src["note"] = f"From Steven's Bluesky list \"{info['name']}\"" + (f": {info['description']}" if info.get("description") else ".")
                 posts = _feed(client, "app.bsky.feed.getListFeed", {"list": info["uri"]}, since, b["max_posts"])
                 got = [it for it in (_post_item(p, src, run_id, now) for p in posts) if it and it["published"] >= iso(since)]
+                got = [it for it in got if not member_paused(it)]
                 items += got
                 per.append({"person": f"Bluesky list: {info['name']}", "kind": "bluesky", "url": url, "status": "ok",
                             "new": len(got), "members": len(info["members"]), "posts": len(posts)})
@@ -179,6 +211,42 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
             except Exception as e:  # noqa: BLE001
                 per.append({"person": "Bluesky list", "kind": "bluesky", "url": url, "status": "error", "error": f"{type(e).__name__}: {e}"[:300]})
                 log.warning("  FAIL Bluesky list %s: %s", url, e)
+        # custom feeds (config bluesky.feeds, Steven 12-15): a community's ML feed, a paper digest of his network
+        token = None
+        for f in b.get("feeds") or []:
+            if not isinstance(f, dict) or not f.get("uri"):
+                continue
+            fname = f.get("name") or f["uri"].rsplit("/", 1)[-1]
+            if over(f"feed {fname}"):
+                continue
+            if not plan.check(f"Bluesky feed: {fname}", "Bluesky", f["uri"], "", hours)[0]:
+                continue
+            src = {"url": f["uri"], "tier": f.get("tier") or "list", "skip_replies": True,
+                   "note": f.get("note") or f"From the Bluesky feed \"{fname}\" (posts by people Steven may not follow).",
+                   "wire_handles": {h.lower().lstrip("@") for h in b["wire_handles"]}}
+            try:
+                base, headers = API, None
+                if f.get("login"):
+                    if token is None:
+                        from . import vault
+                        pw = vault.get("BLUESKY_APP_PASSWORD")
+                        if not pw or not b.get("own"):
+                            raise RuntimeError("needs BLUESKY_APP_PASSWORD (./np secrets set) and bluesky.own")
+                        token = session(client, b["own"], pw)
+                    base, headers = PDS, {"Authorization": f"Bearer {token}"}
+                posts = _feed(client, "app.bsky.feed.getFeed", {"feed": f["uri"]}, since, int(f.get("max") or 40),
+                              base, headers)
+                got = [it for it in (_post_item(p, src, run_id, now) for p in posts) if it and it["published"] >= iso(since)]
+                got = [it for it in got if not member_paused(it)]
+                items += got
+                per.append({"person": f"Bluesky feed: {fname}", "kind": "bluesky", "url": f["uri"], "status": "ok",
+                            "new": len(got), "posts": len(posts)})
+                log.info("  OK   Bluesky feed %s: %d posts, %d in window", fname, len(posts), len(got))
+            except Exception as e:  # noqa: BLE001
+                msg = f"{type(e).__name__}: {e}".replace(str(token or "\0"), "***")[:300]
+                per.append({"person": f"Bluesky feed: {fname}", "kind": "bluesky", "url": f["uri"], "status": "error",
+                            "error": msg})
+                log.warning("  FAIL Bluesky feed %s: %s", fname, msg)
         # individual accounts (config bluesky.handles): people not on a list, and unofficial X mirrors.
         # `x: handle` borrows the name, tier, flags and note of that account in x.yaml.
         xaccts = {}
@@ -195,6 +263,10 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
                 continue
             xa = xaccts.get(str(h.get("x") or "").lower().lstrip("@"))
             name = h.get("name") or (xa or {}).get("name") or h["handle"]
+            due, h_hours, _ = plan.check(name, "Bluesky", f"https://bsky.app/profile/{h['handle']}", h["handle"], hours)
+            if not due:
+                continue
+            h_since = now - dt.timedelta(hours=h_hours)
             note = h.get("note") or ""
             if xa:
                 note = (xa["why"] + " " + note).strip()
@@ -204,8 +276,8 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
                    "flags": (xa or {}).get("flags", []), "note": note, "skip_replies": True, "wire_handles": set(),
                    "person_prefix": ""}
             try:
-                posts = _feed(client, "app.bsky.feed.getAuthorFeed", {"actor": h["handle"], "filter": "posts_no_replies"}, since, b["max_posts"])
-                got = [it for it in (_post_item(p, src, run_id, now) for p in posts) if it and it["published"] >= iso(since)]
+                posts = _feed(client, "app.bsky.feed.getAuthorFeed", {"actor": h["handle"], "filter": "posts_no_replies"}, h_since, b["max_posts"])
+                got = [it for it in (_post_item(p, src, run_id, now) for p in posts) if it and it["published"] >= iso(h_since)]
                 got = sorted(got, key=lambda it: it["published"], reverse=True)[: int(h.get("max") or b["max_posts"])]
                 for it in got:
                     it["person"], it["author"] = name, name
@@ -235,4 +307,6 @@ def fetch(cfg: dict, run_id: str, log, lookback_hours: int | None = None, client
     finally:
         if own_client:
             client.close()
-    return {"items": items, "sources": per, "lists": members, "skipped": skipped}
+    if plan.skipped:
+        log.info("  Bluesky: %d not due today or paused (source_decisions.yaml)", len(plan.skipped))
+    return {"items": items, "sources": per, "lists": members, "skipped": skipped, "cadence_skipped": plan.skipped}

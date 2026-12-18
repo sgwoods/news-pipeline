@@ -86,6 +86,16 @@ def _sections(root: Path, cfg: dict, day: str, new_mentions: list | None, with_d
     else:
         nxt = _tomorrow(cfg, day, up, sec, item, L, H)
     _rest(day, sugg, today_dd, new_mentions, sec, item, L, H, notrelevant, watchlist)
+    if with_draft:                                     # tomorrow's chart-of-the-day candidate (chartday.py, 12-15)
+        try:
+            from .chartday import preview_line
+            cl = preview_line(root, cfg, day)
+        except Exception:  # noqa: BLE001 - a hint never stops the email
+            cl = ""
+        if cl:
+            sec("Chart of the day")
+            L.append(f"- {cl}")
+            H.append(f'<p style="margin:0 0 10px">{htmllib.escape(cl)}</p>')
     _footer(page, dash, L, H, "this email" if with_draft else "this note")
     return L, H, nxt
 

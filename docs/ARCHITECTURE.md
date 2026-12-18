@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.67-beta (2026-12-15)
+- **Release:** v0.2.69-beta (2026-12-18)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 105 in `pipeline/`
+- **Modules:** 113 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -64,7 +64,7 @@ _Generated at build time._
 | fact check | Figures traced to their source, searched before they are cut, flagged when unconfirmed; numbers cross-checked; quotes kept only if word for word. Then the pre-send check: every factual sentence of the top section, What happened and Worth knowing is checked against its sources, rewritten when a second model confirms the fix, or listed to the owner in the takes email. Last, before the audio, the fidelity gate cuts any quote or figure still in no source (headlines and bold leads lose the figure), and the headline check has the local model compare each Must read's headline and summary line with its own Evidence check and body, rewriting what asserts a disputed claim or what the body contradicts. | `factcheck.py`, `factsearch.py`, `numbers.py`, `audit.py`, `fidelity.py`, `headcheck.py` |
 | first lines | The day in brief, Top of mind, deep-dive summaries, "Why today" and Agenda lines checked against the checked body and the item's own source; "not disclosed" claims compared with the last 14 editions; after the deep dive is written, the briefing is aligned with it (no story twice, no contradictions). | `consistency.py` |
 | deep dive | A second segment on the day's focal topic, from a queue the owner curates; its "why today" hook must be dated within 7 days (`deepdive.hook_days`), otherwise it is written as an evergreen explainer and says so; its script is fact checked turn by turn before it is recorded. | `deepdive.py`, `audit.py` |
-| takes | A private email asks the owner for takes; the edition waits until the cutoff (09:15) or "done"; clean takes go into the site, email and audio. | `takes.py` |
+| takes | A private email asks the owner for takes; the edition waits until the cutoff (06:30) or "done"; a later take updates the site until noon; clean takes go into the site, email and audio. | `takes.py` |
 | morning check | First, at 08:00, the missing-edition watchdog (12-08: the 05:00 run hung 13 hours in its fetch and this check said "nothing to do"): if no run wrote today's edition, or the run that should is stuck (a stage running over `morning.stuck_minutes`, 60) or its process is gone, Steven gets an action-needed email and a notification, a stuck run is stopped (only a run.py process; one that can't be stopped is only reported) and closed in the run log, and the edition is rebuilt from the items already archived (the daily flow with no fetch: takes, publish, email). Off with `morning.watchdog: false`. Then, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. It has its own launchd agent: at 08:00 the daily agent is still holding the edition. | `morning.py` |
 | audio | The script becomes speech: a cold open that teases the lead story (a fact or a question written with the script, no verdict; else the lead story's sharpest line), spoken paragraphs split at about 90 words at the beats and voiced with a longer pause (`scriptcraft.py`; the deep dive uses the same splitter), stock phrases from the last 7 scripts passed to the script prompt to avoid and counted in the daily scorecard, pronunciations and a lint for words the voice may garble, acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. A script that kept no story section (or fewer than two after model errors) is not voiced (`audio.episode_floor`): the written edition still goes out, the podcast is held with an alert, and `remaster DAY` fills it in later. | `audio.py`, `speech.py`, `scriptcraft.py` |
 | release gate | Tests, a secret scan, privacy invariants, approval of security-sensitive changes. | `release.py` |
@@ -80,6 +80,9 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   via the API. Each stage picks its backend in config. Before the Claude stages the run probes `claude -p` and, if
   it doesn't answer, waits (`llm.claude_code.wait_minutes` 60, probing every `retry_every_minutes` 10); if it is
   still down the edition is written without Claude and Steven gets a notification and an action-needed email.
+- **Compute** (`compute.py`): every model call appends a line to `data/compute/llm-calls.jsonl` (stage, backend,
+  model, seconds, characters, tokens when reported). `./np compute` rolls it up per day and ISO week; days before
+  the log are estimated from `data/runs.jsonl` and the run logs, with pauses over ten minutes counted as idle.
 - **Editorial lens** (`perspective.py`): a hand-written perspective file (people, topics, scepticism) steers
   filtering and the editor's view. Code reads it and never rewrites it.
 - **Jev in the shadow** (`jev.py`): TypeSafe's structured-decision model is asked keep/drop for every item the
@@ -103,10 +106,54 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   like every outbound step; once a day; the Slack reader ignores bot posts. The channel is set by id in config. The
   deep dive is a reply in the post's thread; the same module posts a one-off "Earlier editions" message and a short
   promo for the channel on the first Monday of each month.
+- **Linked newsletter images** (`linkedimages.py`, Steven 12-15 "yes"): newsletters link their charts as remote
+  `<img>` rather than attach them. For each issue of a listed newsletter the reader keeps, every `<img>` is collected
+  with its src, alt, declared size and nearby context (figcaption, else the nearest heading or paragraph). Pixels,
+  spacers, tracker hosts and paths (open/track/pixel/beacon), logos, avatars, badges and social icons are dropped
+  before any fetch, and so is any URL whose query carries a recipient id (an email address, the owner's account, a
+  subscriber or token parameter). Tracking parameters are stripped (`textutil.clean_url`), then the rest are fetched
+  through `netguard.client` (redirects followed, each hop checked) with a byte cap per image (8 MB), at most 6 per
+  issue, 40 MB and 80 fetches per run, and the fetch stage's budget. Only PNG/JPEG/WebP/GIF by magic bytes above
+  mailassets' size floor are kept, via `mailassets.Store.save_parts` with `origin: "linked"` and `src_url`, deduped
+  by sha256 (and a known `src_url` is not fetched again). Forwards, shared material, unlisted senders and issues
+  marked not for redistribution are never fetched. Config: `email_sources.linked_images`.
+- **Article figures** (`reader.figures`, `reader.record_figures`): when the reader reads an article in full, its
+  `<figure>` images and `og:image` are recorded in `data/state/figures.jsonl` (URL, alt, caption; never fetched).
+- **Chart of the day** (`chartday.py`, Steven 12-15): after the edition is written (write stage, after the word
+  cap), candidates are linked newsletter images and article figures from the last 3 days. The Must read leads the
+  reader never fetched are read for figures here (at most 6 pages, guarded). Each public candidate is scored:
+  timeliness (today 2, yesterday 1.5, older 0.5), its link to a top story (its item is a Must read's source 4, a
+  Top-of-mind story's 3; its text shares the story's words 2 / 1.5), source weight (tier, `importance: high` in
+  source_decisions.yaml, a report or primary outlet in source_profiles) and chart-likeness (chart words, %, $; a
+  landscape aspect; width ≥ 500; minus 3 for photo or headshot words, minus 1 for an og:image). The best one at or
+  above `edition.chart_of_day.min_score` (6) becomes "## Chart of the day" after Must read: the image hotlinked
+  from its original https URL with alt text, "Chart: <source>, <link>", and "*What it shows:*" from its own
+  alt/caption/context (a number only when it is in that text or the story's sources) plus "Relates to Must read N".
+  Never from an attachment or inline image, a forward, shared or Slack material, text marked confidential or not
+  for redistribution, a personal or tracking URL, or text naming someone from the private network. The email
+  (`mailer.render`) shows it after Must read; the site renders it (`loading=lazy`, `referrerpolicy=no-referrer`,
+  https only); the podcast script may say "There's a chart on this in today's notes" after the related story and
+  never reads numbers off it (`audio.CHART_NOTE`); the show notes link the chart and its source. The scorecard
+  checks it ("Chart of the day: sourced and linked", `quality._chart_of_day`); the 15:30 draft email lists the top
+  candidate so far (`chartday.preview_line`). Record: `data/charts/of-day/<day>.json`.
 - **Drive copies and takes from the Docs** (`drivedocs.py`): the edition and deep dive are written to the Briefings
   folder as Google Docs. Steven's edits to their takes sections (alone or with Claude in the Doc) are read back
   every 20 minutes and applied like any other take, through the same privacy check; an edited deep-dive take
   re-records the deep dive.
+- **Email attachments and charts** (`mailassets.py`, Steven 12-15): every attachment and inline image of an email the
+  newsletter reader keeps (PDF, PNG/JPEG/GIF/WebP, pptx/docx/xlsx and older Office types, CSV) is saved to the private
+  store `data/assets/<day>/<item_id>/<n>-<safe name>`, once per content hash, with a line per asset and item in
+  `data/assets/index.jsonl` (asset_id, item_id, day, source, subject, filename, path, mime, bytes, sha256, kind,
+  inline, width/height, pages, text_chars, text_path; images also alt, context, an empty `caption` and
+  `described: false` for a later local vision pass). PDF text (pypdf) and pptx/docx text is cleaned (page
+  boundaries kept, one-word lines joined, footers repeated on most pages dropped), scrubbed like the email body, and
+  appended to the item under "Attached: <file> (N pages)" (`max_attach_chars`, 40,000), so the filter and summaries
+  see it; the full text is kept beside the file (`.txt`). Tracking pixels, icons and logos (under 120 px on a side or
+  5 KB), SVG, archives and executables are skipped and counted. Sizes are capped per file, message and run
+  (`email_sources.attachments`). An attachment marked not for redistribution is withheld; an unlisted forward that
+  keeps only links keeps no attachments. Nothing is executed or rendered: images are measured from their headers.
+  `./np email attachments list [DAY]` and `backfill [--days N] [--dry-run]` (re-reads archived messages over the
+  guarded, read-only connection; nothing is archived twice).
 - **House views** (`houseviews.py`): a second hand-written file, `house_views.md`, holds the views Our read takes
   positions under and Steven's dated theses. Each Must read's Our read names its view; the lead story adds the case
   for, the case against, the deciding question and our lean. Every position goes to `data/positions/ledger.jsonl`
@@ -161,6 +208,16 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
 - **Network outages** (`netcheck.py`): before the fetch the run resolves two known hosts (`network.check_hosts`). With no DNS the 05:00 run waits, re-checking every 10 min, until `network.wait_until` (07:30), then writes the edition from the archive (`limited` on the run record) and the owner gets a notification and an action-needed email; overnight runs and the 08:00 check skip the fetch instead. More than half the web sources failing with network errors mid-fetch is an outage: the run waits 10 min and retries the failed sources once. A failed DNS lookup is a `DNSError` in `netguard.py`, no longer a blocked URL. None of this reaches subscriber-facing text.
 - **Source health** (`sourcehealth.py`): every known source (feeds, pages, X, Bluesky, email newsletters, Slack, and sites our deep dives keep citing but can't open; outage runs left out) with a status (failing, known but not ingested, quiet, ingesting), an error category and a priority, at the top of the dashboard's Sources page. A newsletter marked `backup: true` counts as ingesting while its web feed is; `every_days` gives a newsletter its own cadence for "quiet" (docs/NEWSLETTERS.md).
 - **Source yield** (`yieldreport.py`, ingestion plan part 3): per source over the last 30 days, what it gave the published editions (fetched, kept by the filter, considered, stories in Must read / Worth knowing / In brief, Money and reading, leads, deep-dive citations, days used, fetch failures on non-outage runs) and a proposed monitor tier (core, watch, quiet, broken). Read-only; it proposes and Steven decides. `./np sources yield [DAYS]` (docs/plans/ingestion-part3-yield.md).
+- **Source decisions** (`sourcedecisions.py`, Steven 12-15): a register of how often each source is read (`source_decisions.yaml`, live content edited in production; `source_decisions.example.yaml` shows the format; no file means every source daily). Each entry names a source as the fetchers and the yield report do (name + channel, optionally a fetch URL or an X / Bluesky handle) with a cadence (daily, weekly, monthly, occasional: about every 90 days, paused: not fetched until its review date), why, when, by whom. The fetch stage, the X and Bluesky fetchers and the Gmail reader leave out what is not due (listed under the fetch stage's `cadence`, never a failure in source health or the yield report); a weekly or monthly fetch reads back to its last fetch (data/state/source-cadence.json). Email and Bluesky list members can only be paused (their posts or issues are dropped as they arrive). The yield report shows each source's decision and proposes a change only when the data disagrees; `./np sources decide --propose` drafts entries from it (data/state/source-decisions-proposed.yaml), `--apply-proposed` merges them, `list` prints the register by cadence.
+  Two more cadences and a flag (Steven, 12-15): `annual` for a yearly report, and `importance: high` (Ethan Mollick, the
+  accounts Noah selected), never paused or slowed on volume and reviewed on importance, popularity, our ratings and the
+  accuracy of what it supplied, looking back; `selected_by` is private and the register is never exported.
+- **Reference reports** (`reference.py`, Steven 12-15): annual outlooks kept for a year in data/reference/<slug>/
+  (meta.yaml with the report's own titles verbatim and a note on whose view it is; the text and original beside it).
+  The editorial prompt gets a short background block after the house views: what each current report argues and
+  whose view it is, never as evidence for a story and never as a source of figures (`editorial.reference: false`
+  turns it off). A report past its `expires` date drops out; next year's edition replaces it. First: Battery
+  Ventures, The State of AI 2026.
 - **Reader analytics** (`site.py`, `weekly.py`; 12-14): production pages load GoatCounter (`analytics.goatcounter.code`;
   free, no cookies; never on previews), which counts page views and audio plays as events. Links from the email,
   the Slack post and the podcast carry `?utm_source=email|slack|podcast`, so visits are told apart by where they came
@@ -203,7 +260,7 @@ signed token (scope `t`, two days). The boxes post to the script, which stores t
 (the `review` / `takes` / `takes_pull` actions in the Apps Script). After publishing, the site page shows the same
 boxes with his token (`takes.js`). He replies from his phone ("1: ..."), or
 posts in his team's Slack channel with the story's link (his own words only; nobody else's text is ever kept).
-The edition waits until the cutoff (09:15) or a "done" reply, then:
+The edition waits until the cutoff (06:30) or a "done" reply (a take that arrives later, until noon, updates the site, not the email or the audio), then:
 
 - each take is checked for private names, the owner's addresses, personal links, disclosure phrases and the
   confidential marker; one that fails is held back and listed to him, never published;
@@ -249,6 +306,11 @@ options; the owner picks what to build that week (`critic.py`). Method, rubric, 
   - no private author notes in any prompt;
   - outbound URLs from content checked against an allowlist (`netguard.py`);
   - every outbound function behind the gate.
+- **Email attachments** (`mailassets.py`): kept in `data/assets`, which only the private backup carries. The code
+  export never includes `data/` (`export.NEVER`), and the site scan refuses any published file whose hash is in the
+  store (`publish.scan_site`); both are release-gate invariants. A chart of the day is hotlinked from its public URL, never
+  copied, so that rule is unchanged; the scan also refuses a page that shows a linked image from a forwarded or
+  shared email (`mailassets.private_urls`).
 - **Mailbox** (`mailguard.py`): one IMAP wrapper. Each purpose may open only its own labels, read-only except for
   adding labels. Connections time out after 120 seconds (`email_sources.timeout_seconds`), so a
   dead read can't hang the run.
@@ -374,8 +436,8 @@ queue.
   filters, ranks and critiques items as they arrive (the 03:30 slot also checks the day's deep-dive draft), and the
   Mac is kept awake until 45 minutes after the takes cutoff; the 05:00 run reads the last hour and writes, with two
   retries. A run due while the Mac is offline waits up to 75 minutes for the network, then starts at once. A retry
-  skips work already done. At 08:00 the morning check looks for news that would change the held edition. When takes are on, the
-  edition is built early and held until the cutoff (09:15) or the owner's "done"; retries at 09:30, 10:30 and
+  skips work already done. At 06:00 the morning check looks for news that would change the held edition. When takes are on, the
+  edition is built early and held until the cutoff (06:30) or the owner's "done"; retries at 09:30, 10:30 and
   12:00 send a held edition if the Mac was offline at the cutoff. An evening preflight (21:00 and
   23:00) checks that tomorrow's release is approved and that `claude -p` answers (an expired login alerts the night before). The `wake-schedule` job wakes the Mac at 23:25 Eastern, written in the Mac's own clock.
 - **Hearing what was published (v0.2.17):** after the email, the pipeline reads the public podcast feed, downloads
@@ -419,13 +481,16 @@ _Generated from each module's own description at build time._
 | `campaigns.py` | Campaigns (Steven, 2026-11-04) |
 | `card.py` | The daily card |
 | `chart.py` | One chart a day (quality review, 2026-10-31 |
+| `chartday.py` | Chart of the day |
 | `clasp.py` | Deploy the mail script (scripts/apps-script/Code.gs) with Google's clasp CLI instead of copy and paste. |
 | `clock.py` | The pipeline's clock |
 | `compare.py` | Staging against production for the same day |
+| `compute.py` | How much compute the pipeline uses, per day and per ISO week, for the project page's chart. |
 | `consistency.py` | Short texts readers see first must agree with the checked text and the sources (2026-10-23). |
 | `craft.py` | Craft metrics (Steven, 2026-11-03) |
 | `critic.py` | The weekly critic |
 | `deepdive.py` | Topical deep dive |
+| `deveffort.py` | Development effort |
 | `devenv.py` | The development checkout |
 | `dive.py` | Deep dive on one story |
 | `docs.py` | Public documentation on the site |
@@ -447,13 +512,16 @@ _Generated from each module's own description at build time._
 | `home.py` | The dashboard's home screen (Steven, 2026-11-01 |
 | `houseviews.py` | Read-only parser for house_views.md, and the positions ledger (Steven, 2026-10-27). |
 | `hub.py` | AI Briefing on Steven's public project hub (sgwoods.github.io/public) |
+| `hubquality.py` | The quality story on the project's hub page (Steven, 12-15 |
 | `intros.py` | Who they are (Steven, 2026-11-04) |
 | `jev.py` | Jev (TypeSafe's System One model) as a shadow filter (Steven, 2026-10-29/30). |
+| `linkedimages.py` | Linked images of the newsletter emails |
 | `linkedin.py` | Steven's own LinkedIn posts, from LinkedIn's data export (and from Slack, when he shares one there). |
 | `links.py` | Make every citation point at the real article (runs in the write stage; never fails the briefing). |
 | `listen.py` | Listen to what was published (Steven, 2026-10-27) |
 | `llm.py` | LLM backends behind one tiny interface |
 | `localport.py` | Shared localhost agreement (Steven, 2026-11-02) |
+| `mailassets.py` | Attachments and inline images of the newsletter emails |
 | `mailer.py` | Daily email to subscribers, sent through Steven's Google Apps Script (scripts/apps-script/Code.gs). |
 | `mailguard.py` | The only way the pipeline talks to Gmail |
 | `mailsource.py` | Newsletters as a source |
@@ -475,6 +543,7 @@ _Generated from each module's own description at build time._
 | `questions.py` | Open questions from the briefings (editorial.open_questions), with a status you keep on the Questions page. |
 | `reader.py` | Read the article behind a thin item before its evidence check. |
 | `record.py` | Public record |
+| `reference.py` | Reference reports kept for a year |
 | `release.py` | Release gate |
 | `releaser.py` | Promote a release from dev to production, or roll production back (docs/plans/release-process.md). |
 | `report.py` | Compact, paste-friendly status report → logs/last-report.md. |
@@ -493,6 +562,7 @@ _Generated from each module's own description at build time._
 | `slackpost.py` | The morning post in the team channel (Steven, 2026-10-28) |
 | `slacksource.py` | Links Steven shares in an internal Slack channel, as a source (read-only, Slack Web API, free). |
 | `sonic.py` | Audio branding (Steven, 2026-11-03) |
+| `sourcedecisions.py` | Source decisions (Steven, 12-15) |
 | `sourcehealth.py` | Source health (Steven, 2026-11-05) |
 | `sources.py` | Resolve and verify RSS/Atom feeds for every tracked person. |
 | `special.py` | Special editions (Steven, 2026-11-04) |

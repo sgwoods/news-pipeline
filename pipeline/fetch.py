@@ -113,7 +113,9 @@ def fetch_all(sources_rows: list, cfg: dict, archive: Archive, run_id: str, log,
               lookback_hours=None, budget=None) -> dict:
     """budget: the fetch stage's fetchbudget.Budget; sources not started once it is spent are skipped (listed in
     "skipped", not in "sources": a skipped source is not a failing one). Each source also has its own wall clock
-    (fetch.source_seconds), bodies included: 12-08 one feed took 14 minutes to arrive past a 20 s read timeout."""
+    (fetch.source_seconds), bodies included: 12-08 one feed took 14 minutes to arrive past a 20 s read timeout.
+    A row's own `lookback_hours` (set by sourcedecisions.Plan.filter_rows for a weekly or monthly source) widens its
+    window; rows not due today never reach this function."""
     import time
 
     from . import fetchbudget
@@ -136,11 +138,14 @@ def fetch_all(sources_rows: list, cfg: dict, archive: Archive, run_id: str, log,
                 continue
             deadline = budget.until(per_src) if budget is not None else clock() + per_src
             bounded = fetchbudget.Bounded(client, deadline, clock)
+            s_since = since                                 # a weekly / monthly source (sourcedecisions) reads further back
+            if src.get("lookback_hours") and now - dt.timedelta(hours=float(src["lookback_hours"])) < since:
+                s_since = now - dt.timedelta(hours=float(src["lookback_hours"]))
             try:
                 if src["kind"] == "pages":
-                    items, stats = fetch_pages(bounded, src, since, now, f, run_id, archive, known, log)
+                    items, stats = fetch_pages(bounded, src, s_since, now, f, run_id, archive, known, log)
                 else:
-                    items, stats = fetch_feed(bounded, src, since, now, f, run_id, log)
+                    items, stats = fetch_feed(bounded, src, s_since, now, f, run_id, log)
                 new = [i for i in items if i["id"] not in known]
                 stats.update({"status": "ok", "new": len(new)})
                 all_items += new

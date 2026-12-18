@@ -95,7 +95,7 @@ settings, so it moves to the iMac unchanged (same folders `~/Developer/news-pipe
 - VERSION stays at the shipped number until CHANGELOG has a dated "## vX.Y.Z-beta" heading (test_version). The ship
   checklist stays as it is: queue the ship with a lane and a "reviewed:" note. The follow-through deploys the mailer
   and restarts the dashboard.
-- **Usage**: the daily pipeline calls `claude -p` on the same subscription at 05:00–~05:15, 08:00, 15:30, 21:00,
+- **Usage**: the daily pipeline calls `claude -p` on the same subscription at 05:00–~05:15, 06:00, 15:30, 21:00,
   23:30 and 00:30. Keep long autonomous runs out of those windows. If `claude -p` ever reports a usage limit, stop
   the background threads first.
 

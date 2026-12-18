@@ -223,8 +223,10 @@ def parse(md: str) -> dict:
     if m:
         why = re.search(r"\*Why it matters:\*\s*(.+)", rs)
         rr = {"title": m.group(1), "url": m.group(2), "who": m.group(3).strip(), "why": why.group(1).strip() if why else ""}
+    from .chartday import parse as chart_of_day
     return {"title": title, "brief": brief.group(1).strip() if brief else "", "top": top, "must": must,
-            "worth": worth, "money": money, "questions": questions, "reading": rr, "merged": merged}
+            "worth": worth, "money": money, "questions": questions, "reading": rr, "merged": merged,
+            "chart_of_day": chart_of_day(md)}
 
 
 def _not_org() -> str:
@@ -267,7 +269,7 @@ def privacy_gate(msg: dict, cfg: dict) -> list:
     _, hits = stages.scrub_private(plain, names, stages.allowed_names(names, []))
     bad += [f"private name: {h}" for h in sorted(set(hits))]
     bad += [f"owner or board-seat mention: {m.group(0)[:40]}" for m in DISCLOSURE_FLAG.finditer(plain)][:3]
-    for u in re.findall(r'href="([^"]+)"', str(msg.get("html", ""))) + re.findall(r"https?://\S+", str(msg.get("text", ""))):
+    for u in re.findall(r'(?:href|src)="([^"]+)"', str(msg.get("html", ""))) + re.findall(r"https?://\S+", str(msg.get("text", ""))):
         u = htmllib.unescape(u)
         if "{{" in u:
             continue
@@ -421,6 +423,18 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
                 rows.append(_take_html(tk))
             items.append(f'<div style="padding:14px 0;border-top:1px solid {C["border"]}">{"".join(rows)}</div>')
         H.append(f'<tr><td style="height:16px"></td></tr><tr><td {cell}>{_label("Must read")}{"".join(items)}</td></tr>')
+    cd = b.get("chart_of_day")
+    if cd and cd.get("src", "").startswith("https://") and cd.get("link", "").startswith("https://"):
+        # chart of the day (pipeline/chartday.py): shown from the publisher's own URL, credited and linked
+        H.append(f'<tr><td style="height:16px"></td></tr><tr><td {cell}>{_label("Chart of the day")}'
+                 f'<a href="{htmllib.escape(cd["link"])}" style="text-decoration:none">'
+                 f'<img src="{htmllib.escape(cd["src"])}" alt="{htmllib.escape(cd["alt"])}" width="586" '
+                 f'style="display:block;width:100%;max-width:586px;height:auto;border:0;border-radius:10px;'
+                 f'background:#ffffff;margin:0 0 8px"></a>'
+                 f'<div style="font-size:13px;color:{C["muted"]};margin:0 0 8px">Chart: {htmllib.escape(cd["source"])}, '
+                 f'<a href="{htmllib.escape(cd["link"])}" style="color:{C["link"]}">source</a></div>'
+                 + (f'<p style="margin:0;color:{C["text"]};font-size:15px;line-height:1.55">{_inline(cd["what"])}</p>'
+                    if cd.get("what") else "") + "</td></tr>")
     if deep:
         dd_label = _label("This week's deep dive · two voices" if deep.get("flagship") else "Today's deep dive")
         dd_label += f'<div style="font-size:13px;color:{C["muted"]};margin:-2px 0 8px;font-style:italic">{DD_TAGLINE}</div>'
@@ -500,6 +514,8 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
                      + ["", "MUST READ"] + [x for n, s in enumerate(b["must"], 1)
                                             for x in [f"{n}. {s['headline']} ({s['who']})\n   {_strip_md(s['what'])}"]
                                             + (tk_line(item_id(s["url"])) if s.get("url") else [])]
+                     + ([ "", "CHART OF THE DAY", f"Chart: {b['chart_of_day']['source']}, {b['chart_of_day']['link']}",
+                          _strip_md(b["chart_of_day"]["what"])] if (b.get("chart_of_day") or {}).get("link") else [])
                      + ([ "", f"TODAY'S DEEP DIVE: {deep['title']}", deep.get("summary", ""), deep["url"],
                           f"The deep dives as their own podcast: {base}/deepdive.xml"] if deep else [])
                      + ([ "", f"SPECIAL EDITION ({special['when']}): {special['title']}", special.get("summary", ""),

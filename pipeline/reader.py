@@ -201,6 +201,8 @@ def read_thin(root: Path, items: list, cfg: dict, log=None, headless: bool = Fal
                         text = text[:KEEP_CHARS]
                         ok = (len(text) >= MIN_CHARS and about_same(it, title, text)
                               and not (_PAYWALL.search(text[:2000]) and len(text) < 2 * MIN_CHARS))
+                        if ok:                           # figures as chart-of-the-day candidates (12-15)
+                            record_figures(root, it, u, r.text)
                 except Exception as e:  # noqa: BLE001
                     if log:
                         log.info("  reader: %s failed (%s)", _host(u), type(e).__name__)
@@ -236,6 +238,101 @@ def read_thin(root: Path, items: list, cfg: dict, log=None, headless: bool = Fal
                  "%d with no link (judged as posts)", stats["thin"], stats["read"], stats["headless"],
                  stats["unreadable"], stats["no_link"])
     return stats
+
+
+FIGURES = "data/state/figures.jsonl"       # article figures and og:image, as candidates (pipeline/chartday.py)
+MAX_FIGURES = 6
+
+
+def figures(html: str, page_url: str) -> list:
+    """The figure images of an article page, and its og:image: [{"src", "alt", "caption", "kind", "width",
+    "height"}]. URL, alt and caption only: nothing is fetched here (a chart of the day is shown from its original URL).
+    Pixels, logos and icons are dropped by the same rules as newsletter images (pipeline/linkedimages.py)."""
+    from urllib.parse import urljoin
+    from . import linkedimages
+    from .mailassets import _plain
+    out, seen = [], set()
+
+    def add(src, alt, cap, kind, w=0, h=0):
+        src = urljoin(page_url, (src or "").strip())
+        if not src.startswith("https://") or src in seen:
+            return
+        img = {"src": src, "alt": " ".join((alt or "").split())[:300], "width": w, "height": h}
+        if linkedimages.skip_reason(img) or linkedimages.recipient_id(src):
+            return
+        seen.add(src)
+        out.append({**img, "src": linkedimages.clean(src), "caption": " ".join((cap or "").split())[:300], "kind": kind})
+
+    for fm in re.finditer(r"<figure\b[^>]*>(.*?)</figure>", html or "", re.I | re.S):
+        body = fm.group(1)
+        im = re.search(r"<img\b[^>]*>", body, re.I)
+        if not im:
+            continue
+        tag = im.group(0)
+        src = linkedimages._attr(tag, "src")
+        if not src or src.startswith("data:"):
+            srcset = linkedimages._attr(tag, "srcset") or linkedimages._attr(tag, "data-src")
+            src = srcset.split(",")[-1].strip().split(" ")[0] if srcset else ""
+        cap = re.search(r"<figcaption\b[^>]*>(.*?)</figcaption>", body, re.I | re.S)
+        add(src, linkedimages._attr(tag, "alt"), _plain(cap.group(1)) if cap else "", "figure",
+            linkedimages._px(linkedimages._attr(tag, "width")), linkedimages._px(linkedimages._attr(tag, "height")))
+        if len(out) >= MAX_FIGURES:
+            break
+    for mm in re.finditer(r"<meta\b[^>]*>", html or "", re.I):
+        tag = mm.group(0)
+        if re.search(r"""(?:property|name)\s*=\s*["']og:image(?::url)?["']""", tag, re.I):
+            alt = ""
+            am = re.search(r"""<meta\b[^>]*(?:property|name)\s*=\s*["']og:image:alt["'][^>]*>""", html, re.I)
+            if am:
+                alt = linkedimages._attr(am.group(0), "content")
+            add(linkedimages._attr(tag, "content"), alt, "", "og")
+            break
+    return out
+
+
+def record_figures(root: Path, it: dict, page_url: str, html: str) -> int:
+    """Append the page's figures to data/state/figures.jsonl (once per item and image). -> how many were new."""
+    import datetime as dt
+    try:
+        figs = figures(html, page_url)
+    except Exception:  # noqa: BLE001 - untrusted markup: no figures rather than no article
+        return 0
+    if not figs:
+        return 0
+    p = root / FIGURES
+    have = set()
+    if p.exists():
+        for ln in p.read_text("utf-8").splitlines()[-5000:]:
+            try:
+                r = json.loads(ln)
+                have.add((r.get("item_id"), r.get("src")))
+            except ValueError:
+                pass
+    rows = []
+    day = str(it.get("published") or "")[:10] or dt.date.today().isoformat()
+    for f in figs:
+        if (it.get("id"), f["src"]) in have:
+            continue
+        rows.append({"item_id": it.get("id", ""), "page_url": page_url, "day": day, "source": it.get("person", ""),
+                     "source_kind": it.get("source_kind", ""), **f,
+                     "found_at": dt.datetime.now().isoformat(timespec="seconds")})
+    if rows:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    return len(rows)
+
+
+def load_figures(root: Path) -> list:
+    rows = []
+    p = Path(root) / FIGURES
+    if p.exists():
+        for ln in p.read_text("utf-8").splitlines():
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                pass
+    return rows
 
 
 def _headless_text(it: dict, u: str, cfg: dict, log=None) -> str:

@@ -58,6 +58,50 @@ Forward to `you+briefing@example.com` (or `briefing+sources@example.com`) from a
 - **Internal or restricted mail** (from an @example-firm.com / @example-firm.com sender, or marked not for
   redistribution / internal use only / do not forward): only its public links are kept.
 
+## Attachments and charts are kept (2026-12-15)
+Reports, decks and charts sent to the briefing addresses are no longer dropped (`pipeline/mailassets.py`):
+- **PDFs** (and pptx/docx decks): the text joins the item under "Attached: <file> (N pages)", with page boundaries,
+  so the filter and the summaries read the report, not just the note above it (capped at 40,000 characters; the full
+  text is kept beside the file). Without pypdf installed the file is still kept and the log says so.
+- **Images**: inline charts and image attachments are kept with their alt text and the caption or heading next to
+  them in the email, for a later "chart of the day" and for questions grounded in what was sent. Tracking pixels,
+  icons and logos (under 120 px on a side or 5 KB) are skipped. Images linked from the web (most newsletters) are
+  fetched too since 12-15: see below.
+- **Where:** `data/assets/<day>/<item id>/`, indexed in `data/assets/index.jsonl`. Private: backed up with `data/`,
+  never published (the site scan refuses them) and never in the public code.
+- **Privacy:** the same rules as the email body. Your addresses are scrubbed from the text and private names replaced;
+  an attachment marked not for redistribution or confidential is withheld; an internal or restricted forward (links
+  only) keeps no attachments; confidential company mail is never read here.
+- **Limits** (config `email_sources.attachments`): `max_mb_per_file` 25, `max_mb_per_message` 40, `max_mb_per_run`
+  150, `keep_images` true. The same file in every issue (a logo, a header) is stored once.
+- `./np email attachments list [DAY]` shows what was kept; `./np email attachments backfill [--days N] [--dry-run]`
+  re-reads the label (read-only, default 30 days) and stores the attachments of emails already archived, without
+  archiving anything twice. The text of an item archived before this change is not rewritten; its attachment text is
+  in the store.
+
+## Linked images and the chart of the day (2026-12-15)
+Steven, 12-15: "yes" to fetching linked newsletter images, and a chart of the day "if we have a timely one against
+one of the top stories".
+- **Linked images** (`pipeline/linkedimages.py`): newsletters show charts as remote images (Substack, beehiiv, Ghost,
+  TLDR ...). For each issue of a listed newsletter, the images are fetched through the network guard and kept in
+  `data/assets` like inline images, marked `origin: "linked"` with their original URL. Before anything is fetched,
+  tracking pixels, spacers, tracker hosts, logos, avatars, badges and social icons are dropped, and so is any URL
+  that carries a recipient id (an email address, your account, a subscriber or token parameter). Tracking parameters
+  are stripped. Only PNG, JPEG, WebP and GIF over the size floor are kept, once per content hash.
+- **The trade-off:** loading an image tells the sender it was loaded (accepted 12-15). Forwards, shared material,
+  unlisted senders and anything marked not for redistribution are never fetched.
+- **Limits** (config `email_sources.linked_images`): `enabled` true, `max_per_email` 6, `max_mb_per_run` 40,
+  `max_mb_per_image` 8.
+- **Chart of the day** (`pipeline/chartday.py`, config `edition.chart_of_day: {enabled, min_score}`): after the
+  edition is written, the linked images and article figures tied to that day's Must read and Top-of-mind stories
+  (and those from the last 3 days whose text matches one) are scored for timeliness, link to a top story, source
+  weight and how chart-like they are. At most one, at or above `min_score` (6), becomes a "Chart of the day" section
+  after Must read: the chart shown from its original public URL (not copied), a credit line "Chart: <source>,
+  <link>", what it shows in the source's own words, and the story it relates to. No candidate good enough: no
+  section. Never from an attachment, a forward or anything private. The podcast may say there's a chart in today's
+  notes (never reading numbers off it), and the show notes link it. The 15:30 draft email lists the top candidate
+  so far, one line.
+
 ## New senders are added automatically (2026-11-03)
 A sender that is not in `newsletters.yaml` is added as a source the first time one of its issues arrives under the
 label: `data/state/newsletters-auto.yaml`, tier `follow`, `scrutiny: true`, flagged AUTO-ADDED, with a note saying

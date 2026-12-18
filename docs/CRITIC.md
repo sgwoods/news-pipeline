@@ -59,6 +59,31 @@ daily. That reflects the use case, not their quality.
   narrative report), kept in the private archive. The trend is read from these files.
 - **Commands:** `./np critic preview | email | list`, and the run-queue job `critic-email`.
 
+## Trend reporting (from 2026-12-15)
+Steven, 12-15: "the system uptime is mostly my failure as the coordinator of machines and not the systematic
+information pipeline and generation" -- so the weekly email and the record must show reliability and editorial
+quality as two separate numbers, not blended into one, alongside the combined score reported today.
+
+- **Two pillars.** Timeliness & cadence (whether an edition shipped, on time, at all) is the reliability/uptime
+  pillar -- it reflects the machines, not the writing. The other nine characteristics (content selection, accuracy,
+  depth, structure, opinion, distinctiveness, writing, tone, production) are the show-quality pillar -- the editorial
+  and generation work. Report both pillars on their own 0-100 scale (each characteristic's weight rescaled within its
+  pillar) alongside the existing blended overall score.
+- **Two time horizons.** For the overall score and for each pillar, report this week's number (instantaneous) next
+  to a longer-term trend (a trailing 4-week average or slope), not one or the other. A single bad week on an
+  otherwise-healthy pillar should read as a blip against the trend line, not erase the trend.
+- **Where this shows up:** a small table in the weekly email (This week / 4-week trend, for Reliability, Show
+  quality, Combined) above the existing characteristic bar chart; the same breakdown saved on the JSON record
+  (`data/critic/<date>.json`) so `./np critic list` and the dashboard can chart it.
+- This is a reporting change, not a scoring change: the rubric, weights and 1-10 scores per characteristic are
+  unchanged; this only changes how the same numbers are grouped and trended for the reader.
+- **Implementation (12-15, `pipeline/critic.py`):** `pillars(record)` -> `{"reliability", "quality", "overall"}`
+  from `ours.scores` (reliability = timeliness × 10; quality = the nine's weighted mean × 10, weights summing to 90;
+  overall = the record's own score, so overall = 0.1 × reliability + 0.9 × quality). `trend(root, weeks=4, date=None)`
+  is the plain mean over the critic records dated in the 28 days up to and including that week; a week with no run
+  (11-28) is skipped, not counted as zero, and `weeks` lists the dates used. An average, not a slope (the simplest
+  reading). `save()` adds `ours.pillars` and `ours.trend` to new records; older records are computed on the fly.
+
 ## Limits
 - Scores are informed judgements by a model, not measurements. Different reviewers score different shows, so
   differences of about 3 points are noise; the trend over several weeks matters more than one week.

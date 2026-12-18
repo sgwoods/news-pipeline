@@ -1156,9 +1156,10 @@ def _render(root: Path, cfg: dict, day: str, title: str, parts: list) -> float:
     from .episodes import rebuilt
     c = dcfg(cfg)
     d = root / DIR
-    eng = audio.engine_from(cfg, c.get("voice") or (cfg.get("audio") or {}).get("deepdive_voice") or None)
+    dsp = float((cfg.get("audio") or {}).get("deepdive_speed", 1.0))   # dives already run ~155 wpm (12-15)
+    eng = audio.engine_from(cfg, c.get("voice") or (cfg.get("audio") or {}).get("deepdive_voice") or None, dsp)
     if any(n.endswith("~sceptic") for n, _ in parts):
-        eng = _TwoVoices(eng, audio.engine_from(cfg, fcfg(cfg)["sceptic_voice"]), [n for n, _ in parts])
+        eng = _TwoVoices(eng, audio.engine_from(cfg, fcfg(cfg)["sceptic_voice"], dsp), [n for n, _ in parts])
     eng.check()
     from . import pronauto                       # words the voice would say wrong, fixed and verified before voicing
     said, _auto = pronauto.finalize(root, cfg, parts, day, log=print, label="deep dive")

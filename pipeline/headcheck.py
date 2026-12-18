@@ -323,6 +323,7 @@ def backend(cfg: dict, timeout: int = 120):
     if os.environ.get("NP_TESTING"):
         raise llmmod.LLMError("no local model in tests")
     b = llmmod.Local(((cfg or {}).get("llm") or {}).get("local") or {})
+    b.stage = "headcheck"
     b.timeout = min(b.timeout, timeout)
     b.temperature = 0.0                                 # the same story gets the same answer
     b.check()

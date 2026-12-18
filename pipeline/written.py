@@ -284,14 +284,56 @@ def _cited_in_top(lines: list, secs: list) -> set:
             for n in re.findall(r"\[(\d+)\]\(", ln)}
 
 
-def enforce_cap(md: str, cap: int, order=TRIM, always=("brief", "worth")) -> tuple:
+MUST_BUDGET = 180          # words per Must read item (Steven, 12-15: the ~180-word budget, agreed)
+MUST_OPTIONAL = ("The AGI-forward view", "The AI-realist view", "The market view", "The policy view", "Who they are")
+
+
+def enforce_cap(md: str, cap: int, order=TRIM, always=("brief", "worth"), must_budget: int = MUST_BUDGET) -> tuple:
     """-> (md, {"words_before", "words", "trimmed": [{"section", "n", "text", "urls"}], "over_by"}).
     The sections in ALWAYS are trimmed as far as needed; the others (Money, Open questions) only when that brings
-    the edition within the cap: losing them and still being over helps no one."""
+    the edition within the cap: losing them and still being over helps no one. Still over: Must read items after the
+    first that run past MUST_BUDGET words lose their optional lines (another view, then "Who they are"); what
+    happened, the evidence check, our read, for early-stage and the sources always stay, and so does the lead's case
+    for and against."""
     out, st = _trim(md, cap, order)
     if st["over_by"] and any(k not in always for k in order):
         out, st = _trim(md, cap, [k for k in order if k in always])
+    if st["over_by"] and must_budget:
+        out, extra = trim_must(out, cap, must_budget)
+        st["trimmed"] += extra
+        st["words"] = len(out.split())
+        st["over_by"] = max(0, st["words"] - cap)
     return out, st
+
+
+def trim_must(md: str, cap: int, budget: int = MUST_BUDGET) -> tuple:
+    """(md, trimmed) with optional lines dropped from long Must read items after the first, longest item first, until
+    the edition is within CAP or nothing optional is left."""
+    lines = md.splitlines()
+    trimmed = []
+    for label in MUST_OPTIONAL:
+        while len("\n".join(lines).split()) > cap:
+            secs = _sections(lines)
+            items, cur = [], None                # [(start, end)] of each "### " item in Must read
+            for i, (ln, sec) in enumerate(zip(lines, secs)):
+                if sec == "Must read" and ln.startswith("### "):
+                    cur = [i, i + 1]
+                    items.append(cur)
+                elif cur is not None and sec == "Must read":
+                    cur[1] = i + 1
+            cands = []
+            for a, b in items[1:]:
+                words = len(" ".join(lines[a:b]).split())
+                hit = next((j for j in range(a, b) if lines[j].startswith(f"- **{label}")), None)
+                if words > budget and hit is not None:
+                    cands.append((words, hit))
+            if not cands:
+                break
+            _w, j = max(cands)
+            trimmed.append({"section": "Must read", "n": None, "text": re.sub(r"[*]", "", lines[j][2:])[:90],
+                            "urls": [u for _, u in _LINK.findall(lines[j])]})
+            del lines[j]
+    return "\n".join(lines) + ("\n" if md.endswith("\n") else ""), trimmed
 
 
 def _trim(md: str, cap: int, order) -> tuple:

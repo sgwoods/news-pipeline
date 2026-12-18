@@ -42,14 +42,15 @@ case "$cmd" in
   reprocess) run $PY run.py --reprocess "${1:?usage: ./np reprocess YYYY-MM-DD}" "${@:2}" ;;   # shipped day: --correct "note"
   rebrief)   run $PY run.py --rebrief "${1:?usage: ./np rebrief YYYY-MM-DD}" "${@:2}" ;;   # briefing only, from existing analyses
   verify)    run $PY run.py --verify-sources "$@" ;;
-  sources)   run $PY run.py --sources "${@:-list}" ;;          # list | suggest [N] | find "Name" [note] | accept ID [URL..] | deny ID [why] | remove URL | restore URL | recheck ID | yield [DAYS]
+  sources)   run $PY run.py --sources "${@:-list}" ;;          # list | suggest [N] | find "Name" [note] | accept ID [URL..] | deny ID [why] | remove URL | restore URL | recheck ID | yield [DAYS] | decide [list | --propose | --apply-proposed]
   suggest)   run $PY run.py --sources suggest "${1:-10}" ;;     # refresh the suggestion queue (Claude + web search)
   preview)   run $PY run.py --preview "${1:?usage: ./np preview DAY [PROFILE]}" ${2:+--profile "$2"} ;;   # try a tuning profile on DAY
   x)         run $PY run.py --x "${@:-status}" ;;                   # X via Nitter mirrors: status | fetch [HOURS]
   todo)      $PY run.py --todo "${@:-list}" ;;                       # list | seed | done ID | reopen ID | add "title" [group]
   bluesky)   run $PY run.py --bluesky "${@:-status}" ;;             # status (list members) | fetch [HOURS]
   newsletters) run $PY run.py --newsletters "${@:-status}" ;;     # status | test | fetch [DAYS] | label [DAY]  (Gmail label -> items; day labels)
-  email)     run $PY run.py --email "${@:-status}" ;;            # status | list | add EMAIL [--confirmed] | remove EMAIL | test [EMAIL] [DAY] | send [DAY] | catchup [DAY]
+  email)     if [ "${1:-}" = "attachments" ]; then run $PY run.py --email "${@/#--/}"   # --days/--dry-run as words (argparse)
+             else run $PY run.py --email "${@:-status}"; fi ;;            # status | list | add EMAIL [--confirmed] | remove EMAIL | test [EMAIL] [DAY] | send [DAY] | catchup [DAY] | attachments list [DAY] | attachments backfill [--days N] [--dry-run]
   rebuild-history) run $PY run.py --rebuild-history "$@" ;;    # [FROM [TO]] every day's briefing + audio with the current profile
   record)    run $PY run.py --record "${@:-list}" ;;            # public record: list | search | words | apply-words | accept ID | deny ID | export
   dive)      run $PY run.py --dive "${1:?usage: ./np dive DAY STORY}" "${2:?usage: ./np dive DAY STORY (number or key)}" ;;
@@ -111,6 +112,7 @@ case "$cmd" in
   deepdive)  run $PY run.py --deepdive "$@" ;;                   # [DAY] [--topic "..."] [--force]: topical deep-dive episode
   quality)   run $PY run.py --quality "$@" ;;                    # [DAY|all] | rate DAY SCORE [note]: scorecard
   review)    run $PY run.py --review "${@:-weekly}" ;;             # weekly [DAY]: quality review from local files
+  compute)   run $PY run.py --compute "${@:-weeks}" ;;             # weeks | days [N] | json: model/run minutes (pipeline/compute.py)
   preflight) run $PY run.py --preflight ;;                     # evening: is the release gate approval current? (notifies)
   runner)    if [ "${1:-}" = tick ]; then                        # launchd, every minute: quiet unless a job is queued
                found=""; for f in data/queue/pending/*.json data/queue/waiting/*.json; do [ -e "$f" ] && { found=1; break; }; done
@@ -178,12 +180,14 @@ case "$cmd" in
 ./np bluesky            Steven's Bluesky list + own posts: status (members) | fetch [HOURS]
 ./np newsletters        Gmail newsletters as a source: status | test (IMAP login) | fetch [DAYS] (read now)
 ./np email status       email subscribers: setup check, counts; also list | add | remove | test [EMAIL] | send [DAY]
+./np email attachments  newsletter attachments and images kept (data/assets): list [DAY] | backfill [--days N] [--dry-run]
                         | catchup [DAY] (send DAY to subscribers who missed it) | key [new] (shared key -> clipboard)
 ./np note preview|send  your private note (in the 15:30 draft email): the queue (one-click picks), queue page link, watchlist
 ./np deepdive [DAY]     topical deep-dive episode; --topic "..." to set it, --force to redo
 ./np watchlist          companies you track: list | fetch | weekly | backfill [DAYS] | add NAME | remove NAME | test
 ./np quality [DAY|all]  scorecard; also: rate DAY SCORE [note] | pull (star ratings from the subscriber Sheet)
 ./np review weekly      weekly quality review (benchmarks, house rules) from local files
+./np compute [days|json] compute used per ISO week (model minutes: Claude, local; measured or estimated)
 ./np remaster DAY       rebuild DAY's podcast in the current style (deep dive + briefing + combined episode), then publish
 ./np mailer status      the mail script via clasp: status (live = repo?) | setup SCRIPT_ID | deploy (needs you)
 ./np critic preview     the weekly critic email (preview | email to you | list)
@@ -209,12 +213,16 @@ case "$cmd" in
                         | recheck ID | remove URL [why] | restore URL   (same as the dashboard Sources page)
 ./np sources yield [DAYS]  per source over DAYS (30): fetched, kept, placed by section, cited, fetch fails, proposed
                         tier (core / watch / quiet / broken); --md FILE writes it as Markdown. Read-only
+./np sources decide     the source decisions register (source_decisions.yaml: daily / weekly / monthly / occasional /
+                        paused per source), grouped by cadence; --propose drafts entries from the yield report into
+                        data/state/source-decisions-proposed.yaml; --apply-proposed [--by Steven] merges them in
 ./np tests              run unit tests
 ./np daily              once-a-day run + Mac notification (what the schedule calls)
 ./np service install    install the background services: daily run (05:00, retries 06:30, 07:30), dashboard (always on),
                         evening preflight (21:00, 23:00)
 ./np service status     services, Ollama, Claude Code at a glance
 ./np service restart dashboard | run daily | pause daily | resume daily | restart ollama | remove
+./np backup dev         push unshipped branches (dev, code threads) to the PRIVATE repo as backup/* (nightly)
 ./np backup setup       once: create the PRIVATE GitHub repo for this project and push; then ./np backup
 ./np schedule ...       old name for the daily service (install | test | status | remove)
 ./np read [DAY]         read a briefing in the terminal (default: latest)

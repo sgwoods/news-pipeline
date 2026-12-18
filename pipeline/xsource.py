@@ -23,7 +23,9 @@ from .textutil import UTC, clean_url, html_to_text, iso, item_id, parse_date
 HEALTH = "data/state/x-health.json"
 
 
-def load_x(root: Path) -> dict:
+def load_x(root: Path, capped: bool = True) -> dict:
+    """x.yaml's accounts, then the named lists' members. capped=False leaves the max_accounts cap to the caller
+    (the fetch applies it after source_decisions.yaml, so paused accounts don't take slots; 12-15)."""
     import yaml
     p = root / "x.yaml"
     d = (yaml.safe_load(p.read_text("utf-8")) if p.exists() else None) or {}
@@ -47,7 +49,8 @@ def load_x(root: Path) -> dict:
             accts.append({"handle": h, "name": str(m.get("name") or h), "tier": "list", "flags": [],
                           "why": f"Member of Steven's X list \"{lst['name']}\"." + (f" {m['bio']}" if m.get("bio") else "")})
     cap = int(d.get("max_accounts") or 120)
-    return {"instances": [str(x).rstrip("/") for x in (d.get("instances") or [])], "accounts": accts[:cap],
+    return {"instances": [str(x).rstrip("/") for x in (d.get("instances") or [])], "accounts": accts[:cap] if capped else accts,
+            "cap": cap,
             "delay": float(d.get("delay_seconds") or 0), "skip": sorted(skip)}
 
 
@@ -101,12 +104,25 @@ def probe(client, instance: str, handle: str) -> tuple:
 
 
 def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, budget=None) -> dict:
-    """budget (fetchbudget.Budget): accounts not started once it is spent are skipped ("skipped"), not failed."""
-    x = load_x(root)
+    """budget (fetchbudget.Budget): accounts not started once it is spent are skipped ("skipped"), not failed.
+    source_decisions.yaml (pipeline/sourcedecisions.py): an account not due today, list members included (by handle),
+    is left out ("cadence_skipped", not a failure); a weekly or monthly one reads back to its last fetch."""
+    from . import sourcedecisions
+    x = load_x(root, capped=False)
+    hours = float(lookback_hours or (cfg.get("fetch") or {}).get("lookback_hours", 36))
+    plan = sourcedecisions.plan(root)
+    window = {}
+    for a in x["accounts"]:
+        ok, h, _ = plan.check(a["name"], "X", f"https://x.com/{a['handle']}", a["handle"], hours)
+        if ok:
+            window[a["handle"]] = h
+    x["accounts"] = [a for a in x["accounts"] if a["handle"] in window][:x["cap"]]   # the cap after pauses
+    if plan.skipped:
+        log.info("  X: %d account(s) not due today (source_decisions.yaml)", len(plan.skipped))
     if not x["accounts"] or not x["instances"]:
-        return {"items": [], "sources": [], "instance": ""}
+        return {"items": [], "sources": [], "instance": "", "cadence_skipped": plan.skipped}
     now = dt.datetime.now(UTC)
-    since = now - dt.timedelta(hours=lookback_hours or (cfg.get("fetch") or {}).get("lookback_hours", 36))
+    since = now - dt.timedelta(hours=hours)
     own = client is None
     if own:
         import httpx
@@ -149,9 +165,10 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
                 per.append({"person": a["name"], "kind": "x", "url": src_url, "status": "error", "error": str(res)})
                 continue
             got = []
+            a_since = now - dt.timedelta(hours=window.get(a["handle"], hours))
             for e in res:
                 pub = parse_date(e.get("published_parsed") or e.get("published"))
-                if pub and pub < since:
+                if pub and pub < min(since, a_since):
                     continue
                 title = (e.get("title") or "").strip()
                 if title.startswith("RT by") or title.startswith("R to"):      # retweets / replies
@@ -173,7 +190,7 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
     finally:
         if own:
             client.close()
-    return {"items": items, "sources": per, "instance": used, "skipped": skipped}
+    return {"items": items, "sources": per, "instance": used, "skipped": skipped, "cadence_skipped": plan.skipped}
 
 
 LISTS = "data/state/x-lists.json"       # Steven's X lists and their members, read in the browser

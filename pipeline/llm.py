@@ -6,6 +6,10 @@ claude_code  headless Claude Code (`claude -p`), runs on your subscription, tool
 claude_api   Anthropic API, needs ANTHROPIC_API_KEY.
 
 Pick per stage in config.yaml: llm.backend, optionally llm.stages.<stage>.
+
+Every model call appends one line to data/compute/llm-calls.jsonl (record_call): stage, backend, model, wall
+seconds, ok, characters in and out, and tokens when the backend reports them. The compute page charts it
+(pipeline/compute.py). Off under NP_TESTING unless a test sets CALL_LOG.
 """
 from __future__ import annotations
 
@@ -14,7 +18,9 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
+from pathlib import Path
 
 
 class LLMError(RuntimeError):
@@ -22,6 +28,74 @@ class LLMError(RuntimeError):
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+
+# ---------- compute log: one JSON line per model call ----------
+
+ROOT = Path(__file__).resolve().parent.parent
+CALL_LOG = None            # a test sets a Path here; None = data/compute/llm-calls.jsonl (off under NP_TESTING)
+_usage = threading.local()  # the tokens a backend reported for the call in progress on this thread
+
+
+def call_log_path():
+    if CALL_LOG is not None:
+        return Path(CALL_LOG)
+    if os.environ.get("NP_TESTING"):
+        return None
+    return ROOT / "data" / "compute" / "llm-calls.jsonl"
+
+
+def _note_tokens(tokens_in, tokens_out, **extra) -> None:
+    """Backends call this with the token counts the server reported (never an estimate)."""
+    try:
+        t = {k: int(v) for k, v in (("in", tokens_in), ("out", tokens_out), *extra.items()) if v is not None}
+        _usage.tokens = t or None
+    except Exception:  # noqa: BLE001
+        _usage.tokens = None
+
+
+def record_call(backend: str, model: str, stage: str, seconds: float, ok: bool, in_chars: int, out_chars: int,
+                tokens=None, path=None) -> None:
+    """Append one line to the call log. Never raises: compute logging must not break or slow a model call."""
+    try:
+        path = Path(path) if path else call_log_path()
+        if path is None:
+            return
+        import datetime as dt
+        now = dt.datetime.now().astimezone()
+        row = {"at": now.isoformat(timespec="seconds"), "day": now.strftime("%Y-%m-%d"), "stage": stage or "",
+               "backend": backend or "", "model": model or "default", "seconds": round(float(seconds), 2),
+               "ok": bool(ok), "in_chars": int(in_chars or 0), "out_chars": int(out_chars or 0)}
+        if tokens:
+            row["tokens"] = dict(tokens)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _logged(fn):
+    """Wrap a backend's complete(): time it and record one line, whatever happens."""
+    import functools
+
+    @functools.wraps(fn)
+    def complete(self, system, user, *a, **k):
+        _usage.tokens = None
+        t0 = time.monotonic()
+        ok, out = False, ""
+        try:
+            out = fn(self, system, user, *a, **k)
+            ok = True
+            return out
+        finally:
+            try:
+                record_call(self.name, self.model, getattr(self, "stage", ""), time.monotonic() - t0, ok,
+                            len(system or "") + len(user or ""), len(out) if isinstance(out, str) else 0,
+                            getattr(_usage, "tokens", None))
+            except Exception:  # noqa: BLE001
+                pass
+    complete._compute_logged = True
+    return complete
 
 
 def parse_json(text: str):
@@ -52,6 +126,13 @@ def parse_json(text: str):
 class Backend:
     name = "base"
     model = ""
+    stage = ""                 # set by for_stage (or the caller): the config stage this backend serves
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("complete")
+        if fn is not None and not getattr(fn, "_compute_logged", False):
+            cls.complete = _logged(fn)
 
     def complete(self, system: str, user: str, json_mode: bool = True, max_tokens=None) -> str:
         raise NotImplementedError
@@ -137,7 +218,9 @@ class Local(Backend):
                     r = c.post(f"{self.base}/api/chat", json=body)
                 if r.status_code != 200:
                     raise LLMError(f"ollama HTTP {r.status_code}: {r.text[:200]}")
-                return r.json().get("message", {}).get("content", "")
+                j = r.json()
+                _note_tokens(j.get("prompt_eval_count"), j.get("eval_count"))
+                return j.get("message", {}).get("content", "")
             body = {"model": self.model, "messages": msgs, "temperature": self.temperature}
             if max_tokens:
                 body["max_tokens"] = int(max_tokens)
@@ -146,7 +229,10 @@ class Local(Backend):
             r = c.post(f"{self.base}/chat/completions", json=body)
             if r.status_code != 200:
                 raise LLMError(f"HTTP {r.status_code}: {r.text[:200]}")
-            return r.json()["choices"][0]["message"]["content"]
+            j = r.json()
+            u = j.get("usage") or {}
+            _note_tokens(u.get("prompt_tokens"), u.get("completion_tokens"))
+            return j["choices"][0]["message"]["content"]
 
 
 class ClaudeCode(Backend):
@@ -217,13 +303,20 @@ class ClaudeCode(Backend):
                                input="reply with the single word ok", capture_output=True, text=True, timeout=120,
                                cwd=tempfile.gettempdir(), env=self.safe_env())
         except Exception as e:  # noqa: BLE001
+            record_call(self.name, self.model, "probe", time.monotonic() - t0, False, 0, 0)
             return {"ok": False, "detail": f"{type(e).__name__}: {e}"[:200], "ms": int((time.monotonic() - t0) * 1000)}
         try:
             j = json.loads(r.stdout)
         except ValueError:
             j = {}
+        if not isinstance(j, dict):
+            j = {}
         ok = r.returncode == 0 and not j.get("is_error") and "ok" in str(j.get("result", "")).lower()
         detail = str(j.get("result") or (r.stderr or r.stdout)[:200]).strip()[:200]
+        u = j.get("usage") if isinstance(j.get("usage"), dict) else {}
+        _note_tokens(u.get("input_tokens"), u.get("output_tokens"))
+        record_call(self.name, self.model, "probe", time.monotonic() - t0, ok, 0, len(str(j.get("result", ""))),
+                    getattr(_usage, "tokens", None))
         return {"ok": ok, "detail": detail, "ms": int((time.monotonic() - t0) * 1000)}
 
     def wait_until_answering(self, minutes: float = 60, every: float = 10, log=None, sleep=None) -> dict:
@@ -255,9 +348,14 @@ class ClaudeCode(Backend):
                 pass
             raise LLMError(f"claude -p failed ({r.returncode}): {why[:300]}")
         try:
-            return json.loads(r.stdout).get("result", "")
+            j = json.loads(r.stdout)
         except json.JSONDecodeError:
             return r.stdout
+        u = j.get("usage") if isinstance(j, dict) else None
+        if isinstance(u, dict):
+            _note_tokens(u.get("input_tokens"), u.get("output_tokens"),
+                         cache_read=u.get("cache_read_input_tokens"), cache_write=u.get("cache_creation_input_tokens"))
+        return j.get("result", "") if isinstance(j, dict) else r.stdout
 
 
 class ClaudeAPI(Backend):
@@ -284,6 +382,9 @@ class ClaudeAPI(Backend):
             try:
                 m = client.messages.create(model=self.model, max_tokens=self.max_tokens, system=system,
                                            messages=[{"role": "user", "content": user}])
+                u = getattr(m, "usage", None)
+                if u is not None:
+                    _note_tokens(getattr(u, "input_tokens", None), getattr(u, "output_tokens", None))
                 return "".join(b.text for b in m.content if getattr(b, "type", "") == "text")
             except anthropic.RateLimitError:
                 time.sleep(5 * (attempt + 1))
@@ -298,4 +399,6 @@ def for_stage(cfg: dict, stage: str) -> Backend:
     name = (llm.get("stages") or {}).get(stage) or llm.get("backend", "local")
     if name not in BACKENDS:
         raise LLMError(f"unknown llm backend {name!r} for stage {stage}")
-    return BACKENDS[name](llm.get(name) or {})
+    b = BACKENDS[name](llm.get(name) or {})
+    b.stage = stage
+    return b

@@ -81,11 +81,19 @@ def _sources_commit(cfg: dict, msg: str) -> None:
 
 def cmd_sources(cfg: dict, argv: list) -> int:
     """./np sources list | suggest [N] | find NAME [NOTE] | add NAME URL [URL] [NOTE] | accept ID | deny ID [REASON] |
-    reconsider ID | recheck ID | remove URL [REASON] | restore URL | yield [DAYS] [--md FILE]"""
+    reconsider ID | recheck ID | remove URL [REASON] | restore URL | yield [DAYS] [--md FILE] |
+    decide [list | --propose [DAYS] | --apply-proposed [--by Steven]]"""
     sub, rest = (argv[0] if argv else "list"), argv[1:]
     if sub == "yield":                           # read-only: what each source gave the editions (ingestion part 3)
         from pipeline import yieldreport
         return yieldreport.main(rest, ROOT)
+    if sub == "decide":                          # the source decisions register (source_decisions.yaml, 12-15)
+        from pipeline import sourcedecisions
+        rc = sourcedecisions.main(rest, ROOT)
+        if rc == 0 and "--apply-proposed" in rest and "--root" not in rest and cfg.get("archive", {}).get("git_commit", True):
+            r = Archive(ROOT, cfg["paths"]).git_commit("sources: decisions applied", paths=(sourcedecisions.FILE,))
+            print(f"git: {r}")
+        return rc
     from pipeline import suggest
     store = suggest.load_store(ROOT)
     if sub == "list":
@@ -425,10 +433,48 @@ def cmd_newsletters(cfg: dict, argv: list) -> int:
     return 2
 
 
+def cmd_email_attachments(cfg: dict, argv: list) -> int:
+    """./np email attachments list [DAY] | backfill [--days N] [--dry-run] [--no-linked]: the private store of newsletter
+    attachments and images (pipeline/mailassets.py, data/assets)."""
+    from pipeline import mailassets, mailsource
+    sub, rest = (argv[0] if argv else "list"), argv[1:]
+    if sub == "backfill":
+        days = 30                                  # ./np passes --days / --dry-run as words (argparse would eat them)
+        flags = [x.lstrip("-") for x in rest]
+        if "days" in flags and flags.index("days") + 1 < len(flags):
+            days = int(flags[flags.index("days") + 1])
+        try:
+            mailsource.backfill_attachments(ROOT, cfg, days=days, dry_run="dry-run" in flags,
+                                            linked="no-linked" not in flags)
+            return 0
+        except (mailsource.MailError, RuntimeError) as e:
+            print(f"Attachments backfill: {e}")
+            return 1
+    if sub == "list":
+        rows = mailassets.read_index(ROOT)
+        day = rest[0] if rest else max((r.get("day", "") for r in rows), default="")
+        rows = [r for r in rows if r.get("day") == day]
+        if not rows:
+            print(f"No attachments stored{' for ' + day if day else ''} (data/assets/index.jsonl)")
+            return 0
+        print(f"Attachments and images stored for {day} ({len(rows)}):")
+        for r in rows:
+            dims = f"{r['width']}x{r['height']}" if r.get("width") else ""
+            more = f"{r['pages']} p, {r['text_chars']} chars" if r.get("pages") else dims
+            print(f"  {r['kind']:6} {r['bytes'] / 1024:8.0f} KB  {(r.get('source') or '')[:28]:28}  "
+                  f"{(r.get('filename') or '')[:44]:44} {more}")
+            print(f"         {r['path']}")
+        return 0
+    print(cmd_email_attachments.__doc__)
+    return 2
+
+
 def cmd_email(cfg: dict, argv: list) -> int:
     """./np email status | key [new] | url URL | list | add EMAIL [--confirmed] | remove EMAIL | test [EMAIL] [DAY] | send [DAY] [--force] | catchup [DAY]"""
     from pipeline import mailer
     sub, rest = (argv[0] if argv else "status"), argv[1:]
+    if sub == "attachments":
+        return cmd_email_attachments(cfg, rest)
     latest = max((f.stem for f in (ROOT / cfg["paths"]["briefings"]).glob("????-??-??.md")), default="")
     try:
         if sub == "status":
@@ -835,6 +881,11 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
             order = written.prune(order, srec, sel, st["cap"]["trimmed"])
         except Exception as e:  # noqa: BLE001 - never stops the edition
             run.log.warning("word cap skipped: %s", e)
+        try:                                     # chart of the day: a published chart on a top story (12-15)
+            from pipeline import chartday
+            md, st["chart_of_day"] = chartday.apply(ROOT, cfg, day, md, srec.get("stories", []), run.log.info)
+        except Exception as e:  # noqa: BLE001 - a chart never stops the edition
+            run.log.warning("chart of the day skipped: %s", e)
         if experiment:
             out = experiment_dir(cfg, day)
             out.mkdir(parents=True, exist_ok=True)
@@ -1360,8 +1411,8 @@ def _follow_through(cfg: dict, argv: list) -> int:
 
 
 def _drive_tick(cfg: dict) -> None:
-    """Every 20 minutes: if Steven edited today's Docs (his takes), queue a takes-sync job (auto tier) that applies
-    them and re-publishes. Only after today's edition is out, and never twice for the same edit."""
+    """Every 20 minutes: if Steven edited today's Docs (his takes), or replied with a take after the send (until
+    takes.late_until), queue a takes-sync job (auto tier) that applies them and re-publishes. Only after today's edition is out, and never twice for the same edit."""
     try:
         from pipeline import drivedocs, runner
         from pipeline.mailer import sent_days
@@ -1373,6 +1424,9 @@ def _drive_tick(cfg: dict) -> None:
             return
         changed = drivedocs.pending_edits(ROOT, cfg, day, log=lambda *a: None)
         drivedocs.mark_sync(ROOT, changed)
+        if not changed:                          # a late email or site take (the 06:30 send, 12-15) syncs the same way
+            from pipeline import takes as _takes
+            changed = _takes.late_new(ROOT, cfg, day)
         if changed and not any(f"takes-sync" in p.name for p in
                                list(runner.qdir(ROOT, "pending").glob("*.json")) + list(runner.qdir(ROOT, "waiting").glob("*.json"))):
             jid = f"{dt.datetime.now():%Y%m%d-%H%M}-takes-sync"
@@ -1391,7 +1445,15 @@ def cmd_runner(cfg: dict, argv: list) -> int:
     from pipeline import devenv, runner, service
     from pipeline.releaser import run_in_progress
     sub, rest = (argv or ["status"])[0], (argv or [])[1:]
-    local = {"rehearsal-record": lambda a: (print("rehearsal passed:", runner.record_rehearsal(ROOT, devenv.dev_path(ROOT, cfg))) or 0),
+    def _rehearsal_record(a):
+        print("rehearsal passed:", runner.record_rehearsal(ROOT, devenv.dev_path(ROOT, cfg)))
+        try:                                     # then unshipped work off the Mac (12-15); never fails the rehearsal
+            from pipeline import publish
+            print("backup dev:", publish.backup_dev(ROOT, cfg))
+        except Exception as e:  # noqa: BLE001
+            print(f"backup dev skipped: {e}"[:300])
+        return 0
+    local = {"rehearsal-record": _rehearsal_record,
              "wake-schedule": lambda a: _wake_schedule(cfg),
              "verify": lambda a: _runner_verify(cfg),
              "release": lambda a: cmd_release(cfg, a),
@@ -2823,6 +2885,7 @@ def _fetch_more(run: Run, budget, res: dict, row: dict, fn) -> dict | None:
         res["items"] += out["items"]
         res["sources"] += out["sources"]
         res["skipped"] = (res.get("skipped") or []) + list(out.get("skipped") or [])
+        res["cadence_skipped"] = (res.get("cadence_skipped") or []) + list(out.get("cadence_skipped") or [])
         return out
     if state == "skipped":
         res["skipped"] = (res.get("skipped") or []) + [row["person"]]
@@ -2873,10 +2936,15 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
             status = "partial"
         else:
             with run.stage("fetch") as st:
-                run.log.info("fetching %d sources", len(rows))
+                from pipeline import sourcedecisions       # 12-15: weekly / monthly / paused sources (source_decisions.yaml)
+                plan = sourcedecisions.plan(ROOT)
+                rows = plan.filter_rows(rows, float(lookback_hours or (cfg.get("fetch") or {}).get("lookback_hours", 36)))
+                run.log.info("fetching %d sources%s", len(rows),
+                             f" ({len(plan.skipped)} not due today)" if plan.skipped else "")
                 from pipeline import fetchbudget           # quality push 2: a wall clock on the whole stage (12-08)
                 budget = fetchbudget.from_cfg(cfg)
                 res = fetch.fetch_all(rows, cfg, archive, run.run_id, run.log, lookback_hours, budget=budget)
+                res["cadence_skipped"] = list(plan.skipped)
                 res, out = netcheck.retry_on_outage(
                     res, rows, lambda again: fetch.fetch_all(again, cfg, archive, run.run_id, run.log, lookback_hours,
                                                              budget=budget),
@@ -2920,6 +2988,15 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                                        lambda: xsource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours, budget=budget))
                     if xres is not None:
                         st["x"] = {"new": len(xres["items"]), "mirror": xres["instance"]}
+                if res.get("cadence_skipped"):          # not due today: never a failure, never "partial"
+                    st["cadence"] = {"skipped": len(res["cadence_skipped"]), "sources": res["cadence_skipped"][:200]}
+                    run.log.info("not due today (source_decisions.yaml): %d source(s)", len(res["cadence_skipped"]))
+                try:
+                    noted = sourcedecisions.record(ROOT, res["sources"])
+                    if noted:
+                        st.setdefault("cadence", {})["recorded"] = noted
+                except Exception as e:  # noqa: BLE001 - never blocks the briefing
+                    run.log.warning("source cadence state not saved: %s", e)
                 if res.get("skipped"):
                     st["budget"] = {"minutes": round(budget.seconds / 60, 1), "skipped": res["skipped"]}
                     st["status"] = "partial"
@@ -3281,6 +3358,26 @@ def _retry_outbound(cfg: dict, today: str) -> int:
     except Exception as e:  # noqa: BLE001
         print(f"Slack post skipped: {e}")
     _notify("News pipeline", "Today's edition sent (it had been held back by the release gate).")
+    return 0
+
+
+def cmd_compute(cfg: dict, argv: list) -> int:
+    """./np compute [weeks|days [N]|json]: model and run time per ISO week (or day), measured or estimated."""
+    import json as _json
+    from pipeline import compute
+    what = (argv or ["weeks"])[0]
+    rows = compute.series(ROOT)
+    if what == "json":
+        print(_json.dumps({"days": rows, "weeks": compute.weekly(ROOT, rows=rows), "methods": compute.METHODS},
+                         indent=1, ensure_ascii=False))
+        return 0
+    if what == "days":
+        n = int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 14
+        print(compute.table(rows[-n:], "day"))
+    else:
+        print(compute.table(compute.weekly(ROOT, rows=rows), "week"))
+    print("\nminutes; est = yes where model time is estimated from runs.jsonl and the run logs, "
+          "no where data/compute/llm-calls.jsonl measured it. Fields: pipeline/compute.py METHODS.")
     return 0
 
 
@@ -3885,8 +3982,9 @@ def cmd_backup(cfg: dict, sub: str = "push") -> int:
         print("Set archive.remote_repo in config.yaml (a PRIVATE repo, e.g. sgwoods/news-pipeline).")
         return 1
     try:
-        print(publish.backup_setup(ROOT, repo) if sub == "setup" else publish.backup_push(ROOT))
-    except RuntimeError as e:
+        print(publish.backup_setup(ROOT, repo) if sub == "setup" else
+              publish.backup_dev(ROOT, cfg) if sub == "dev" else publish.backup_push(ROOT))
+    except RuntimeError as e:                  # includes the release gate's refusal (staging, unapproved code)
         print(f"Backup failed: {e}")
         return 1
     return 0
@@ -3951,7 +4049,8 @@ def main() -> int:
     ap.add_argument("--status", action="store_true",
                     help="with --dashboard: which local projects are running, on which port and version (local-ports.tsv)")
     ap.add_argument("--service", nargs="+", metavar="ARG", help="install|remove|status|restart|run|pause|resume [daily|dashboard|ollama]")
-    ap.add_argument("--backup", nargs="?", const="push", choices=["push", "setup"], help="push this repo to its private GitHub remote")
+    ap.add_argument("--backup", nargs="?", const="push", choices=["push", "setup", "dev"],
+                    help="push this repo to its private GitHub remote (dev: unshipped branches as backup/*)")
     ap.add_argument("--site", action="store_true", help="build the static public site into site/")
     ap.add_argument("--publish", nargs="?", const="run", choices=["run", "setup", "restore"],
                     help="build + push the site to the public GitHub repo (setup: create the repo first)")
@@ -4003,6 +4102,7 @@ def main() -> int:
     ap.add_argument("--factcheck", nargs="*", metavar="ARG", help="[DAY] | probe SENTENCE FIGURE: fact-check dry run")
     ap.add_argument("--reader", nargs="*", metavar="ARG", help="check [DAYS]: try the article reader on past items")
     ap.add_argument("--quality", nargs="*", metavar="ARG", help="[DAY|all] | rate DAY SCORE: daily quality scorecard")
+    ap.add_argument("--compute", nargs="*", metavar="ARG", help="weeks | days [N] | json: compute used per week/day")
     ap.add_argument("--profiles", nargs="*", metavar="DAYS", help="sites/sources with no profile in source_profiles.yaml")
     ap.add_argument("--relink", metavar="YYYY-MM-DD", help="fix links + labels in an existing briefing (no model, no audio)")
     ap.add_argument("--feedback", nargs="*", metavar="ARG", help="list | fetch [DAYS] | triage | set ID STATUS | todo ID")
@@ -4015,7 +4115,7 @@ def main() -> int:
     ap.add_argument("--todo", nargs="*", metavar="ARG", help="list | seed | done ID | reopen ID | add TITLE [GROUP]")
     ap.add_argument("--bluesky", nargs="*", metavar="ARG", help="status | fetch [HOURS]  (Bluesky lists + own posts)")
     ap.add_argument("--newsletters", nargs="*", metavar="ARG", help="status | test | fetch [DAYS] | merges  (Gmail label as a source)")
-    ap.add_argument("--email", nargs="*", metavar="ARG", help="status | list | add EMAIL | remove EMAIL | test [EMAIL] [DAY] | send [DAY]")
+    ap.add_argument("--email", nargs="*", metavar="ARG", help="status | list | add EMAIL | remove EMAIL | test [EMAIL] [DAY] | send [DAY] | attachments list [DAY] | attachments backfill [--days N] [--dry-run]")
     ap.add_argument("--rebuild-history", nargs="*", metavar="DAY", help="rebuild every briefing + audio with the current "
                     "profile (optionally FROM [TO]); older versions are kept")
     ap.add_argument("--record", nargs="*", metavar="ARG", help="public record: list | search | words | apply-words | accept ID | deny ID | export")
@@ -4077,6 +4177,8 @@ def main() -> int:
         return cmd_deepdive(cfg, args.deepdive)
     if args.quality is not None:
         return cmd_quality(cfg, args.quality)
+    if args.compute is not None:
+        return cmd_compute(cfg, args.compute)
     if args.consistency is not None:
         return cmd_consistency(cfg, args.consistency)
     if args.takes is not None:

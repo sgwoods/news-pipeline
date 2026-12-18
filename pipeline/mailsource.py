@@ -373,6 +373,7 @@ def parse_message(raw: bytes, newsletters: list, cfg_m: dict, run_id: str, now: 
     from .links import is_tracker
     public = url if url.startswith("http") and not is_tracker(url) else (f"{web.rstrip('/')}/#issue-{item_id(key)[:8]}" if web else "")
     name = n["name"] if n else f"Unlisted: {from_name or from_addr}"
+    links_only = False                               # an unlisted forward: only public links travel, no attachments
     by_owner = from_addr.lower() in [f.lower() for f in cfg_m.get("forwarders", [])]
     forwarded = by_owner and re.match(r"^\s*(fwd?|fw)\s*:", subject, re.I)
     shared = by_owner and _to_share_address(msg)     # sent to the shareable route: Steven says it can be used publicly
@@ -438,13 +439,28 @@ def parse_message(raw: bytes, newsletters: list, cfg_m: dict, run_id: str, now: 
             body = ("Steven forwarded an email that is not from a listed newsletter; only its public links are kept:\n"
                     + "\n".join(keep[:15]))
             n = {**n, "bias": n["bias"] + " Only the links were kept: treat each linked page as the source."}
-    return {"id": item_id(url), "url": url, "public_url": public,
+            links_only = True
+    att = None
+    if not links_only:
+        # attachments and inline images (pipeline/mailassets.py, Steven 12-15): PDF and deck text joins the item,
+        # scrubbed like the body; the files themselves are saved by fetch() for the emails it keeps
+        from . import mailassets
+        att = mailassets.collect(msg, html, cfg_m)
+        if att["text"]:
+            body = (body + "\n\n" + att["text"]).strip()
+    item = {"id": item_id(url), "url": url, "public_url": public,
             "title": subject or "(no subject)", "author": from_name or from_addr, "published": iso(pub),
             "text": body, "text_chars": len(body), "person": name, "tier": (n or {}).get("tier", "unlisted"),
             "flags": (n or {}).get("flags", []), "scrutiny": bool((n or {}).get("scrutiny")),
             "source_kind": "email", "source_url": f"gmail:{cfg_m['label']}", "source_label": "",
             "source_note": (n or {}).get("bias", ""), "from_addr": from_addr, "message_id": mid,
             "fetched_at": iso(now), "run_id": run_id, "unlisted": n is None, "forwarded": bool(forwarded)}
+    if att and att["parts"]:
+        from .mailassets import meta
+        item["attachments"] = meta(att["parts"])
+    if att and att["skipped"]:
+        item["attachments_skipped"] = dict(att["skipped"])
+    return item
 
 
 def _seen(root: Path) -> dict:
@@ -485,9 +501,19 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
     budget (fetchbudget.Budget, the fetch stage's): no new message is started once it is spent (the rest wait for the
     next run, still unseen), and at the deadline the IMAP socket is cut, so a read blocked on a dead connection returns.
     A connection error mid-read (12-08: BrokenPipeError after 13 hours) keeps what was read and is reported as a
-    failed source ("stopped"), never raised: the run goes on."""
+    failed source ("stopped"), never raised: the run goes on.
+    source_decisions.yaml (pipeline/sourcedecisions.py): email arrives by itself, so only `paused` applies: a paused
+    newsletter's issues are marked read and dropped, and it is left out of the per-source records ("cadence_skipped")."""
+    from . import sourcedecisions
     m = mcfg(cfg)
     newsletters = load_newsletters(root)
+    plan = sourcedecisions.plan(root)
+    paused = set()
+
+    def is_paused(name: str) -> bool:
+        if name not in paused and not plan.check(name, "Email", push=True)[0]:
+            paused.add(name)
+        return name in paused
     now = dt.datetime.now(UTC)
     since = now - dt.timedelta(days=lookback_days or m["lookback_days"])
     seen = _seen(root)
@@ -505,6 +531,13 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
         from .fetchbudget import on_deadline
         stop = on_deadline(budget, box.abort)
     stopped, left_over = "", 0
+    from .mailassets import Store, acfg
+    store = Store(root, m, run_id, log=log.info) if acfg(m).get("enabled", True) else None
+    linked = None                                         # linked newsletter images (pipeline/linkedimages.py, 12-15)
+    if store is not None:
+        from . import linkedimages
+        if linkedimages.lcfg(m).get("enabled", True):
+            linked = linkedimages.Fetcher(store, m, cfg={**cfg, "email_sources": m}, log=log.info, budget=budget)
     try:
         typ, _ = box.select(m["label"], readonly=True)
         if typ != "OK":
@@ -554,11 +587,19 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
                 if it["unlisted"]:
                     unlisted[it["from_addr"]] = {"name": it["author"], "subject": it["title"], "date": it["published"][:10]}
                     continue                # not eligible (a notice, a person, Steven): shown on the Sources page
+            if is_paused(it["person"]):
+                continue                    # paused in source_decisions.yaml: read, not kept
             items.append(it)
+            if store is not None and it.get("attachments"):
+                store.add(it, parts[0][1])          # attachments and images -> data/assets (never raises)
+            if linked is not None:
+                linkedimages.from_raw(linked, it, parts[0][1])   # remote <img> charts -> data/assets (never raises)
             st = stats.setdefault(it["person"], {"new": 0, "latest": ""})
             st["new"] += 1
             st["latest"] = max(st["latest"], it["published"][:10])
     finally:
+        if linked is not None:
+            linked.close()
         if stop is not None:
             stop.set()
         try:
@@ -569,6 +610,10 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
         log.warning("  gmail: finished after the run stopped waiting; nothing saved, the next run reads them")
         return {"items": [], "sources": [], "unlisted": {}, "confirms": {}, "added": [], "skipped": ["Gmail newsletters"]}
     _save_seen(root, seen)
+    if store is not None and (store.stats["messages"] or store.stats["skipped"]):
+        log.info("  gmail attachments: %s", store.summary())
+    if linked is not None and (linked.stats["emails"] or linked.stats["skipped"]):
+        log.info("  gmail linked images: %s", linked.summary())
     if unlisted or added:
         p = root / "data" / "state" / "email-unlisted.json"
         old = {}
@@ -597,12 +642,85 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_days: int | None = N
     if confirms:
         log.warning("  %d subscription(s) need a confirm click (under the label): %s",
                     len(confirms), ", ".join(confirms))
-    per = [{"person": n, "kind": "email", "url": f"gmail:{m['label']}", "status": "ok", **s} for n, s in stats.items()]
+    for n in list(stats):
+        is_paused(n)
+    per = [{"person": n, "kind": "email", "url": f"gmail:{m['label']}", "status": "ok", **s} for n, s in stats.items()
+           if n not in paused]
     if stopped:
         per.append({"person": "Gmail newsletters", "kind": "email", "url": "gmail", "status": "error",
                     "error": f"stopped: {stopped}; {left_over} message(s) left for the next run"[:300]})
+    if paused:
+        log.info("  gmail: %d paused newsletter(s) left out (source_decisions.yaml)", len(paused))
     return {"items": items, "sources": per, "unlisted": unlisted, "confirms": confirms, "added": added,
-            "skipped": ["Gmail newsletters"] if left_over and not stopped else []}
+            "skipped": ["Gmail newsletters"] if left_over and not stopped else [],
+            "cadence_skipped": sorted(f"{n} (paused)" for n in paused)}
+
+
+def backfill_attachments(root: Path, cfg: dict, days: int = 30, dry_run: bool = False, log=print,
+                         linked: bool = True) -> dict:
+    """./np email attachments backfill: re-read messages under the sources label from the last DAYS days over the
+    same guarded, read-only connection, and save the attachments and images of those already archived as items
+    (pipeline/mailassets.py). Nothing is archived again, nothing is marked or moved, the seen list is untouched.
+    dry_run: counts only, nothing written to data/assets."""
+    from .archive import read_jsonl
+    from .mailassets import Store
+    m = mcfg(cfg)
+    newsletters = load_newsletters(root)
+    known = {r.get("id") for r in read_jsonl(root / cfg.get("paths", {}).get("index", "data/index.jsonl"))}
+    now = dt.datetime.now(UTC)
+    since = now - dt.timedelta(days=max(1, int(days)))
+    store = Store(root, m, "backfill", log=log, dry_run=dry_run)
+    counts = {"messages": 0, "archived": 0, "not_archived": 0, "with_attachments": 0, "errors": 0,
+              "linked_candidates": 0}
+    from . import linkedimages                # linked newsletter images too (Steven, 12-15: "agree on all")
+    fetcher = linkedimages.Fetcher(store, m, cfg=cfg, log=log) if linked and not dry_run else None
+    box = connect(cfg, "attachments-backfill")
+    try:
+        typ, _ = box.select(m["label"], readonly=True)
+        if typ != "OK":
+            raise MailError(f"Gmail label {m['label']!r} not found")
+        typ, data = box.search(None, "SINCE", since.strftime("%d-%b-%Y"))
+        uids = (data[0].split() if typ == "OK" and data and data[0] else [])[-2000:]
+        for u in uids:
+            counts["messages"] += 1
+            try:
+                typ, parts = box.fetch(u, "(RFC822)")
+            except (OSError, imaplib.IMAP4.error) as e:
+                log(f"  connection lost after {counts['messages'] - 1} message(s): {type(e).__name__}")
+                counts["errors"] += 1
+                break
+            if typ != "OK" or not parts or not isinstance(parts[0], tuple):
+                continue
+            it = parse_message(parts[0][1], newsletters, m, "backfill", now)
+            if not it or it["id"] not in known:
+                counts["not_archived"] += 1           # never an item (unlisted, notice, company, paused): not kept
+                continue
+            counts["archived"] += 1
+            if it.get("attachments"):
+                counts["with_attachments"] += 1
+                store.add(it, parts[0][1])
+            elif it.get("attachments_skipped"):
+                for why, k in it["attachments_skipped"].items():
+                    store._skip(why, k)
+            if linked and dry_run:                    # count what would be fetched, fetch nothing
+                counts["linked_candidates"] += linkedimages.count_candidates(it, parts[0][1], cfg)
+            elif fetcher is not None:
+                linkedimages.from_raw(fetcher, it, parts[0][1])
+    finally:
+        if fetcher is not None:
+            fetcher.close()
+        try:
+            box.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    log(f"Attachments backfill ({'dry run, nothing written' if dry_run else 'saved'}), last {days} day(s): "
+        f"{counts['messages']} message(s) read, {counts['archived']} archived item(s), {counts['with_attachments']} "
+        f"with attachments or images, {counts['not_archived']} not archived (skipped)")
+    log("  " + store.summary())
+    if linked:
+        log("  linked images: " + (f"{counts['linked_candidates']} would be fetched (before the run caps)" if dry_run
+                                    else fetcher.summary()))
+    return {**counts, **store.stats, **({"linked_images": fetcher.stats} if fetcher is not None else {})}
 
 
 def adopt_unlisted(root: Path, m: dict, log=None) -> list:

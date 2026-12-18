@@ -24,6 +24,10 @@ Tiers (proposals only; Steven decides; nothing here edits a source file):
              never placed); a source first seen in the last NEW_DAYS days is marked too new to judge
 A list or channel fetcher (a Bluesky list, a Slack channel) whose items are credited to their authors is shown apart,
 with its members' totals; a fetcher missing from the last RETIRED_RUNS healthy runs is listed as no longer fetched.
+Each row also shows its decision in source_decisions.yaml (pipeline/sourcedecisions.py: daily, weekly, monthly,
+occasional, paused); with one, the proposal is "as decided" unless the data disagrees (a core source read less than
+daily, a source read daily that the data would slow, a review date reached). A source read less than daily on purpose
+is never "no longer fetched", and a paused one is listed even with nothing in the window.
 Read-only: it reads the archive under ROOT and writes only where --md points (network names left out there).
 """
 from __future__ import annotations
@@ -33,6 +37,9 @@ import json
 import math
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from . import sourcedecisions as sd
+from .sourcedecisions import handle_of
 
 DAYS = 30
 NEW_DAYS = 14
@@ -152,7 +159,7 @@ def _blank(name: str, chan: str) -> dict:
     return {"name": name, "channel": chan, "origin": "", "fetched": 0, "kept": 0, "considered": 0,
             "placed": {s: 0 for s in SECTIONS}, "leads": 0, "dives": 0, "cited": 0, "used_days": set(),
             "last_used": "", "newest_item": "", "first_seen": "", "attempts": 0, "failures": 0, "urls": {},
-            "tiers": set(), "feeds": set(), "backup": False}
+            "tiers": set(), "feeds": set(), "backup": False, "handles": set()}
 
 
 def collect(root: Path, days: int = DAYS, end: str | None = None) -> dict:
@@ -188,6 +195,8 @@ def collect(root: Path, days: int = DAYS, end: str | None = None) -> dict:
         src[r["id"]] = key
         links.setdefault(norm_url(r.get("url", "")), r["id"])
         seen(row(*key), str(r.get("first_seen", ""))[:10])
+        if key[1] in ("X", "Bluesky") and handle_of(r.get("url", "")):
+            row(*key)["handles"].add(handle_of(r.get("url", "")))
     sdir = root / "data/summaries"
     for p in sorted(sdir.glob("*.jsonl")) if sdir.exists() else []:
         day = p.stem
@@ -201,6 +210,8 @@ def collect(root: Path, days: int = DAYS, end: str | None = None) -> dict:
             links.setdefault(norm_url(it.get("url", "")), it["id"])
             if day < start:
                 continue
+            if key[1] in ("X", "Bluesky") and handle_of(it.get("url", "")):
+                row(*key)["handles"].add(handle_of(it.get("url", "")))
             for r in [row(*key)] + ([urow(surl[it["id"]])] if it["id"] in surl else []):
                 r["fetched"] += 1
                 r["kept"] += it.get("keep") is True
@@ -277,10 +288,17 @@ def collect(root: Path, days: int = DAYS, end: str | None = None) -> dict:
                 u["error"] = str(s.get("error") or s.get("status") or "")[:120]
 
     og = _origins(root)
+    decisions = sd.load(root)                           # source_decisions.yaml: how often each source is read
+
+    def decision(r):
+        return sd.find(decisions, r["name"], r["channel"], list(r["urls"]), list(r["handles"]))
+
     for name, nl in og["newsletters"].items():          # configured newsletters that sent nothing still show
         row(name, "Email")["backup"] = bool(nl.get("backup"))
 
     def stale(r):                                       # a fetcher renamed or removed during the window
+        if (decision(r) or {}).get("cadence", "daily") != "daily":
+            return False                                # not fetched every day on purpose (source_decisions.yaml)
         return r["attempts"] and not r["fetched"] and r.get("last_run", 0) <= healthy - RETIRED_RUNS
 
     fetchers: dict = {}                                 # fetch URL -> how many current sources are read from it
@@ -290,6 +308,7 @@ def collect(root: Path, days: int = DAYS, end: str | None = None) -> dict:
     out, lists, retired = [], [], []
     for r in rows.values():
         live = r["fetched"] or r["attempts"] or r["used_days"] or (r["channel"] == "Email" and r["name"] in og["newsletters"])
+        live = live or (r["name"] and decision(r))
         if not live:
             continue                                    # archived once, long ago, not fetched in the window
         if stale(r):
@@ -311,6 +330,14 @@ def collect(root: Path, days: int = DAYS, end: str | None = None) -> dict:
         r["origin"] = "list or channel" if r.get("container") else origin(r["name"], r["channel"], r["tiers"], og)
         r["tracked"] = tracked(r, og)
         r["tier"], r["why"], r["proposal"] = judge(r, days, end)
+        e = None if r.get("container") else decision(r)
+        r["decision"] = {k: e[k] for k in ("cadence", "why", "by", "decided", "review")} if e else None
+        if e and e.get("importance") == "high":           # Steven's important sources: kept as decided, judged by hand
+            r["proposal"] = f"as decided: {e['cadence']} (important: review on importance, ratings and accuracy)"
+        elif e:                                           # propose a change only when the data disagrees with it
+            change = sd.reconcile(r, e, end, sd.recommend(r)[0])
+            r["proposal"] = change or f"as decided: {e['cadence']}"
+        r["handles"] = sorted(r["handles"])
         r["used_days"] = len(r["used_days"])
         r["tiers"] = sorted(r["tiers"] - {""})
         r["feeds"] = sorted(r["feeds"] - {""})
@@ -392,7 +419,8 @@ def render_text(rep: dict, redact=()) -> str:
          f"{rep['dives']} deep dives, {rep['runs']} fetch runs ({rep['outage_runs']} outage runs left out)",
          "Tiers: " + ", ".join(f"{t} {n}" for t, n in c.items()) + f"  (core = used on {rep['core_days']}+ days)",
          "", f"{'tier':7} {'source':42} {'channel':9} {'fetch':>5} {'kept':>5} {'cons':>5} "
-         f"{'must/worth/brief/other':>22} {'lead':>4} {'dive':>4} {'cited':>5} {'days':>4} {'last used':10} fails  proposal"]
+         f"{'must/worth/brief/other':>22} {'lead':>4} {'dive':>4} {'cited':>5} {'days':>4} {'last used':10} fails  "
+         f"{'decided':10} proposal"]
     for r in rep["rows"] + [None] + rep["lists"]:
         if r is None:
             L += ["", "Lists and channels (their items are counted above under each author; Slack channels share one "
@@ -401,22 +429,30 @@ def render_text(rep: dict, redact=()) -> str:
         fails = f"{r['failures']}/{r['attempts']}" if r["attempts"] else "-"
         L.append(f"{r['tier']:7} {_name(r, redact)[:42]:42} {r['channel']:9} {r['fetched']:5} {r['kept']:5} "
                  f"{r['considered']:5} {_placed(r):>22} {r['leads']:4} {r['dives']:4} {r['cited']:5} "
-                 f"{r['used_days']:4} {r['last_used'] or '-':10} {fails:6} {r['proposal']}")
+                 f"{r['used_days']:4} {r['last_used'] or '-':10} {fails:6} {_decided(r):10} {r['proposal']}")
     if rep["retired"]:
         L += ["", "No longer fetched (renamed or removed during the window): "
               + ", ".join(redact.get(n, n) for n in rep["retired"])]
     return "\n".join(L)
 
 
+def _decided(r: dict, why: bool = False) -> str:
+    """The source's current decision (source_decisions.yaml): its cadence, with the reason in Markdown."""
+    d = r.get("decision")
+    if not d:
+        return "-"
+    return f"{d['cadence']}: {d['why']}" if why and d.get("why") else d["cadence"]
+
+
 def _md_table(rows: list, redact: set) -> list:
     L = ["| Source | Channel | From | Fetched | Kept | Considered | Must / Worth / Brief / Other | Leads | Dives | "
-         "Cited | Days used | Last used | Fetch fails | Why | Proposal |",
-         "|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|---|---|---|"]
+         "Cited | Days used | Last used | Fetch fails | Why | Decision | Proposal |",
+         "|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|---|---|---|---|"]
     for r in rows:
         fails = f"{r['failures']}/{r['attempts']}" if r["attempts"] else "-"
         L.append(f"| {_name(r, redact)} | {r['channel']} | {r['origin']} | {r['fetched']} | {r['kept']} | "
                  f"{r['considered']} | {_placed(r)} | {r['leads']} | {r['dives']} | {r['cited']} | {r['used_days']} | "
-                 f"{r['last_used'] or '-'} | {fails} | {r['why']} | {r['proposal']} |")
+                 f"{r['last_used'] or '-'} | {fails} | {r['why']} | {_decided(r, True)} | {r['proposal']} |")
     return L
 
 
@@ -435,7 +471,8 @@ def render_md(rep: dict, redact=()) -> str:
          "Columns: *Fetched* new items archived; *Kept* by the filter; *Considered* by the editor for a published "
          "edition; *Must / Worth / Brief / Other* stories it supplied in each section (Other: Money and Recommended "
          "reading); *Leads* stories it led; *Dives* deep dives citing it; *Cited* all of those; *Fetch fails* "
-         "failed / attempted fetches on healthy runs.", ""]
+         "failed / attempted fetches on healthy runs; *Decision* how often it is read (source_decisions.yaml; "
+         "none: daily), and the proposal changes it only when the data disagrees.", ""]
     for t, title in (("broken", "Broken"), ("core", "Core"), ("watch", "Watch"), ("quiet", "Quiet")):
         rows = [r for r in rep["rows"] if r["tier"] == t]
         if not rows:

@@ -29,6 +29,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import hubquality as _hq
+
 PROJECT_ID = "ai-briefing"
 HUB_REPO = "sgwoods/public"
 HUB_DIR = ".hub"
@@ -179,7 +181,8 @@ def brand_style(root: Path) -> str:
             f"    .ab-brand img{{width:64px;height:64px;border-radius:50%;border:3px solid {c('teal')};object-fit:cover}}\n"
             f"    .ab-brand h1{{margin:0}} .ab-tag{{margin:2px 0 0;color:{c('teal')};font-weight:600}}\n"
             f"    .hero .button{{background:{c('teal')};border-color:{c('teal')};color:#fff}}\n"
-            f"    @media (prefers-color-scheme: dark){{.ab-tag{{color:{c('on_deep')}}}}}\n  </style>")
+            f"    @media (prefers-color-scheme: dark){{.ab-tag{{color:{c('on_deep')}}}}}\n"
+            + _hq.style() + "  </style>")
 
 
 def page(m: dict, cfg: dict, root: Path) -> str:
@@ -232,7 +235,7 @@ def page(m: dict, cfg: dict, root: Path) -> str:
     </ul>
   </section>
 
-{release_notes(root, site, e)}
+{_hq.section(root, e)}{release_notes(root, site, e)}
   <section class="panel">
     <h2>How it is made</h2>
     <div class="grid">
@@ -358,6 +361,13 @@ def push(root: Path, cfg: dict, log=print, retries: int = 3) -> str:
     """Write the two files into the hub clone and push only them (no force; reconcile with main and retry)."""
     from .release import require
     require(root, cfg, "hub push")
+    import os
+    if not os.environ.get("NP_TESTING"):              # development effort, read before the transcripts age out
+        try:
+            from . import deveffort
+            deveffort.record(root)
+        except Exception as ex:  # noqa: BLE001
+            log(f"hub: development effort not recorded ({ex})")
     hub = root / HUB_DIR
     if not (hub / ".git").exists():
         raise HubExportError(f"no hub clone at {HUB_DIR}/: git clone --depth 1 --filter=blob:none --sparse "

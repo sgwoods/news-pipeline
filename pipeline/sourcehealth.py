@@ -8,6 +8,9 @@ Status
                            1.5x the newsletter's own `every_days` cadence when newsletters.yaml gives one)
     ingesting              items arriving (a newsletter marked `backup: true` counts as ingesting while its web
                            feed is; the email never arriving is not a gap)
+    paused                 not fetched on purpose (source_decisions.yaml, pipeline/sourcedecisions.py), until its
+                           review date; never "needs work". A weekly, monthly or occasional source is quiet only once
+                           CADENCE_SLACK of its own period has passed with nothing new (and never under QUIET_DAYS).
 
 Category: where it comes from (X, Bluesky, Email newsletter, RSS feed, Web page, Slack) and, when it fails, why
 (HTTP 403 blocked, HTTP 404 moved, rate limited, server error, timeout, unreadable feed, no X mirror answered,
@@ -30,7 +33,9 @@ from urllib.parse import urlsplit
 QUIET_DAYS = 21
 NEWSLETTER_QUIET_DAYS = 14
 CADENCE_SLACK = 1.5                       # a newsletter is quiet once it is this many cadences overdue
-STATUS_ORDER = {"failing": 0, "known, not ingested": 1, "quiet": 2, "ingesting": 3}
+STATUS_ORDER = {"failing": 0, "known, not ingested": 1, "quiet": 2, "ingesting": 3, "paused": 4}
+CHANNELS = {"RSS feed": ("Web feed", "Web page"), "Web page": ("Web feed", "Web page"), "X": ("X",),
+            "Bluesky": ("Bluesky",), "Email newsletter": ("Email",), "Slack": ("Slack",)}
 KIND_LABEL = {"x": "X", "bluesky": "Bluesky", "email": "Email newsletter", "rss": "RSS feed", "feed": "RSS feed",
               "atom": "RSS feed", "page": "Web page", "pages": "Web page", "sitemap": "Web page", "shared": "Slack",
               "slack": "Slack", "podcast": "Podcast", "youtube": "YouTube", "link": "Deep-dive citation"}
@@ -102,12 +107,13 @@ def _row(name, kind, url, status, why, count, newest, tier, note=""):
 
 
 def table(rows: list, last_status: dict, newsletters: list, x_status: dict, bluesky_cfg: dict, index_rows: list,
-          dropped_links: list | None = None, today: dt.date | None = None) -> list:
+          dropped_links: list | None = None, today: dt.date | None = None, decisions: list | None = None) -> list:
     """All sources -> [{name, category, url, status, why, items, newest, tier, note, priority}], priority order.
     rows: sources.yaml entries enriched as on the Sources page ({person, kind, url, tier, last, archived, newest});
     last_status: {(person, url): newest per_source fetch record}; newsletters: mailsource.status()["newsletters"];
     x_status: xsource.status(); bluesky_cfg: config bluesky; index_rows: data/index.jsonl;
-    dropped_links: URLs the deep dives dropped as unreachable (data/deepdives.jsonl sources_dropped)."""
+    dropped_links: URLs the deep dives dropped as unreachable (data/deepdives.jsonl sources_dropped);
+    decisions: sourcedecisions.load() (a source not fetched daily on purpose is never failing for it)."""
     today = today or dt.date.today()
     out, seen = [], set()
 
@@ -193,18 +199,37 @@ def table(rows: list, last_status: dict, newsletters: list, x_status: dict, blue
         out.append(_row(host, "Deep-dive citation", f"https://{host}/", "known, not ingested", "bot wall / paywall", 0, "", "",
                         f"dropped {n} times as unreachable when a deep dive cited it"))
 
+    if decisions:
+        _apply_decisions(out, decisions, today)
     for r in out:
         m = re.search(r"dropped (\d+)", r["note"])
         gap = int(m.group(1)) if m else r["items"]
         r["_key"] = (STATUS_ORDER.get(r["status"], 9), 0 if "close" in r["tier"].lower() else 1, -gap, r["category"], r["name"])
     out.sort(key=lambda r: r.pop("_key"))
     for i, r in enumerate(out, 1):
-        r["priority"] = i if r["status"] != "ingesting" else ""
+        r["priority"] = i if r["status"] not in ("ingesting", "paused") else ""
     return out
+
+
+def _apply_decisions(out: list, decisions: list, today: dt.date) -> None:
+    from . import sourcedecisions as sd
+    for r in out:
+        e = sd.find(decisions, r["name"], CHANNELS.get(r["category"]), r["url"] if r["url"].startswith("http") else ())
+        if not e or e["cadence"] == "daily":
+            continue
+        if e["cadence"] == "paused" and not sd.due(e, None, today):
+            r["status"], r["why"] = "paused", e["why"] or "paused"
+            r["note"] = f"review {e['review']}" if e["review"] else f"decided {e['decided']}".strip()
+            continue
+        if e["cadence"] in sd.PERIOD:
+            r["note"] = (r["note"] + "; " if r["note"] else "") + f"read {e['cadence']}"
+            d = _days_since(r["newest"], today) if r["newest"] else None
+            if r["status"] == "quiet" and d is not None and d <= max(QUIET_DAYS, sd.PERIOD[e["cadence"]] * CADENCE_SLACK):
+                r["status"], r["why"] = "ingesting", ""
 
 
 def summary(t: list) -> dict:
     """{status: n} and {category: n} over the sources that need work."""
-    bad = [r for r in t if r["status"] != "ingesting"]
+    bad = [r for r in t if r["status"] not in ("ingesting", "paused")]
     return {"status": dict(Counter(r["status"] for r in t)),
             "categories": dict(Counter(f"{r['category']} · {r['why']}" for r in bad).most_common())}

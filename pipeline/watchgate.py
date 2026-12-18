@@ -191,6 +191,7 @@ def _backend(cfg: dict, timeout: int):
     if os.environ.get("NP_TESTING"):                    # tests never reach a real local model
         raise llmmod.LLMError("no local model in tests")
     b = llmmod.Local(((cfg or {}).get("llm") or {}).get("local") or {})
+    b.stage = "watchgate"
     b.timeout = min(b.timeout, timeout)
     b.check()
     return b

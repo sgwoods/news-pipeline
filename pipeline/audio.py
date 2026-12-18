@@ -88,8 +88,16 @@ def parse_briefing(md: str) -> dict:
              for ln in sections.get("Worth knowing", "").splitlines() if ln.startswith("- ")]
     top = [_strip_links(ln[2:]) for ln in sections.get("Top of mind", "").splitlines() if ln.startswith("- ")]
     questions = [_strip_links(ln[2:]) for ln in sections.get("Open questions", "").splitlines() if ln.startswith("- ")]
+    from .chartday import parse as chart_of_day
+    cd = chart_of_day(md) or {}
     return {"title": title, "day_in_brief": brief.group(1).strip() if brief else "", "stories": stories,
-            "worth": worth, "top": top, "questions": questions}
+            "worth": worth, "top": top, "questions": questions,
+            "chart_story": cd.get("n", 0) if cd.get("kind") == "must" and cd.get("src") else 0}
+
+
+CHART_NOTE = (" Today's written notes carry a chart on this story. You may end this story with one sentence such as "
+              "\"There's a chart on this in today's notes, linked as always in the show notes.\" Never read a number "
+              "off the chart, and never describe what it looks like.")
 
 
 _TEASERS: dict = {}       # briefing text hash -> the cold-open teaser build_script's episode call wrote for it
@@ -176,6 +184,8 @@ def _plan_spec(b: dict, cfg: dict) -> list:
         body = "\n".join([f"Headline: {st['headline']}", f"Sources: {st.get('who', '')}"] +
                           [f"{k}: {v}" for k, v in fields.items()])
         last = " This is the last of the main stories; say so." if i == n and n > 1 else ""
+        if b.get("chart_story") == i:            # chart of the day (pipeline/chartday.py): mentioned, never read
+            last = CHART_NOTE + last
         dev = re.search(r"day (\d+)", st.get("Developing", ""))
         if st.get("Today's deep dive"):          # the deep dive tells it: no story twice in one episode
             plan.append((f"Story {i}", body, "About 50 words, never more than 70.",
@@ -274,7 +284,8 @@ def _plan(b: dict, cfg: dict) -> list:
                 body = "\n".join([f"Headline: {st['headline']}", f"Sources: {st.get('who', '')}"] +
                                  [f"{k}: {v}" for k, v in fields.items()])
                 plan.append((f"Story {i}", body, f"About {per_story} words.",
-                             f"Story {i} of {n} in the main section. Open with a transition from what came before."))
+                             f"Story {i} of {n} in the main section. Open with a transition from what came before."
+                             + (CHART_NOTE if b.get("chart_story") == i else "")))
         elif sec == "worth" and b["worth"]:
             plan.append(("Worth knowing", "\n".join(b["worth"]), f"About {max(150, int(rest * 0.7))} words.",
                          "A quick round-up of shorter items: one or two sentences each, with a clear turn between them."))
@@ -631,12 +642,14 @@ class MacSay:
         aiff.unlink(missing_ok=True)
 
 
-def engine_from(cfg: dict, voice: str = None):  # noqa: D103
+def engine_from(cfg: dict, voice: str = None, speed: float = None):
+    """The TTS engine; SPEED overrides audio.speed (the deep dive keeps its own, audio.deepdive_speed)."""
     a = cfg.get("audio", {})
     eng = a.get("engine", "kokoro")
+    sp = float(a.get("speed", 1.0) if speed is None else speed)
     if eng == "say":
-        return MacSay(voice or a.get("say_voice", ""), a.get("speed", 1.0))
-    return Kokoro(voice or a.get("voice", "af_heart"), a.get("speed", 1.0), a.get("lang", "a"))
+        return MacSay(voice or a.get("say_voice", ""), sp)
+    return Kokoro(voice or a.get("voice", "af_heart"), sp, a.get("lang", "a"))
 
 
 def _silence(path: Path, seconds: float, rate: int = 24000):

@@ -5,6 +5,92 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## Unreleased
+
+## v0.2.69-beta · 2026-12-18
+- **Public code export** (12-17): tests that need private files (config.yaml, pipeline/export.py) skip in the public
+  copy, and the export invariant applies where export.py exists; the 0.2.68 follow-through had refused the public
+  push because of them (Steven, 12-17: "1 yes").
+- **Chart of the day threshold** 6 → 5.5, tuned read-only on 12-11..12-17 after backfilling linked images.
+- **Nightly off-Mac backup of unshipped work** (Steven, 12-15): `./np backup dev` pushes dev and every code-thread
+  branch to the PRIVATE repo as `backup/<branch>`, from production only (staging still refuses every outbound action),
+  right after the nightly rehearsal records its result (a backup failure never fails the rehearsal).
+- The attachments backfill also recovers linked newsletter images (`--no-linked` to skip; a dry run counts
+  what would be fetched and fetches nothing). Steven, 12-15: "agree on all".
+- **Linked newsletter images** (Steven, 12-15: "yes"): the remote `<img>` charts in listed newsletters are fetched
+  through the network guard into the private asset store (`origin: "linked"`, `src_url`), after dropping pixels,
+  trackers, logos and icons and any URL carrying a recipient id; capped per image, issue and run
+  (`email_sources.linked_images`). Forwards and shared material are never fetched.
+- **Article figures**: the reader records the figure images and og:image of the articles it reads in full
+  (`data/state/figures.jsonl`; URLs only).
+- **Chart of the day** (Steven, 12-15): one published chart on a top story, after Must read, in the edition, site
+  and email: hotlinked from its source with alt text, credited "Chart: <source>, <link>", described from its own
+  caption and related to its story. Scored for timeliness, story link, source weight and chart-likeness; none below
+  `edition.chart_of_day.min_score`. The podcast may mention it after the story; the show notes link it; the scorecard
+  checks it; the 15:30 draft email lists the top candidate.
+- **Checks**: the email privacy gate also checks image URLs; the site scan refuses a page showing a linked image from
+  a forwarded or shared email; site images only from https URLs.
+
+## v0.2.68-beta · 2026-12-16
+- **Newsletter and podcast quality apart** (Steven, 12-15: "focusing not only on podcast quality but newsletter
+  quality too - related but not identical"): the weekly critic email reports each product this week and as a 4-week
+  trend; the hub page shows both scores, a goal for each, which product each daily check judges, and a roadmap
+  area for the newsletter as a product.
+- **Science-AI forward and workflow-adoption sources** (Steven, 12-15): Bluesky accounts for Alán Aspuru-Guzik and the
+  Acceleration Consortium; source decisions keep a `category`; the X account cap applies after pauses, so paused
+  accounts no longer crowd out new ones. (X accounts and feeds were added in production: x.yaml, sources.yaml.)
+- **Email attachments and charts are kept** (Steven, 12-15: "many of these charts carry a HUGE amount of important
+  information"): attachments and inline images of the newsletter emails are saved to the private store data/assets
+  (deduped by hash, pixels and logos skipped, sizes capped), and PDF and deck text joins the item, scrubbed like the
+  body (pipeline/mailassets.py, pypdf added). `./np email attachments list | backfill`. The site scan refuses stored
+  assets and the code export never includes data/ (release-gate invariants).
+- **Reference reports** (Steven, 12-15: the Battery Ventures State of AI 2026, "a critical annual report to take into
+  account as prioritizations, state of the art and future projections"): kept for a year in data/reference/; the
+  editor sees its titles as background with whose view it is, never as evidence or figures (pipeline/reference.py).
+  Source decisions gain an `annual` cadence.
+- **Important sources** (Steven, 12-15): `importance: high` in source_decisions.yaml keeps a source as decided (never
+  paused or slowed on volume); the yield report marks it for review on importance, popularity, our ratings and the
+  accuracy of what it supplied, looking back. A private `selected_by` note is kept and never shown or exported;
+  source_decisions.yaml joins the never-export list.
+- **Bluesky custom feeds** (Steven, 12-15: "lots of content I am not following or on my own internal lists that seem
+  very valuable"): `bluesky.feeds` reads feed generators like lists. AI/ML Feed: Blend (a machine-learning community's
+  new and popular posts) from the public API; Paper Skygest (papers discussed by the accounts the owner follows)
+  signed in as the owner with an app password (`BLUESKY_APP_PASSWORD`, Keychain; read-only use), 40 posts each a run.
+- **Source decisions** (Steven, 12-15: "lets maintain a list of decisions (paused, or whatever) for content"): a
+  register of how often each source is read, `source_decisions.yaml` (daily, weekly, monthly, occasional, paused, with
+  why, date, by and a review date; pipeline/sourcedecisions.py). The fetch skips what is not due (never counted as a
+  failure), a weekly or monthly fetch reads back over its whole period, X and Bluesky list members can be paused by
+  handle, email newsletters by name. The yield report shows each source's decision and proposes a change only when
+  the data disagrees; `./np sources decide --propose | --apply-proposed | list`. Source health shows paused sources
+  apart and judges "quiet" by a source's own cadence.
+- **Steven's decisions of 12-15** ("agree with all 1-4 recommendations"):
+  - Send at build time: the takes cutoff moves from 09:15 to 06:30 and the morning check from 08:00 to 06:00 (its rebuild margin 35 → 25 minutes). A take
+    that arrives after the send (email reply or site box) updates the site until noon (`takes.late_until`), through the
+    same 20-minute sync as edited Docs; the email and audio stay as sent.
+  - Voice speed 1.08 for the briefing (about 150 words a minute); the deep dive keeps 1.0 (`audio.deepdive_speed`).
+  - A ~180-word budget per Must read item: "What happened" is written in at most 55 words (was 70), and when the
+    edition is still over the cap after the short sections, Must read items after the lead lose their optional lines
+    (another view, then "Who they are"); the core lines and the lead's case for and against always stay.
+  - The headline check keeps the model's reasoning and its 15-minute budget.
+- Weekly critic: reliability (Timeliness & cadence) and show quality (the other nine characteristics, weights
+  rescaled) reported apart, beside the combined overall, each as this week and a trailing 4-week trend (mean of the
+  critic weeks in the window; a missing week such as 11-28 is skipped). A small table in the email above the
+  characteristic chart; `ours.pillars` and `ours.trend` on new data/critic/<date>.json records (past records are not
+  rewritten); `critic.pillars(record)` and `critic.trend(root, weeks=4)` for the hub and dashboard. Reporting only:
+  rubric, weights and scores unchanged.
+- Compute log: every model call (claude -p, the Anthropic API, the local model, and the evening login probe) appends
+  one line to data/compute/llm-calls.jsonl: stage, backend, model, wall seconds, ok, characters in and out, and
+  tokens when the backend reports them. Committed with the run like the rest of data/. Never raises; off in tests.
+- `./np compute [weeks|days N|json]`: model and run minutes per ISO week or day (pipeline/compute.py), measured
+  from the call log where it covers the day, else estimated backwards from runs.jsonl and the run logs (pauses over
+  ten minutes, the Mac asleep or waiting for a login, are counted as idle, not compute).
+- **Hub page: quality first** (Steven, 12-15: "promote quality assessments (not traffic) more highly on the project
+  main page"). New panels above the release notes: Quality, measured (the weekly critic score against the field
+  median, other shows never named; goals as levels held two weeks; numbered markers for what moved the score and
+  when it was or will be fixed; the daily checks and what addresses each frequent miss), Effort and compute
+  (development tokens per week with agent-hours second, the pipeline's own model and voice minutes; estimates
+  marked) and a Roadmap. Text in `docs/public/quality-timeline.yaml`.
+
 ## v0.2.67-beta · 2026-12-15
 - **Owner's name and opinions** (Steven, 12-15: "these are my own github projects so I dont see why to avoid my name
   ... I do want my personal opinions to be my own not generated by AI"): the project pages may name the owner; takes

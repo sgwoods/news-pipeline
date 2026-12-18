@@ -53,6 +53,25 @@ lives in the hub's `PROJECT-SUITE-OVERVIEW.md` and is the hub session's to write
   separate dispatch is needed. Credential: Steven's normal git credential for `sgwoods/public` (Contents write);
   the two-file allowlist is enforced here because GitHub cannot scope it to paths.
 
+## The quality story on the page
+`pipeline/hubquality.py` (Steven, 12-15: quality, not traffic, leads the page) adds two panels above the release
+notes:
+- **Quality, measured**: the strategy and goals, the weekly critic score as a chart (ours against the field
+  median; other shows are never named or scored one by one, only the median and our rank leave the module), numbered
+  markers for what moved the score with when it was or will be fixed, and the daily checks (share passed per edition,
+  release lines, the most frequent misses with what addresses each).
+- **Roadmap**: the planned improvements by area, each shipped, planned or under consideration.
+
+- **Effort and compute**: goals are levels held two weeks, not dates (Steven, 12-15), so the page shows what the
+  improvement costs instead: development tokens per week, agent-hours second (`pipeline/deveffort.py`, totals from
+  the Claude Code transcripts on this Mac, kept in `data/compute/dev-effort.json` at every hub push because Claude
+  Code deletes old transcripts; weeks before the first transcript estimated from code commits), and the daily
+  pipeline's own model and voice minutes (`pipeline/compute.py`). The owner's own time is not counted.
+
+The words come from `docs/public/quality-timeline.yaml` (public text, edited on dev); the numbers from
+`data/critic/*.json` and `data/quality/*.json`. Charts are inline SVG, a `<title>` on each mark and a table under
+each chart.
+
 The site's old `/hub/` copy (sgwoods.github.io/ai-briefing/hub/...) was retired in v0.1.1 and is gone (404).
 
 ## Public facts only

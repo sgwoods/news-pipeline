@@ -308,7 +308,9 @@ def create_app(root: Path = ROOT) -> Flask:
         dropped = [u for r in read_jsonl(root / "data" / "deepdives.jsonl")
                    if r.get("day", "") >= (dt.date.today() - dt.timedelta(days=30)).isoformat()
                    for u in (r.get("sources_dropped") or [])]
-        health = sourcehealth.table(enriched, last_status, news.get("newsletters") or [], xs, bl, idx, dropped)
+        from pipeline import sourcedecisions
+        health = sourcehealth.table(enriched, last_status, news.get("newsletters") or [], xs, bl, idx, dropped,
+                                    decisions=sourcedecisions.load(root))
         return render_template("sources.html", rows=enriched, failing=failing, health=health,
                                health_sum=sourcehealth.summary(health), verified_at=meta.get("verified_at", ""),
                                q=q, removed=managed["removed"], news=news, bluesky=bl, bl_counts=bl_counts, xs=xs,

@@ -67,10 +67,20 @@ def scan_site(root: Path, site: Path) -> list:
     names = stages.private_names()
     problems = []
     href = _re.compile(r'(?:href|src)="(https?://[^"]+)"')
+    from .mailassets import private_hashes                 # newsletter attachments and images stay private (12-15)
+    stored = private_hashes(root)
+    from .mailassets import private_urls                   # hotlinked images: never one from a forward (12-15)
+    hot_private = private_urls(root)
     for p in site.rglob("*"):
         if not p.is_file():
             continue
         rel = str(p.relative_to(site))
+        if stored and p.suffix.lower() in (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pptx", ".docx", ".xlsx",
+                                            ".ppt", ".doc", ".xls", ".csv"):
+            import hashlib
+            if hashlib.sha256(p.read_bytes()).hexdigest() in stored:
+                problems.append(f"{rel}: a private email attachment (data/assets) must never be published")
+                continue
         if p.suffix.lower() in (".env", ".pem", ".key") or p.name in ("author-private.md", "feedback.json", "watchlist.yaml"):
             problems.append(f"{rel}: file must never be published")
             continue
@@ -95,6 +105,8 @@ def scan_site(root: Path, site: Path) -> list:
             if "@" in a and a in low:
                 problems.append(f"{rel}: Steven's address")
                 break
+        if hot_private and any(u.replace("&amp;", "&") in hot_private for u in _re.findall(r'src="(https?://[^"]+)"', t)):
+            problems.append(f"{rel}: an image from a forwarded or shared email (private) is shown")
         for u in href.findall(t) + [u for _, u in _MDLINK.findall(t)]:
             if personal(u.replace("&amp;", "&"), {}):
                 problems.append(f"{rel}: personal/tracker link {u[:60]}")
@@ -220,6 +232,29 @@ def backup_push(root: Path, cfg: dict | None = None) -> str:
                            "private people list are in this repo)")
     _run(["git", "push", "-q", "--follow-tags", "origin", "main"], cwd=root)     # release tags go with it
     return "pushed to origin"
+
+
+def backup_dev(root: Path, cfg: dict | None = None) -> str:
+    """Unshipped work off the Mac (Steven, 12-15: "should we be pushing dev etc to persistent off-mac storage"; "yes
+    build the nightly backup"): every local branch but main (dev and the code threads' topic branches, which share
+    this repository's objects) goes to the PRIVATE remote as backup/<branch>. Run from production only: the release
+    gate refuses it in a staging checkout, and backup/* refs never ship, publish or deploy anything."""
+    from .release import require
+    require(root, cfg or {}, "backup dev")
+    url = _run(["git", "remote", "get-url", "origin"], cwd=root, check=False).stdout.strip()
+    if not url:
+        raise RuntimeError("no 'origin' remote yet: run ./np backup setup")
+    repo = url.removeprefix("https://github.com/").removesuffix(".git")
+    view = _run(["gh", "repo", "view", repo, "--json", "visibility", "-q", ".visibility"], check=False) \
+        if shutil.which("gh") else None
+    if not view or view.returncode != 0 or view.stdout.strip().upper() != "PRIVATE":
+        raise RuntimeError(f"refusing to back up: could not confirm {repo} is PRIVATE")
+    names = [b for b in _run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"], cwd=root).stdout.split()
+             if b != "main" and not b.startswith("backup/")]
+    if not names:
+        return "no unshipped branches to back up"
+    _run(["git", "push", "-q", "--force", "origin", *[f"{b}:refs/heads/backup/{b}" for b in names]], cwd=root)
+    return f"backed up {len(names)} branch(es) as backup/*: {', '.join(names)}"
 
 
 # ---------- wait for GitHub Pages before emailing ----------
