@@ -115,6 +115,10 @@ RECIPES = {
                 "steps": [APPROVE, ("local", ["release", "{version}", "{note}"]), ("local", ["verify"])]},
     "rollback": {"tier": "mac", "args": {"note": "reviewed"},
                  "steps": [APPROVE, ("local", ["rollback", "{note}"]), ("local", ["verify"])]},
+    # release window (Steven 12-19, "1 yes": push work through on weekends and focus days): Steven opens it with a
+    # tap or the Mac dialog (never chat, Claude or a schedule); until 20:00 it lets up to 3 slot ships go any day,
+    # outside the 15:30 claude -p run, with a canary (a no-send rebuild and compare) passing between ships
+    "release-window": {"tier": "mac", "args": {"reason": "text"}, "steps": [APPROVE, ("local", ["window-open", "{reason}"])]},
     "approve": {"tier": "mac", "args": {"note": "reviewed"},
                 "steps": [APPROVE, ("local", ["approve", "{note}"])]},   # approve re-runs the gate and refuses
                                                                   # if any check but the approval fails (10-26)
@@ -162,7 +166,7 @@ IN_RELEASE_WINDOW = {"ship", "release"}
 # chat (asked when the task starts, answerable in the Claude iOS app) needs no tap: it runs on its own once tests and
 # the soak pass, and he gets a notification after. Rollback, the public code push and secrets keep the tap.
 CHAT_APPROVES = {"ship", "release"}
-NEEDS_APPROVAL = {"release", "rollback", "approve", "install-hooks", "push-code", "deploy-mailer", "phone-setup", "ntfy-setup",
+NEEDS_APPROVAL = {"window-open", "release", "rollback", "approve", "install-hooks", "push-code", "deploy-mailer", "phone-setup", "ntfy-setup",
                   "slack-setup", "jev-setup"}   # local steps behind the click
 
 
@@ -555,21 +559,112 @@ class Runner:
         """Why a slot ship can't go today at all (weekend, or today's slot used); "" when it can."""
         if self.slot is None or job["recipe"] != "ship" or job["args"].get("lane") == "fix":
             return ""
+        w = self.window()
+        if w:
+            if len(self.window_ships(w, job)) >= WINDOW_SHIPS:
+                return f"this release window's {WINDOW_SHIPS} ships are used; open another, or lane fix if something is broken"
+            return ""
+        if self.window(any_state=True):
+            return f"today's release window is closed (it ends at {WINDOW_END:%H:%M}); open another, or lane fix"
         if self.now().weekday() >= 5:
             return "slot releases are weekdays only; queue it Monday, or lane fix if something is broken"
         if self._slot_used(job):
             return "today's release slot is used; queue it for the next weekday, or lane fix if something is broken"
         return ""
 
+    # ---- the release window (12-19) ----
+    def _window_sig(self, w: dict) -> str:
+        import hmac
+        import hashlib
+        return hmac.new(self.key(), f"window|{w['day']}|{w['opened']}|{w['reason']}|{w['id']}".encode(),
+                        hashlib.sha256).hexdigest()
+
+    def open_window(self, reason: str, job: dict) -> dict:
+        """The release-window job's step after Steven's Approve: a record signed with the Keychain key (a file
+        Claude writes can't stand in for it), good for today until WINDOW_END."""
+        now = self.now()
+        w = {"day": now.date().isoformat(), "opened": now.isoformat(timespec="seconds"), "reason": str(reason)[:200],
+             "id": job["id"], "until": WINDOW_END.strftime("%H:%M"), "ships": WINDOW_SHIPS}
+        w["sig"] = self._window_sig(w)
+        (self.root / WINDOW).parent.mkdir(parents=True, exist_ok=True)
+        _write(self.root / WINDOW, w)
+        return w
+
+    def close_window(self) -> bool:
+        p = self.root / WINDOW
+        try:
+            w = json.loads(p.read_text("utf-8"))
+        except (OSError, ValueError):
+            return False
+        if w.get("closed"):
+            return False
+        _write(p, {**w, "closed": self.now().isoformat(timespec="seconds")})
+        return True
+
+    def window(self, any_state: bool = False) -> dict:
+        """Today's open release window (signed, before WINDOW_END, not closed), else {}. any_state: today's
+        window, open or not (for the message when a ship finds it closed)."""
+        import hmac
+        if not self.key:
+            return {}
+        try:
+            w = json.loads((self.root / WINDOW).read_text("utf-8"))
+            ok = w.get("day") == self.now().date().isoformat() and hmac.compare_digest(str(w.get("sig", "")),
+                                                                                       self._window_sig(w))
+        except Exception:  # noqa: BLE001 - no file, a bad file or no key: no window
+            return {}
+        if not ok:
+            return {}
+        if any_state:
+            return w
+        return {} if w.get("closed") or self.now().time() >= WINDOW_END else w
+
+    def window_ships(self, w: dict, job: dict | None = None) -> list:
+        """Slot ships that went out since the window opened (fix-lane ships don't count), oldest first."""
+        out = []
+        for p in qdir(self.root, "done").glob("*.json"):
+            if p.name.endswith(".queued.json") or (job and p.stem == job["id"]):
+                continue
+            try:
+                j = json.loads(p.read_text("utf-8"))
+            except (ValueError, OSError):
+                continue
+            if j.get("recipe") == "ship" and j.get("status") == "ok" and (j.get("args") or {}).get("lane") != "fix" \
+                    and str(j.get("started") or "") >= w["opened"]:
+                out.append(j)
+        return sorted(out, key=lambda j: str(j.get("ended") or j.get("started") or ""))
+
+    def _window_defer(self, job: dict, w: dict) -> str:
+        t = self.now().time()
+        for a, b in QUIET:
+            if a <= t < b:
+                return f"the {b:%H:%M} end of the afternoon claude -p run (a window ship never overlaps it)"
+        prior = self.window_ships(w, job)
+        if prior:
+            last = str(prior[-1].get("ended") or prior[-1].get("started") or "")
+            try:
+                r = json.loads((self.root / REHEARSAL).read_text("utf-8"))
+            except (OSError, ValueError):
+                r = {}
+            if not (r.get("ok") and str(r.get("at", "")) > last):
+                return "the canary after the last ship (a no-send rebuild and compare) hasn't passed yet"
+        return ""
+
     def _defer(self, job: dict) -> str:
         t = self.now().time()
-        if self.slot and job["recipe"] == "ship" and job["args"].get("lane") != "fix" and t < self.slot:
+        w = self.window() if job["recipe"] == "ship" and job["args"].get("lane") != "fix" else {}
+        if w and (why := self._window_defer(job, w)):
+            return why
+        if self.slot and not w and job["recipe"] == "ship" and job["args"].get("lane") != "fix" and t < self.slot:
             return f"the daily release slot opens at {self.slot.strftime('%H:%M')}"
         if job["recipe"] in CHANGES_PRODUCTION and (self.busy() or (MORNING[0] <= t < MORNING[1] and not self._edition_out())):
             return "the morning run's window or a run in progress"
         if job["recipe"] in IN_RELEASE_WINDOW and not self._release_open():
             return ("today's edition goes out first (a ship waits for it until 11:00)" if self._edition_pending()
                     else "a run is in progress")
+        if job["recipe"] == "rehearse" and job.get("queued_by") == "release window" and \
+                any(q0 <= t < q1 for q0, q1 in QUIET):
+            return "a canary never overlaps the afternoon claude -p run"
         if job["recipe"] == "rehearse" and (MORNING[0] <= t < MORNING[1] or self.busy()):
             return "a rehearsal never competes with the morning run"
         if job["recipe"] == "ship" and self._edition_pending():
@@ -702,6 +797,11 @@ class Runner:
         except Exception:  # noqa: BLE001 - the dashboard line never stops a job
             pass
         if where in ("local", "local?"):
+            if argv[0] == "window-open":
+                w = self.open_window(" ".join(argv[1:]), job)
+                with log.open("a", encoding="utf-8") as f:
+                    f.write(f"release window open until {w['until']}, up to {w['ships']} ships: {w['reason']}\n")
+                return 0
             fn = self.local.get(argv[0])
             if argv[0] == "rehearsal-record" and job.get("needs_review"):
                 with log.open("a", encoding="utf-8") as f:
@@ -855,6 +955,9 @@ class Runner:
         job["tail"] = _tail(log)
         status = "ok" if not code else "failed"
         _finish(self.root, src, job, status, "" if not code else f"exited {code}", self.notify)
+        if status == "ok" and job["recipe"] == "ship" and job["args"].get("lane") != "fix" and self.window():
+            with contextlib.suppress(Exception):           # the canary before the window's next ship
+                enqueue(self.root, "rehearse", queued_by="release window")
         return status
 
     def expire(self):
@@ -903,6 +1006,11 @@ class Runner:
 
 WATCH = "data/state/protected-watch.json"
 REHEARSAL = "data/state/rehearsal.json"
+WINDOW = "data/state/release-window.json"
+WINDOW_END = dt.time(20, 0)          # no window ship starts at or after 20:00
+WINDOW_SHIPS = 3                     # slot ships per window
+QUIET = ((dt.time(14, 50), dt.time(16, 15)),)   # around the 15:30 claude -p run (a ship takes ~30 min); the
+                                                # morning runs are already covered, and 21:00+ is after WINDOW_END
 
 
 def record_rehearsal(root: Path, dev: Path, now: dt.datetime | None = None) -> dict:

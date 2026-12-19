@@ -76,11 +76,16 @@ def _deepdive(root: Path, day: str) -> str:
 
 
 def _minicritic(dev_root: Path, prod_root: Path, day: str, cfg: dict | None, prod: dict, dev: dict) -> str:
-    """The mini-critic line (pipeline/minicritic.py): both editions scored by the local model, reported only; a
-    ship is never blocked on it. Each side's score is kept in its own data/minicritic/ (an unchanged edition is not
-    scored twice). Empty when either edition is missing."""
+    """The mini-critic line (pipeline/minicritic.py): both editions scored by the local model. Reported; it stops
+    a ship only on a dramatic drop (minicritic.gate, 12-19). Each side's score is kept in its own data/minicritic/
+    (an unchanged edition is not scored twice). Empty when either edition is missing."""
+    return _minicritic_scored(dev_root, prod_root, day, cfg, prod, dev)[0]
+
+
+def _minicritic_scored(dev_root: Path, prod_root: Path, day: str, cfg: dict | None, prod: dict, dev: dict) -> tuple:
+    """(line, gate): the line as _minicritic; gate is minicritic.gate's reason to stop, or ""."""
     if not (prod["exists"] and dev["exists"]):
-        return ""
+        return "", ""
     try:
         from . import minicritic
         calib = minicritic.load_calibration(prod_root) if minicritic.settings(cfg)[1] else {}   # off by default
@@ -88,9 +93,9 @@ def _minicritic(dev_root: Path, prod_root: Path, day: str, cfg: dict | None, pro
         if a.get("status") != "ok" or a.get("digest") != minicritic.digest(*minicritic.texts(prod_root, day)):
             a = minicritic.score(prod_root, cfg or {}, day, log=lambda *_: None, save=False, calib=calib)
         b = minicritic.score(dev_root, cfg or {}, day, log=lambda *_: None, calib=calib)
-        return minicritic.compare_line(a, b)
+        return minicritic.compare_line(a, b), minicritic.gate(a, b, cfg)
     except Exception as e:  # noqa: BLE001 - the mini-critic never breaks the compare
-        return f"mini-critic: not scored ({type(e).__name__})"
+        return f"mini-critic: not scored ({type(e).__name__})", ""
 
 
 def flags(prod: dict, dev: dict) -> list:
@@ -129,7 +134,9 @@ def write(dev_root: Path, prod_root: Path, day: str, cfg: dict | None = None) ->
         from .publish import scan_site
         scan = scan_site(dev_root, dev_root / "site")
         review += [f"privacy scan: {x}" for x in scan[:10]]
-    mini = _minicritic(dev_root, prod_root, day, cfg, prod, dev)
+    mini, stop = _minicritic_scored(dev_root, prod_root, day, cfg, prod, dev)
+    if stop:
+        review.append(stop)
     from .version import full
     keys = ["sections", "must read", "worth knowing", "top of mind", "open questions", "words", "source links",
             "must grounded", "evidence", "fact check", "audio minutes", "deep dive", "run"]

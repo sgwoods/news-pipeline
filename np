@@ -106,6 +106,7 @@ case "$cmd" in
   audio)     run $PY run.py --audio "${1:-}" ;;                 # (re)build the MP3 for DAY (default latest)
   script-preview) run $PY run.py --script-preview "$@" ;;      # DAY [tts]: audio script (+MP3) into briefings/experiments/DAY/
   release-check) run $PY run.py --release-check "$@" ;;         # [live] | approve "note" | install-hooks: the release gate
+  release-window) run $PY run.py --runner window "$@" ;;        # open "why" | close | status: up to 3 ships (12-19)
   secrets)   run $PY run.py --secrets "${@:-status}" ;;          # status | migrate: secrets in the macOS Keychain
   note)      run $PY run.py --note "${@:-preview}" ;;            # preview | send [DAY]: your private note, in the 15:30 draft email
   watchlist) run $PY run.py --watchlist "${@:-list}" ;;          # list | fetch | weekly | backfill [DAYS] | add NAME | remove NAME | test
@@ -202,6 +203,7 @@ case "$cmd" in
 ./np relink DAY         re-run links + labels on an existing briefing (no model, no audio)
 ./np feedback           reader replies: list | fetch [DAYS] | triage | set ID STATUS | todo ID
 ./np slack test|fetch|archive   Slack links and the #channel-b archive;  ./np linkedin import|list   your own LinkedIn posts
+./np release-window     open "why" | close | status: up to 3 ships until 20:00, any day (you approve it with a tap)
 ./np release-check      the release gate: [live] | approve "note" (Steven only) | install-hooks
 ./np preflight          evening check that the release approval is current (the 21:00 and 23:00 checks run it)
 ./np runner status      the run queue (jobs Claude queues; you decide): status | approve ID | reject ID | install

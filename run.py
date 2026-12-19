@@ -1557,6 +1557,36 @@ def cmd_runner(cfg: dict, argv: list) -> int:
     if sub == "remove":
         print(service.remove("runner"))
         return 0
+    if sub == "window":                                  # ./np release-window open "why" | close | status (12-19)
+        w = r.window(any_state=True)
+        act = rest[0] if rest else "status"
+        if act == "open":
+            why = " ".join(rest[1:]).strip()
+            if not why:
+                print('./np release-window open "why": say what the window is for')
+                return 1
+            if r.window():
+                print(f"a release window is already open until {runner.WINDOW_END:%H:%M}")
+                return 0
+            p = runner.enqueue(ROOT, "release-window", {"reason": why}, queued_by="terminal")
+            print(f"queued {p.stem}: tap Approve on your phone or in the Mac dialog to open it "
+                  f"(until {runner.WINDOW_END:%H:%M}, up to {runner.WINDOW_SHIPS} ships)")
+            return 0
+        if act == "close":
+            print("release window closed" if r.close_window() else "no open release window")
+            return 0
+        if not w:
+            print('no release window today: ./np release-window open "why" (you approve it with a tap)')
+            return 0
+        ships = r.window_ships(w)
+        state = "open" if r.window() else "closed"
+        print(f"release window {state}: opened {w['opened'][11:16]}, until {w['until']}, {len(ships)} of "
+              f"{w['ships']} ships used; why: {w['reason']}")
+        for j in ships:
+            print(f"  {str(j.get('ended') or '')[11:16]} {j.get('args', {}).get('version', '')}")
+        if r.window():
+            print("next ship:", runner.Runner._window_defer(r, {"id": "", "recipe": "ship", "args": {}}, w) or "can go")
+        return 0
     if sub in ("approve", "reject") and rest:
         from pipeline.presence import confirmed
         p = runner.qdir(ROOT, "waiting") / f"{rest[0]}.json"

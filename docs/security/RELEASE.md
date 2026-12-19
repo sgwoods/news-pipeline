@@ -87,6 +87,15 @@ The newsletter matters more than the next feature. From v0.2.33:
   Since v0.2.44 the soak also rewrites the day's deep dive on production's topic (`--deepdive`), and the compare
   reports it (status, words, sources, checked / held); a dive that does not complete in dev needs review.
   The Approve shows the lane and the soak verdict.
+- **The release window (Steven, 2026-12-19; v0.2.72).** For weekends and focus days: `./np release-window open
+  "why"` queues a `release-window` job that only Steven can approve (phone tap, passphrase page or the Mac dialog;
+  never a chat yes, Claude or a schedule). The approval writes `data/state/release-window.json`, signed with the
+  Keychain key, so a file written by hand is not a window. Until 20:00 that day, up to 3 slot ships go on any day and
+  before 13:00. A window ship never starts 14:50-16:15 (around the 15:30 `claude -p` run; the morning rules still
+  hold), and after each one the runner queues a canary (`rehearse`: a no-send rebuild and compare); the next window
+  ship waits until that passes. `./np release-window status | close`. The fix lane is unchanged.
+- **The mini-critic gate (12-19).** The compare reports the mini-critic score of dev against production; it stops a
+  ship only when dev is 8 or more points lower and the drop is past the noise (`minicritic.gate_drop`; 0 = off).
 - `release` (no tests, no soak) is only for finishing a ship whose release step failed.
 
 Baseline: the first approval is Steven's, after reading `REVIEW-2026-10-15.md`. Until then every outbound

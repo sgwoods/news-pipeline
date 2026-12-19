@@ -6,6 +6,14 @@ together as a release (docs/plans/release-process.md).
 
 
 ## Unreleased
+
+## v0.2.72-beta · 2026-12-19
+- **A release window for weekends and focus days** (Steven, 12-19: "we probably need a process to push work and
+  repairs through more frequently on weekends or on days I commit a lot of time"). `./np release-window open "why"`;
+  Steven approves it with a tap. Until 20:00, up to 3 ships go on any day, never over the 15:30 run, with a no-send
+  canary rebuild passing between ships. `status` and `close` too.
+- **The mini-critic stops a ship only on a dramatic drop** (Steven: "dont gate it unless its dramatic"): dev 8 or
+  more points below production on the same day, past the noise. Smaller differences stay reported only.
 - Docs: ARCHITECTURE and FACT-CHECKING describe the acronym check before voicing (`./np pronounce check`), the
   listen check reading through respellings, and chart credits taking outlet names from sources.yaml.
 
