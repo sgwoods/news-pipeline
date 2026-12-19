@@ -23,6 +23,10 @@ fails, the outbound step is skipped, the briefing still exists locally, and a ma
    `./np release-check approve "reviewed: <what changed and why it is safe>"` (stored in
    `docs/security/approvals.json`, committed).
 6. `live` (on the Mac): the installed Claude CLI supports the isolation flags.
+7. **Dependencies (advisory, 2026-12-17)**: `pip-audit` lists known vulnerabilities in the installed Python packages.
+   It is reported in every full release check and ship log as WARN, never blocks: the gate also runs before the
+   morning send, and an advisory published overnight must not hold the edition. Fix by pinning the fixed version in
+   `requirements.txt` on dev and shipping it (`./np setup` installs it).
 
 ## Workflow for any change
 1. Change code (Claude or Steven) → commit (the pre-commit hook scans the staged files for secrets).

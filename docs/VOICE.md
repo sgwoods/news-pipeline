@@ -82,7 +82,15 @@ other readings appear only where the facts allow more than one, and an advocate'
 
 ## 5. Tone rules
 - **Sceptical, not cynical.** The scorecard watches both edges: overstated and unsupported critiques between 15% and
-  40% of the day's, and at least a quarter of Our reads naming an opportunity, not only a risk.
+  40% of the day's, and at least half the Must reads naming an opening, not only a risk.
+- **Every Must read names an opening** (quality push 12-15). Our read and For early-stage are read as a pair, and at
+  least one of the two says who gains (the kind of startup), a category it opens, a cost that falls or a new buyer;
+  never a generic "opportunity for startups". A risk story usually has another side (the independent evaluators,
+  the second provider, the tools that cut that cost), and the opening may sit under a skeptical position. Still
+  observations, not advice, and only facts in the story. When fewer than half the Must reads name one, the local
+  model writes one more For early-stage line for the first story without one; the code keeps it only if it names an
+  opening, adds no figure or name and keeps its hedges (`opportunity.py`). Until Steven turns on
+  `analysis.opportunity_apply`, those lines are proposed in the audit record only.
 - **Suggest, don't instruct.** Readers make their own calls: implications are observations and questions ("one thing
   worth watching is…"), never orders. Directive openings ("Ask…", "Stop…", "Treat…") are counted on the scorecard
   (target 0). A view is still taken, as "we think" or "it looks like".

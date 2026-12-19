@@ -179,6 +179,59 @@ local model is down, the edition goes out unchecked and the record says so. Save
 `analysis.headline_check: false` turns it off; `analysis.headline_check_think` (default true) lets the model reason
 first, which it needs to split "A and B" headlines (about 1-2 minutes a story).
 
+## 4h2. The write-time claim check (experiment 12-17; on since Steven, 12-18)
+
+Every line it changes (rewritten, narrowed or a sentence dropped) is saved in `data/audit/DAY-claimcheck.json` and
+listed for Steven in the takes email as a fact-check item before sending: A keep the change (the recommendation),
+B go back to the original wording.
+
+`pipeline/claimcheck.py` runs in the write stage, before the figure check and long before the pre-send check: each
+factual sentence is checked against its own story's source excerpts (the `audit` prompt), in two strengths.
+The top section and each Must read's What happened: an unsupported sentence (partly, contradicted, not found) is
+rewritten to what the sources say (`audit_fix`, kept only under the pre-send guards: same label and links, nothing
+added the sources don't have), else dropped when the line keeps another sentence and no link is lost.
+The analysis lines (Our read, The case for/against, Our lean, For early-stage, the other-lens views): only sentences
+with a figure, name, date or quote are checked, and only "partly" or "contradicted" acts ("not found" never does:
+sources don't state implications). The line is narrowed by `claim_narrow`, which fixes or removes just that specific;
+a rewrite that is longer, keeps under 70% of the words or brings in more than three new ones is refused, and the
+sentence is then left for the pre-send check, never dropped (the first version swapped in different points and cost
+the analysis depth; docs/experiments/claimscheck-narrow-2026-12-17.md). Opinion sentences ("We think...") are not
+checked. `analysis.claim_check: true` turns it on.
+
+## 4i. The cross-day ledger (since 12-16, on dev)
+The critic of 12-12 found the editions disagreeing with themselves across days: 12-11 said "Misalignment risk stays
+rated 'low'" and the 12-12 deep dive "Misalignment risk moved from very low to low", both from Anthropic's own
+risk-report update; 12-11 told "Next frontier pretraining is delayed until January." as news ten days after 12-01
+led on the delay. And "Developing story · day 5 · first in the briefing Dec 4" on Dec 15 counted editions, not days.
+
+Scope (Steven, 12-15): "news and sources are frequently different and change over time". Only the same material
+restated is flagged; a figure that changed because the world did is not. `pipeline/ledger.py`, after the headline
+check (4h), before the audio and the send:
+
+- **Record.** Every sent edition (a non-test send in the email log; 12-08 was built and never sent) is parsed into
+  its factual sentences (top lines, Must read headlines, What happened, Who they are, Worth knowing, In brief,
+  Money, the deep dive and its source notes; never Evidence check, Our read or the views). Each claim keeps its
+  entity, predicate, value, source URLs and outlet, the source's own date (raw archive or byline), the day and the
+  sentence, in `data/ledger/claims.jsonl`. "Over $1T", "nearly 30%" and "if ... would" figures are kept but never
+  held to.
+- **Restated as news**: a sentence presented as new (a headline, a top line, a first sentence) whose every claim an
+  edition of the last 10 days already carried, in a story not labelled developing. When the whole story is restated
+  from the same source, it gets the "Developing story" label; otherwise it is listed. A developing Must read whose
+  What happened has no new claim is listed too.
+- **Contradiction**: the same entity and predicate (a revenue, a valuation, a round, a rating, a date...) with a
+  different value, from the same source, or from a source not dated after the earlier one, in the last 30 days.
+  Listed for Steven ("ledger: for Steven: ...") and never rewritten.
+- **Legitimate update**: a newer source, or the sentence says so ("again", "revised", "now", "up from"...): recorded
+  as superseding the old value; not flagged.
+- **Counters**: each "day N · first in the briefing <date>" is recomputed from the archive's thread and fixed in
+  place: N counts calendar days since the first appearance (`ledger.day_counter: calendar`, the default; `editions`
+  keeps the old count of editions).
+
+Everything is deterministic (no model call). Saved in `data/audit/DAY-ledger.json`; the scorecard shows
+"Cross-day contradictions / restatements" (target 0). `ledger.enabled: false` turns it off; `restate_days` (10),
+`contradict_days` (30) and `label_restated` (true) are optional. A read-only replay over any archive:
+`python -m pipeline.ledger replay --root <checkout> --store <scratch dir> --days 30`.
+
 ## 5. Privacy gate: the one check that blocks
 `links.py`, `mailer.privacy_gate`, `publish.scan_site`, `stages.scrub_private`: private names, the owner's
 addresses, board-seat notes and tracker links never leave. Credentials in links (a paid feed's per-reader token, a

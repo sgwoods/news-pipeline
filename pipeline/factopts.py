@@ -9,8 +9,8 @@ Options, the same letters everywhere:
     a line or sentence to look at:                     A keep as written   · B use the proposed rewrite (when there is
                                                        one, re-checked)    · C cut it
 
-Sources: the pre-send check (data/audit/DAY-presend.json), the deep-dive check (DAY-deepdive.json) and the accuracy
-audit (DAY.json), which now runs before the takes email instead of after sending.
+Sources: the write-time claim check (data/audit/DAY-claimcheck.json), the pre-send check (DAY-presend.json), the
+deep-dive check (DAY-deepdive.json) and the accuracy audit (DAY.json), which now runs before the takes email instead of after sending.
 """
 from __future__ import annotations
 
@@ -40,6 +40,11 @@ def items(root: Path, day: str) -> list:
     def add(**k):
         out.append({"id": f"F{len(out) + 1}", **k})
 
+    from .claimcheck import load as load_claimcheck
+    for f in load_claimcheck(root, day).get("lines") or []:      # write-time claim check (12-18: listed for Steven)
+        add(src="edition", kind="fixed", text=_plain(f["after"]), was=_plain(f["before"]),
+            why=f"claim check ({f.get('kind', '')}): {f.get('why', '')}", before_md=f["before"], after_md=f["after"],
+            options=[("A", "keep the change"), ("B", "go back to the original wording")], rec="A")
     for f in pc.get("fixes") or []:
         add(src="edition", kind="fixed", text=_plain(f["after"]), was=_plain(f["before"]), why=f.get("why", ""),
             before_md=f["before"], after_md=f["after"],

@@ -102,6 +102,80 @@ class Phonemizer:
             return ""
 
 
+_PH_MARKUP = re.compile(r"\[[^\]]*\]\(/([^)]*)/\)")
+_ACRO_KEY = re.compile(r"[A-Z][A-Z0-9]{1,5}s?")
+_LETTER_TOKEN = re.compile(r"[A-Z][a-z]?s?|\[[^\]]*\]\(/[^)]*/\)")
+_STRESS = re.compile(r"[ˈˌ\s\-]")
+
+
+class Speaker:
+    """What the voice says, with Kokoro's espeak fallback for words misaki doesn't know (Phonemizer leaves those
+    None). Inline phonemes "[x](/.../)" are read as written."""
+
+    def __init__(self, british: bool = False):
+        from misaki import en
+        try:
+            from misaki import espeak
+            fb = espeak.EspeakFallback(british=british)
+        except Exception:  # noqa: BLE001 - without espeak an unknown word is silent, which still shows as a mismatch
+            fb = None
+        self.g2p = en.G2P(trf=False, british=british, fallback=fb)
+
+    def __call__(self, text: str) -> str:
+        try:
+            return self.g2p(text)[0] or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+
+def letter_names(word: str, say) -> str:
+    """The acronym said letter by letter ("API" -> A, P, I; "APIs" -> A, P, I + z), stress removed."""
+    plural = word.endswith("s") and word[:-1].isupper()
+    core = word[:-1] if plural else word
+    out = "".join(_STRESS.sub("", say(f"{c}.")) if c.isalpha() else _STRESS.sub("", say(c)) for c in core)
+    return out + (plural_ending(out) if plural else "")
+
+
+def plural_ending(ps: str) -> str:
+    """"-s" after a letter name: "Fs" -> s, "Xs"/"Ss"/"Hs" -> ɪz, otherwise z."""
+    if ps.endswith(("s", "ʧ", "ks")):
+        return "ɪz"
+    return "s" if ps.endswith(("f", "t", "k", "p")) else "z"
+
+
+def letter_entry(word: str, say) -> str:
+    """A pronunciations.yaml value that says `word` letter by letter (the fix lint_table proposes): A as [Ay](/ˈA/),
+    a plural's last letter with inline phonemes ("GPUs" -> "G P [Us](/juz/)")."""
+    plural = word.endswith("s") and word[:-1].isupper()
+    core = word[:-1] if plural else word
+    toks = ["[Ay](/ˈA/)" if c == "A" else c for c in core]
+    if plural:
+        last = letter_names(core[-1], say)
+        toks[-1] = f"[{core[-1]}s](/ˈ{last}{plural_ending(last)}/)"
+    return " ".join(toks)
+
+
+def lint_table(table: dict, say) -> list:
+    """Acronym entries in pronunciations.yaml whose respelling the voice does not say as the acronym's letters (12-19:
+    "API: Ay P I" was spoken "I P I": bare "Ay" is not in misaki and the espeak fallback reads it "eye"; Steven:
+    "watch for these on acronyms"). Only entries spelled letter by letter are checked: key like "API"/"APIs", value
+    made of single letters, "Ay" and inline phonemes. `say` is a Speaker. -> [{key, value, said, expected}]."""
+    out = []
+    for key, value in (table or {}).items():
+        if not isinstance(value, str) or not _ACRO_KEY.fullmatch(str(key)):
+            continue
+        toks = value.split()
+        if not toks or not all(_LETTER_TOKEN.fullmatch(t) for t in toks):
+            continue                                       # a word respelling ("nay-ko"): tuned by ear
+        said = "".join(_STRESS.sub("", m.group(1)) if (m := _PH_MARKUP.fullmatch(t)) else _STRESS.sub("", say(t))
+                       for t in toks)
+        expected = letter_names(str(key), say)
+        if said != expected:
+            out.append({"key": str(key), "value": value, "said": said, "expected": expected,
+                        "proposed": letter_entry(str(key), say)})
+    return out
+
+
 def _plain(ps: str) -> str:
     return "".join(c for c in ps if c not in STRESS)
 

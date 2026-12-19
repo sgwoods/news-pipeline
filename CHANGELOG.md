@@ -5,7 +5,74 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
-## Unreleased
+## v0.2.70-beta · 2026-12-21
+- **Acronyms said as their letters** (Steven, 12-19: "API" was spoken "I P I"). pronunciations.yaml spelled the
+  letter A as "Ay", which the voice's dictionary doesn't know; the fallback read it "eye" (API, AWS, AMD, AGI and 8
+  more). A new lint checks every letter-by-letter entry against the acronym's letter names and found 20 wrong,
+  including "GPUs" said "G P us" and the A in FDA/UAE said "uh" (all fixed in the table 12-19). Before voicing, an
+  entry that fails is voiced as letters meanwhile and listed in the critic email; researched entries are checked the
+  same way; `./np pronounce check` prints the lint and the week's misheard names. The listen check (Whisper) now
+  sees through respellings: it had heard "IPI" six times on 12-18 and 12-19 without reporting it.
+- **Outlet names**: a chart or link credit takes the outlet's spacing and capitals from sources.yaml when the name
+  spells its domain ("The Neuron", was "Theneuron").
+- **Cross-day ledger** (quality push item 6; critic of 12-12): every sent edition's checkable claims are kept in
+  data/ledger/ with their source, and each new edition is checked against them before the send. An old fact told as
+  news is flagged (labelled "Developing story" when the whole story is restated from the same source); the same
+  source restated with a different value is listed for Steven, never rewritten; a newer source or an explicit update
+  is not flagged. "Developing story · day N" labels now count days since the first appearance (12-15 said "day 5"
+  for a story first in the briefing Dec 4). New scorecard check "Cross-day contradictions / restatements"
+  (pipeline/ledger.py).
+- **Must reads name an opening** (quality push 12-15, item 3): the scorecard check "Our reads naming an
+  opportunity" failed on 12 of the last 30 days, but by hand about 55% of Must reads named one; the check read Our
+  read only and missed "gain", "favours", "cut ... cost" and the like. It now reads each Must read's Our read and For
+  early-stage line as a pair, with a word list checked against 114 hand-labelled pairs from the 11-14 to 12-15
+  editions (tests/test_opportunity.py), and the target is half the Must reads (was a quarter of Our reads).
+- **The editorial prompt asks for the opening on every Must read** ("THE OPENING"): who gains, a category, a cost
+  that falls, a new buyer, never a generic "opportunity for startups"; For early-stage leads with the opening side.
+- **Opening check before the send** (pipeline/opportunity.py): when the share is short, the local model writes a For
+  early-stage line for up to 2 stories without an opening, kept only if it names one, adds no figure or name and
+  keeps its hedges. Proposed in data/audit/DAY-opportunity.json only, until `analysis.opportunity_apply` is set
+  (the replay's local-model lines were thinner than the ones they would replace).
+- **Selection: lead diversity and primary sources** (quality bundle item 1; content selection is the critic's
+  heaviest weight): over a rolling 7 days a company that already led 2 editions leads again only when clearly bigger
+  (score 1.0 above the next Must read), and one already in 4 Must reads goes to Worth knowing; nothing is dropped,
+  and every move is logged and kept with the day's stories. In the 7 days to 12-15 OpenAI led 4 editions.
+- **Cite the original, not the aggregator**: a Must read whose lead is a TechCrunch, Techmeme or newsletter item is
+  cited by a primary source or report from its own story, else by a primary page the aggregator links to, checked
+  live; the aggregator stays as a "via" link. A lead citing an aggregator gives way to a close one citing the
+  original. On the last 30 days' leads, 6 of 17 aggregator leads would have resolved (24 of 46 Must reads).
+- **Steven's selection decisions** (12-15, "all recommended"): TechCrunch counts as a report for its own stories and
+  as an aggregator only when it summarises a company's announcement (detected from its links and opening
+  sentences); no outlet leads more than 2 of 7 days unless clearly bigger; a paywalled report never replaces an
+  aggregator citation (a primary source is always preferred); the limits are in config.yaml `selection:`.
+- **Scorecard**: "Lead diversity (7 days)" (≤3 of 7 by one company) and "Leads citing a primary source or direct
+  report (7 days)" (≥50%). `./np diversity report | replay`: the concentration by week and what the rule would
+  have changed, read-only (pipeline/diversity.py).
+- **Daily mini-critic** (Steven, 12-15: judge a change the same day, not a week later): `pipeline/minicritic.py` scores
+  one edition on the weekly critic's ten characteristics and weights with the free local model (qwen3:30b, reasoning
+  on), blended with measures from code (send time, format spec, craft metrics, the pre-send audit). Production is
+  scored after the morning send (`data/minicritic/DAY.json`, an informational "Mini-critic (daily)" scorecard line);
+  `./np staging compare` reports production against dev as better, worse or within noise and never blocks a ship;
+  `./np minicritic DAY [--calibrate | --noise]`. Calibrated against the weekly critic's seven weeks (docs/CRITIC.md).
+- **Email confirmation links go through the public site** (Steven, 12-16: about half of site sign-ups never
+  confirmed; Gmail's google.com/url hand-off to script.google.com stalled, and a button on script.google.com looks
+  phishy). The confirmation and reminder emails link to `<site>/confirm.html?t=TOKEN`, a page in the site's look that
+  confirms in the background through the mail script (a script tag, JSONP: Apps Script can't send CORS headers) and
+  shows a big Confirm button, going to the script's own page, if that hasn't worked in four seconds. The plain-text body
+  keeps a direct link too. "Check your inbox" and the site's sign-up copy name the sender ("from AI Briefing" and its
+  address) and say to check Promotions and Spam. The first reminder goes two days after sign-up (the morning run sends
+  it; then at most one a week; expiry unchanged). The daily report flags sign-ups pending more than two days as a count
+  with sign-up dates, never addresses (data/state/email-pending.json). Code.gs, pipeline/site.py, mailer.py, report.py,
+  run.py; tests/test_confirm_flow.py.
+- **Per-reader sends and opens, in the briefing's own sheet** (Steven, 12-16: "start counting every newsletter send
+  and track opens of the note as well ... by reader"). The mail script logs each send to a `sends` tab (at, day,
+  kind, email, ok, error) and the edition email carries a 1x1 open pixel the script fills per reader; a hit adds a row
+  to an `opens` tab (unknown token: nothing; one row per reader, day and kind per 10 minutes; never changes a
+  subscriber). No third-party tracker. The footer says "This email records when it is opened, so we know what gets
+  read." `engagement` (read-only action) feeds `./np email readers` (per-reader table, addresses on screen only) and
+  data/state/email-engagement.json (per-day counts, readers who opened in 7 days; the report's "Email opens"). Tracked:
+  edition sends and per-reader catch-ups (sends and opens); special-edition sends (sends only, its email has no pixel);
+  test sends are logged as kind test. Not tracked: alerts, critic, editor's note, takes and company emails.
 
 ## v0.2.69-beta · 2026-12-18
 - **Public code export** (12-17): tests that need private files (config.yaml, pipeline/export.py) skip in the public

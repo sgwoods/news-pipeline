@@ -54,7 +54,7 @@ def ready(cfg: dict) -> str:
     return ""
 
 
-READ_ACTIONS = ("list", "ratings", "ddactions", "companylist", "takes_pull", "getapprovals", "readdoc")   # change nothing
+READ_ACTIONS = ("list", "engagement", "ratings", "ddactions", "companylist", "takes_pull", "getapprovals", "readdoc")   # change nothing
 OWNER_ONLY = ("approvalmail",)    # the script sends these to OWNER_EMAIL only: never gated (an approval unblocks the gate)
 
 
@@ -142,14 +142,84 @@ def remove(cfg: dict, email: str) -> dict:
     return call(cfg, "remove", email=email.strip())
 
 
+REMIND_AFTER_DAYS = 2        # first reminder two days after sign-up (Steven, 12-16; the confirm link often stalled)
+
+
 def remind(cfg: dict, emails: list | None = None) -> dict:
-    """One reminder to pending sign-ups (all, or these); the mail script sends each at most once a week."""
-    return call(cfg, "remind", emails=",".join(emails or []))
+    """Reminder to pending sign-ups (all that are at least email.remind_after_days old, or exactly these): the first one
+    two days after sign-up, then the mail script sends each at most once a week."""
+    days = ecfg(cfg).get("remind_after_days", REMIND_AFTER_DAYS)
+    return call(cfg, "remind", emails=",".join(emails or []), days=str(days))
 
 
 def expire(cfg: dict) -> dict:
     """Pending 14 days after their reminder -> expired (Steven, 2026-10-27). They can always sign up again."""
     return call(cfg, "expire")
+
+
+def stale_pending(subs: list, now=None, days: int = 2) -> dict:
+    """Sign-ups still pending after more than `days` days: a count and their sign-up dates only (never addresses; they
+    go into logs/last-report.md)."""
+    import datetime as _dt
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    dates = []
+    for x in subs:
+        if x.get("status") != "pending":
+            continue
+        try:
+            t = _dt.datetime.fromisoformat(str(x.get("created", "")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=_dt.timezone.utc)
+        if now - t > _dt.timedelta(days=days):
+            dates.append(t.date().isoformat())
+    return {"count": len(dates), "dates": sorted(dates), "days": days}
+
+
+def snapshot_pending(root, cfg: dict, subs: list | None = None) -> dict:
+    """Write data/state/email-pending.json (count and sign-up dates, no addresses) for the daily report."""
+    import json
+    from pathlib import Path
+    if subs is None:
+        subs = subscribers(cfg).get("subscribers") or []
+    owners = {a.strip().lower() for a in [ecfg(cfg).get("test_to") or ""] if a.strip()}
+    subs = [x for x in subs if str(x.get("email", "")).lower() not in owners]
+    out = stale_pending(subs)
+    import datetime as _dt
+    out["checked"] = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    f = Path(root) / "data" / "state" / "email-pending.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(out, indent=1) + "\n", "utf-8")
+    return out
+
+
+def engagement(cfg: dict) -> dict:
+    """Per-reader sends and opens from the script's own sheet (read-only; addresses stay in the terminal)."""
+    return call(cfg, "engagement")
+
+
+def summarize_engagement(data: dict, today=None) -> dict:
+    """Counts only (no addresses): per-day sent and unique opens, and readers who opened in the last 7 days."""
+    import datetime as _dt
+    today = today or _dt.date.today()
+    cut = (today - _dt.timedelta(days=7)).isoformat()
+    readers = data.get("readers") or []
+    return {"days": [{"day": d["day"], "sent": d["sent"], "unique_opens": d["unique_opens"]} for d in (data.get("days") or [])][-30:],
+            "readers": len(readers),
+            "readers_opened_last_7d": sum(1 for r in readers if any(x >= cut for x in (r.get("open_days") or []))),
+            "checked": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")}
+
+
+def snapshot_engagement(root, cfg: dict, data: dict | None = None) -> dict:
+    """Write data/state/email-engagement.json (counts only) for the daily report."""
+    import json
+    from pathlib import Path
+    out = summarize_engagement(data if data is not None else engagement(cfg))
+    f = Path(root) / "data" / "state" / "email-engagement.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(out, indent=1) + "\n", "utf-8")
+    return out
 
 
 def counts(cfg: dict, subs: list) -> dict:
@@ -255,7 +325,7 @@ def defuse(s: str) -> str:
     return re.sub(r"\{\s*\{|%7B%7B|&#123;&#123;", "{ {", str(s or ""), flags=re.I).replace("}}", "} }")
 
 
-TEMPLATE_PLACEHOLDERS = {"{{UNSUBSCRIBE}}", "{{RATE}}", "{{SUGGEST}}"}
+TEMPLATE_PLACEHOLDERS = {"{{UNSUBSCRIBE}}", "{{RATE}}", "{{SUGGEST}}", "{{OPEN}}"}
 
 
 def privacy_gate(msg: dict, cfg: dict) -> list:
@@ -492,7 +562,8 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
              f'<a href="{htmllib.escape(sc["home_url"])}" style="color:{C["link"]}">{htmllib.escape(sc["name"])}</a> '
              f'({htmllib.escape(sc["role"])}). Opinions are personal{_not_org()}. You get this because you subscribed at '
              f'<a href="{base}/" style="color:{C["link"]}">{base.split("://", 1)[-1]}</a>.{addr}<br>'
-             f'<a href="{{{{UNSUBSCRIBE}}}}" style="color:{C["link"]}">Unsubscribe</a> (one click)</td></tr>')
+             f'<a href="{{{{UNSUBSCRIBE}}}}" style="color:{C["link"]}">Unsubscribe</a> (one click)<br>'
+             f'This email records when it is opened, so we know what gets read.</td></tr>')
     H.insert(len(H) - 1, f'<tr><td style="padding:14px 8px 0;color:{C["strong"]};font-size:14px;line-height:1.5">'
              + (f'<b>Rate today\'s edition</b>{stars_block(day, big=False)}Or reply with anything that would make it more '
                 f'useful: a wrong figure, a story we missed. Every reply is read.' if stars else
@@ -505,7 +576,10 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
             f'<div style="display:none;max-height:0;overflow:hidden">{htmllib.escape(_strip_md(b["brief"])[:140])}</div>'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{C["bg"]}"><tr><td align="center" style="padding:20px 10px">'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;font-family:{FONT};color:{C["text"]}">'
-            + "".join(H) + "</table></td></tr></table></body></html>")
+            + "".join(H) + "</table></td></tr></table>"
+            # open pixel: the script fills {{OPEN}} with this reader's own token (a row in the briefing's own sheet)
+            + f'<img src="{{{{OPEN}}}}&amp;d={day}&amp;k=edition" width="1" height="1" alt="" style="display:block;border:0">'
+            + "</body></html>")
     from .takes import LABEL
     tk_line = lambda k: [f"   {LABEL}: {defuse(takes[k])}"] if takes.get(k) else []  # noqa: E731
     text = "\n".join([f"AI Briefing · {e.get('tagline') or TAGLINE}", b["title"], "", _strip_md(b["brief"])] + (["", f"{LABEL}: {defuse(takes['overall'])}"]
@@ -526,7 +600,8 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
                         (f"Rate today's edition (1-5): {{{{RATE}}}}" if stars else
                          "Feedback? Reply with a number from 1 to 5 for today's edition, plus anything we should change. Every reply is read."),
                         f"Share it: {page} · Subscribe: {base}/#email",
-                        "Written and read by AI from public sources. Unsubscribe: {{UNSUBSCRIBE}}"])
+                        "Written and read by AI from public sources. Unsubscribe: {{UNSUBSCRIBE}}",
+                        "This email records when it is opened, so we know what gets read."])
     return {"subject": subject, "html": html, "text": text}
 
 
@@ -600,7 +675,7 @@ def send_new(root: Path, cfg: dict, day: str) -> dict:
     sent, failed = 0, 0
     for addr in new:
         try:
-            out = call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=addr, day=day)
+            out = call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=addr, day=day, kind="edition")
             sent += int(out.get("sent", 0))
         except MailError:
             failed += 1
@@ -626,7 +701,7 @@ def send_day(root: Path, cfg: dict, day: str, to: str = "", force: bool = False)
     bad = privacy_gate(msg, cfg)
     if bad:
         raise MailError("privacy gate blocked the email: " + "; ".join(bad))
-    out = call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=to, day=day)
+    out = call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=to, day=day, kind="test" if to else "edition")
     rec = {"day": day, "at": dt.datetime.now().isoformat(timespec="seconds"), "ok": bool(out.get("ok")),
            "sent": out.get("sent", 0), "failed": len(out.get("failed") or []), "quota_left": out.get("quota"),
            "test": bool(to), "subject": msg["subject"]}

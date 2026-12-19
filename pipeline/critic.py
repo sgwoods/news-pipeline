@@ -374,7 +374,26 @@ def pronunciation(root: Path, cfg: dict | None, end: str, days: int = 7, limit: 
     html += (f'<p style="margin:8px 0 0;font-size:12px;color:{C["muted"]}">Full list: ./np pronounce review. '
              f'Entries go in pronunciations.yaml; audition names with ./np say first.</p>')
     h2, l2 = pronunciation_auto(root, end, days)
-    return html + h2, lines + l2
+    h3, l3 = pronunciation_lint(root)
+    return html + h3 + h2, lines + l3 + l2
+
+
+def pronunciation_lint(root: Path) -> tuple:
+    """Acronym entries the last voicing found not said as their letters (data/pronunciation/lint.json, written by
+    pronauto.checked_table; 12-19 "API" said "I P I"). They were voiced as letters; the table line still needs the
+    fix shown. -> (html, text lines); nothing when clean or never checked."""
+    try:
+        probs = json.loads((root / "data" / "pronunciation" / "lint.json").read_text("utf-8")).get("problems") or []
+    except (OSError, ValueError, AttributeError):
+        return "", []
+    if not probs:
+        return "", []
+    head = (f"{len(probs)} acronym entr{'y' if len(probs) == 1 else 'ies'} in pronunciations.yaml not said as "
+            f"letters (voiced as letters meanwhile; fix the line, ./np pronounce check):")
+    items = [f'{b["key"]}: "{b["value"]}" -> "{b["proposed"]}"' for b in probs[:12]]
+    html = (f'<p style="margin:8px 0 4px;font-size:13px;color:{C["low"]}">{_esc(head)}</p><ul style="margin:0">'
+            + "".join(f'<li style="font-size:12px;color:{C["text"]}">{_esc(i)}</li>' for i in items) + "</ul>")
+    return html, [head] + [f"  {i}" for i in items]
 
 
 def pronunciation_auto(root: Path, end: str, days: int = 7) -> tuple:

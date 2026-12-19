@@ -344,10 +344,45 @@ _OUTLET_NAMES = {"nytimes.com": "The New York Times", "ft.com": "Financial Times
                  "technologyreview.com": "MIT Technology Review", "arstechnica.com": "Ars Technica", "cnbc.com": "CNBC"}
 
 
+_REGISTRY_NAMES = None
+
+
+def _registry_names() -> dict:
+    """host -> how sources.yaml writes that outlet's name, used only when the name spells the domain letter for
+    letter ("theneuron.ai" -> "The Neuron"; 12-18 the chart of the day credited it "Theneuron"). So it fixes spacing
+    and capitals, never credits a company page to a tracked person (anthropic.com is tracked as a person's row)."""
+    global _REGISTRY_NAMES
+    if _REGISTRY_NAMES is None:
+        names = {}
+        try:
+            import yaml
+            root = Path(__file__).resolve().parents[1]
+            for f in ("sources.yaml", "sources_managed.yaml"):
+                p = root / f
+                data = yaml.safe_load(p.read_text("utf-8")) if p.exists() else None
+                rows = data if isinstance(data, list) else (data or {}).get("sources", []) if isinstance(data, dict) else []
+                for r in rows:
+                    if not isinstance(r, dict) or not r.get("url"):
+                        continue
+                    h = _host(str(r["url"]))
+                    base = re.sub(r"[^a-z0-9]", "", (h.rsplit(".", 2)[-2] if h.count(".") >= 1 else h))
+                    for n in (r.get("person"), r.get("title")):
+                        n = re.sub(r"\s*\([^)]*\)", "", str(n or "")).strip()
+                        if base and n and re.sub(r"[^a-z0-9]", "", n.lower()) == base:
+                            names.setdefault(h, n)
+                            break
+        except Exception:  # noqa: BLE001 - a nicer name only; the domain still works
+            names = {}
+        _REGISTRY_NAMES = names
+    return _REGISTRY_NAMES
+
+
 def outlet_name(url: str) -> str:
     h = _host(url or "")
     if h in _OUTLET_NAMES:
         return _OUTLET_NAMES[h]
+    if h in _registry_names():
+        return _registry_names()[h]
     base = h.rsplit(".", 2)[-2] if h.count(".") >= 1 else h
     return base.capitalize() if base else "A reader"
 

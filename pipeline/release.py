@@ -130,6 +130,39 @@ def check_secrets(root: Path = ROOT, files: list | None = None) -> tuple:
     return not hits, "; ".join(hits[:10]) or "no secrets in tracked files"
 
 
+def check_deps(root: Path = ROOT, timeout: int = 240) -> tuple:
+    """Known vulnerabilities in the installed Python packages (pip-audit, free, queries the PyPI/OSV advisories).
+    Advisory (2026-12-17): reported in every full release check and ship log, never part of the gate, because the
+    gate also runs before the morning send and an advisory published overnight must not hold the edition.
+    Returns (ok, detail); ok is True when nothing is known or the audit could not run (the detail says why)."""
+    import importlib.util
+    if importlib.util.find_spec("pip_audit") is None:
+        return True, "pip-audit not installed (./np setup installs requirements.txt)"
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip_audit", "--progress-spinner", "off", "-f", "json",
+                            "--skip-editable"], cwd=root, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return True, f"audit skipped: {type(e).__name__}"
+    return parse_audit(r.stdout, r.stderr)
+
+
+def parse_audit(stdout: str, stderr: str = "") -> tuple:
+    try:
+        data = json.loads(stdout or "")
+    except ValueError:
+        last = (stderr or "").strip().splitlines()[-1:] or ["no output"]
+        return True, f"audit skipped: {last[0][:160]}"
+    deps = data.get("dependencies", []) if isinstance(data, dict) else data
+    bad = []
+    for d in deps or []:
+        vulns = d.get("vulns") or []
+        if vulns:
+            fixes = sorted({f for v in vulns for f in (v.get("fix_versions") or [])})
+            bad.append(f"{d.get('name')} {d.get('version')}: {len(vulns)} known"
+                       + (f" (fixed in {fixes[-1]})" if fixes else " (no fix yet)"))
+    return (not bad), ("; ".join(bad[:8]) if bad else f"no known vulnerabilities in {len(deps or [])} packages")
+
+
 def check_invariants(root: Path = ROOT) -> tuple:
     bad = []
     src = {p: _read(root / p) for p in ("pipeline/mailsource.py", "pipeline/feedback.py", "run.py", "pipeline/dive.py",
@@ -299,10 +332,12 @@ def run(root: Path, cfg: dict, live: bool = False, tests: bool = True, log=print
         checks["cli"] = check_cli(root)
     checks["approval"] = check_approval(root)
     passed = all(ok for ok, _ in checks.values())
+    advisory = {"deps": check_deps(root)} if tests else {}       # reported, never blocks (see check_deps)
     rec = {"at": dt.datetime.now().isoformat(timespec="seconds"), "fingerprint": fingerprint(CODE, root),
            "sensitive": fingerprint(SENSITIVE, root), "passed": passed,
            "commit": subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip(),
-           "checks": {k: {"ok": ok, "detail": d} for k, (ok, d) in checks.items()}}
+           "checks": {k: {"ok": ok, "detail": d} for k, (ok, d) in checks.items()},
+           "advisory": {k: {"ok": ok, "detail": d} for k, (ok, d) in advisory.items()}}
     p = root / STATE
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(rec, indent=1) + "\n", "utf-8")
@@ -311,6 +346,8 @@ def run(root: Path, cfg: dict, live: bool = False, tests: bool = True, log=print
             f.write(json.dumps({k: rec[k] for k in ("at", "fingerprint", "sensitive", "commit")}) + "\n")
     for k, (ok, d) in checks.items():
         log(f"  {'PASS' if ok else 'FAIL'}  {k:11} {d}")
+    for k, (ok, d) in advisory.items():
+        log(f"  {'ok  ' if ok else 'WARN'}  {k:11} {d} (advisory)")
     log(f"Release gate: {'PASSED' if passed else 'BLOCKED'} for code {rec['fingerprint']} (commit {rec['commit']})")
     return rec
 

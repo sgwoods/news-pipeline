@@ -241,7 +241,7 @@ def email(root: Path, cfg: dict, day: str, to: str = "", log=print, fetch=None) 
     bad = mailer.privacy_gate(msg, cfg)
     if bad:
         raise SpecialError("privacy gate blocked the email: " + "; ".join(bad))
-    out = mailer.call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=to, day=day)
+    out = mailer.call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=to, day=day, kind="test" if to else "special")
     row = {"day": day, "at": dt.datetime.now().isoformat(timespec="seconds"), "ok": bool(out.get("ok")),
            "sent": out.get("sent", 0), "failed": len(out.get("failed") or []), "test": bool(to), "subject": msg["subject"]}
     append_jsonl(Path(root) / EMAIL_LOG, [row])

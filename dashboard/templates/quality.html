@@ -15,6 +15,7 @@
 </table></div>{% else %}<p class="muted small">No newsletter issues in the archive for the last two weeks.</p>{% endif %}
 {% set today = rows[0] if rows else none %}{% if today and today.craft and today.craft.checks %}
 <p class="small"><b>{{ today.day }} craft checks:</b> {% for c in today.craft.checks %}<span class="{{ 's-ok' if c.ok else 's-error' }}">{{ c.label }}: {{ c.value }}</span>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+{% if today and today.info %}<p class="small"><b>{{ today.day }}:</b> {% for c in today.info %}{{ c.label }}: {{ c.value }} <span class="muted">(informational, local model)</span>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
 
 <h2>Daily scorecard</h2>
 <div style="overflow-x:auto"><table class="small">

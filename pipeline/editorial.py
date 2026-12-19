@@ -377,8 +377,23 @@ def editorial_prompt(tmpl: str, lines: list, cfg: dict, earlier: list, views: li
             .replace("{{tone}}", e["tone"]).replace("{{top_rule}}", top_rule)
             .replace("{{questions_rule}}", q_rule).replace("{{continues_rule}}", c_rule)
             .replace("{{house_views_rule}}", HOUSE_RULE if views else "")
-            .replace("{{house_views}}", houseviews.prompt_block(views or []) + _reference_block(cfg))
+            .replace("{{house_views}}", houseviews.prompt_block(views or []) + _reference_block(cfg)
+                     + _ledger_block(cfg, lines))
             .replace("{{stories}}", "\n".join(lines)).replace("{{earlier}}", earlier_block))
+
+
+def _ledger_block(cfg, lines: list) -> str:
+    """What earlier editions said about today's entities (pipeline/ledger.py), unless ledger.prompt is false."""
+    if not ((cfg or {}).get("ledger") or {}).get("prompt", True):
+        return ""
+    try:
+        import datetime as _dt
+        from pathlib import Path
+        from . import ledger
+        day = ((cfg or {}).get("_day") or _dt.date.today().isoformat())
+        return ledger.prompt_block(Path(__file__).resolve().parent.parent, "\n".join(str(x) for x in lines), day)
+    except Exception:  # noqa: BLE001 - background only: never stops the edition
+        return ""
 
 
 def _reference_block(cfg) -> str:
@@ -648,6 +663,8 @@ def money_style(text: str) -> str:
 def _cite_url(r: dict) -> str:
     """The article behind a wire post: a Bluesky post that links out is cited by the article it points to."""
     from .links import is_tracker
+    if str(r.get("primary_url") or "").startswith("http"):   # the original behind an aggregator (diversity.py)
+        return r["primary_url"]
     link = r.get("linked_url") or ""
     if r.get("source_kind") in ("bluesky", "shared") and link.startswith("http") and "bsky.app" not in link \
             and not is_tracker(link):
@@ -664,6 +681,14 @@ def _cite_label(r: dict) -> str:
         from .stages import _host
         return f"{_host(link)} via {display_name(r)}"
     return display_name(r)
+
+
+def via_link(r: dict) -> str:
+    """' · [via TechCrunch AI](aggregator url)' when the citation is the original behind an aggregator, else ''."""
+    via = str(r.get("primary_via") or "")
+    if r.get("primary_url") and via.startswith("http") and via != r["primary_url"]:
+        return f" · [via {display_name(r)}]({via})"
+    return ""
 
 
 def _link(r: dict, label: str = "") -> str:
@@ -797,7 +822,7 @@ def render(day: str, sel: dict, ed: dict, meta: dict) -> tuple:
             when = f" · {age}" if age else (f" · {r['published'][:10]}" if r.get("published") and not multi else "")
             count = evidence_byline(s)
             L += [f"### {n}. {_md(s['headline'])}",
-                  f"**{' · '.join(s['names'])}**{scr}{count}" + (f" · [source]({_cite_url(r)})" if _cite_url(r) else "") + when, ""]
+                  f"**{' · '.join(s['names'])}**{scr}{count}" + (f" · [source]({_cite_url(r)})" if _cite_url(r) else "") + via_link(r) + when, ""]
             if s.get("thread_day", 1) > 1:
                 L += [f"*{_developing(s)}*", ""]
             L.append(f"- **What happened:** {_md(s.get('what_happened') or claim_of(r))}")
@@ -902,6 +927,7 @@ def story_records(sel: dict, run_id: str, day: str) -> dict:
     def pack(s, section, n):
         return {"key": s["key"], "section": section, "n": n, "headline": s["headline"], "ids": s["ids"],
                 "lead_id": s["lead"]["id"], "lead_url": s["lead"]["url"], "names": s["names"], "score": s["score"],
+                "cite_url": _cite_url(s["lead"]) if s["lead"].get("url") else "", "diversity": s.get("diversity", ""),
                 "what_happened": s.get("what_happened", ""), "critical_pass": s.get("critical_pass", ""),
                 "editor_view": s.get("editor_view", ""), "early_stage": s.get("early_stage", ""),
                 "house_view": s.get("house_view", 0), "lead_case": s.get("lead_case") or {},

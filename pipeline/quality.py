@@ -19,8 +19,21 @@ from pathlib import Path
 DIR = "data/quality"
 RATINGS = "data/ratings.jsonl"
 STARS = "data/ratings-stars.jsonl"           # replaced on every pull: the script's ratings tab is the record
-OPPORTUNITY = re.compile(r"\b(helps?|opening|opens|opportunit\w*|wedge|tailwind|wins?|winners?|benefit\w*|advantage|"
-                         r"upside|buy signal|room for|cheaper for|good news for)\b", re.I)
+# "Must reads naming an opening" (quality push 12-15, item 3). The 11-14 to 12-15 archive failed the old check on 12
+# of 30 days, but by hand about 55% of Must reads named an opening: the old word list read only Our read, and missed
+# "gain", "favours", "rewards", "cut ... cost", "more room", "a niche for", "now have a ...". Hand-labelled lines from
+# those editions are in tests/test_opportunity.py. Bare "wedge", "lifts", "buyers" and "leverage" are left out: the
+# archive uses them for risks as often as for openings ("seat-priced UI wedges look weaker").
+OPPORTUNITY = re.compile(
+    r"\b(?:helps?|opening|opens|opportunit\w*|tailwind|(?<!reported )winners?|wins?|benefit\w*|advantage|upside|"
+    r"buy signal|room for|more room|cheaper for|gets? (?:\d+% )?cheaper|good news for|"
+    r"(?<!a )(?<!modest )(?<!capability )gain(?:s|ed)?|favou?r(?:s|ed)?|(?<!-)rewards?(?!-)|in (?:their|its) favou?r|"
+    r"a niche for|market for|creates? (?:\w+ ){0,2}(?:demand|opening|market|room)|"
+    r"(?:a|the|steadier|strong(?:er)?|acquirable|new) wedge|acquir(?:er|able)|strategic buyer|now ha(?:ve|s) an?|"
+    r"cuts? (?:\w+[- ]){0,3}(?:costs?|bills?|spend)|shrinks? (?:\w+ ){0,2}(?:lists?|costs?|bills?)|"
+    r"keeps? (?:that|the) saving|margins? widen|widen\w* (?:\w+[' ]+){0,2}margins?|lifts? (?:\w+[' ]+){0,3}margins?)\b",
+    re.I)
+OPPORTUNITY_TARGET = 0.5        # half the Must reads (was a quarter of Our reads; Steven to confirm, 12-15)
 DIRECTIVE = re.compile(r"(?:^|[.!?:]\s+)(Ask|Stop|Treat|Don't|Do not|Require|Demand|Insist|Get|Avoid|Make sure|Push|Discount|Accept|"
                        r"Refuse|Reject|Press|Make|Check|Verify|Watch for|Wait for)\b")
 VERDICT = re.compile(r"\*\*(?:Evidence check|Critical pass):\*\* (Holds|Mixed|Overstated|Unsupported|Unverified|Too early|Reported|Self-reported|Single source)\b")
@@ -35,7 +48,8 @@ TARGETS = [
     ("brief", "In brief", "≤8", lambda v: v <= 8),
     ("must_grounded", "Must read with primary/report/test", "all", lambda v: v is None or v >= 1.0),
     ("critical_share", "Critiques overstated + unsupported", "15–40%", lambda v: v is None or 0.15 <= v <= 0.40),
-    ("opportunity_share", "Our reads naming an opportunity", "≥25%", lambda v: v is None or v >= 0.25),
+    ("opportunity_share", "Must reads naming an opening (Our read or For early-stage)", "≥50%",
+     lambda v: v is None or v >= OPPORTUNITY_TARGET),
     ("aggregator_link_share", "Links to aggregators/social", "≤30%", lambda v: v is None or v <= 0.30),
     ("quotes_removed", "Quotes not found in sources (left in the sent edition)", "0", lambda v: v in (None, 0)),
     ("directive", "Directive phrasing (Ask…, Stop…, Treat…)", "0", lambda v: v in (None, 0)),
@@ -49,6 +63,11 @@ TARGETS = [
     ("link_problems", "Empty, unlinked or duplicate links", "0", lambda v: v in (None, 0)),
     ("stock_phrases", "Stock phrases repeated from the last 7 scripts (scriptcraft.py)", "0", lambda v: v in (None, 0)),
     ("chart_of_day", "Chart of the day: sourced and linked", "ok", lambda v: v in (None, "ok")),
+    ("ledger_flags", "Cross-day contradictions / restatements (ledger.py)", "0", lambda v: v in (None, 0)),
+    ("lead_diversity_7d", "Lead diversity (7 days): leads by the most frequent company (diversity.py)", "≤3 of 7",
+     lambda v: v is None or v <= 3),
+    ("lead_original_7d", "Leads citing a primary source or direct report (7 days)", "≥50%",
+     lambda v: v is None or v >= 0.5),
 ]
 
 
@@ -66,6 +85,29 @@ def _rows(p: Path) -> list:
 def _section(md: str, name: str) -> str:
     m = re.search(rf"(?ms)^## {re.escape(name)}\n(.*?)(?=^## |\Z)", md)
     return m.group(1) if m else ""
+
+
+def must_pairs(md: str) -> list:
+    """Must read stories -> [{n, read, early}]: the Our read and For early-stage lines of each, "" when absent."""
+    out = []
+    for b in re.split(r"(?m)^### ", _section(md, "Must read"))[1:]:
+        m = re.match(r"(\d+)\.", b)
+        r = re.search(r"\*\*Our read:\*\* (.+)", b)
+        e = re.search(r"\*\*For early-stage:\*\* (.+)", b)
+        out.append({"n": int(m.group(1)) if m else len(out) + 1, "read": r.group(1).strip() if r else "",
+                    "early": e.group(1).strip() if e else ""})
+    return out
+
+
+def names_opening(pair: dict) -> bool:
+    """The Our read or the For early-stage line names who gains, a category it opens or a cost that falls."""
+    return bool(OPPORTUNITY.search(pair.get("read", "")) or OPPORTUNITY.search(pair.get("early", "")))
+
+
+def opportunity_share(md: str):
+    """Share of Must reads (with an Our read or For early-stage line) whose pair names an opening; None if none."""
+    pairs = [p for p in must_pairs(md) if p["read"] or p["early"]]
+    return (sum(1 for p in pairs if names_opening(p)) / len(pairs)) if pairs else None
 
 
 def _untraced(root: Path, day: str):
@@ -168,7 +210,6 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
     voiced = reads + re.findall(r"\*\*The (?:AGI-forward|AI-realist|market|policy) view:\*\* (.+)", md) \
         + re.findall(r"\*\*The day in brief\.\*\* (.+)", md)
     directive = sum(len(DIRECTIVE.findall(t)) for t in voiced)
-    opp = sum(1 for r in reads if OPPORTUNITY.search(r))
     from .links import _MDLINK
     urls = [u for _, u in _MDLINK.findall(md)]
     weak = sum(1 for u in urls if profile({"url": u, "person": ""})["kind"] in ("aggregator", "social"))
@@ -185,7 +226,7 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
         "critical_share": ((cv.get("overstated", 0) + cv.get("unsupported", 0)) / judged_cv) if judged_cv
         else ((crit / judged_md) if judged_md else None),
         "headline_only": (cv.get("unverified", 0) if cv else sum(1 for x in verdicts if x == "Unverified")),
-        "opportunity_share": (opp / len(reads)) if reads else None,
+        "opportunity_share": opportunity_share(md),
         "aggregator_link_share": (weak / len(urls)) if urls else None,
         "directive": directive,
         "minutes": audio.get("minutes"), "script_problems": len(errs) if audio else None,
@@ -196,6 +237,15 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
     }
     from .scriptcraft import stock_repeats
     v["stock_phrases"], v["stock_phrase_list"] = stock_repeats(bdir, day)
+    from .ledger import flags as _ledger_flags
+    v["ledger_flags"] = _ledger_flags(root, day)
+    try:                                         # selection diversity over the 7 days ending DAY (quality bundle 1)
+        from .diversity import week_metrics
+        w = week_metrics(root, day, cfg) or {}
+        v["lead_diversity_7d"], v["lead_top_entity"] = w.get("lead_top_count"), w.get("lead_top_entity")
+        v["lead_original_7d"] = w.get("lead_original_share")
+    except Exception:  # noqa: BLE001 - a measurement never breaks the scorecard
+        pass
     checks = [{"key": k, "label": lab, "target": tgt, "value": v.get(k), "ok": bool(test(v.get(k)))}
               for k, lab, tgt, test in TARGETS if v.get(k) is not None or k in ("must_grounded", "critical_share")]
     ratings = sorted((r for r in _rows(root / RATINGS) + _rows(root / STARS) if r.get("day") == day),
@@ -220,6 +270,12 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
                                                   for k, lab, ok, val in craft.checks(m)]}
     except Exception as e:  # noqa: BLE001 - a craft measurement never breaks the scorecard
         out["craft"] = {"error": f"{type(e).__name__}: {e}"[:160]}
+    try:                                         # mini-critic (12-15): the local model's daily score; informational, never in
+        from . import minicritic                 # passed/total (written after the send, so it may arrive later)
+        mc = minicritic.load(root, day)
+        out["info"] = [minicritic.info(mc)] if mc.get("status") == "ok" else []
+    except Exception:  # noqa: BLE001
+        out["info"] = []
     p = root / DIR / f"{day}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", "utf-8")

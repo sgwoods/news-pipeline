@@ -164,9 +164,13 @@ def table(rows: list, last_status: dict, newsletters: list, x_status: dict, blue
             st, why = "ingesting", "via web feed; the email is a backup"
             note = f"web feed newest {web['newest']}" if web.get("newest") else ""
         else:
-            st, why = judge("", "", nl.get("count", 0), nl.get("latest", ""), quiet_days)
+            copies = not nl.get("count") and nl.get("received")   # arrived, each a copy of a web-feed item
+            st, why = judge("", "", nl.get("count") or nl.get("received", 0),
+                            nl.get("latest") or nl.get("received_latest", ""), quiet_days)
             if st == "quiet" and every:
                 why += f" (expected every {every})"
+            if copies:
+                note = f"{nl['received']} issue(s) arrived, each a copy of an item already archived from the web feed"
             if nl.get("backup") and st != "ingesting":
                 note = "backup email; web feed not ingesting either" if web is not None else "backup email; no web feed listed"
         out.append(_row(nl.get("name", ""), "Email newsletter", nl.get("web") or ", ".join(nl.get("from") or []),

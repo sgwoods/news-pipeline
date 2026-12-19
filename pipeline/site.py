@@ -387,6 +387,42 @@ def _share_box(url: str, title: str, rel: str, cfg: dict, what: str = "this epis
                if _script_url(cfg) and what == "this deep dive" else "") + '</div>')
 
 
+def confirm_page(cfg: dict) -> str:
+    """<site>/confirm.html: where the confirmation email's link lands. It shows at once, confirms through the mail
+    script in the background (a script tag, JSONP: Apps Script cannot send CORS headers), and falls back to a big
+    Confirm button that goes to the script's own page. The token is only ever in this page's URL."""
+    import json
+    script = _script_url(cfg)
+    if not script:
+        return ""
+    e = htmllib.escape
+    js = ("""
+(function(){
+  var SCRIPT=%s, q=new URLSearchParams(location.search), t=q.get('t')||'';
+  var msg=document.getElementById('msg'), btn=document.getElementById('go'), done=false;
+  function show(h){msg.innerHTML=h;}
+  function fallback(){ if(done) return; btn.hidden=false;
+    show('Still working on it. If nothing changes in a moment, press the button.'); }
+  if(!/^[A-Za-z0-9]{20,80}$/.test(t)){ show('This link is old or incomplete. You can sign up again on <a href="index.html#email">the briefing page</a>.'); return; }
+  btn.href=SCRIPT+'?action=confirm&t='+encodeURIComponent(t);
+  window.npConfirmed=function(r){ done=true; btn.hidden=true;
+    if(r&&r.ok){ show('<b>You are subscribed.</b> The AI Briefing will reach you each morning when it is published. Every email has a one-click unsubscribe link.'); }
+    else { show('This link is old or incomplete. You can sign up again on <a href="index.html#email">the briefing page</a>.'); } };
+  var s=document.createElement('script'); s.async=true;
+  s.src=SCRIPT+'?action=confirm&cb=npConfirmed&t='+encodeURIComponent(t);
+  s.onerror=function(){ fallback(); };
+  document.head.appendChild(s);
+  setTimeout(fallback,4000);
+})();""" % json.dumps(script))
+    body = ('<section class="panel" id="confirm"><h2>Confirming your subscription</h2>'
+            '<p id="msg">One moment, confirming your address...</p>'
+            '<p><a id="go" class="button primary" hidden style="font-size:20px;padding:16px 28px" rel="noopener">Confirm my subscription</a></p>'
+            '<noscript><p>This page needs JavaScript. Open the plain-text link in your email instead.</p></noscript>'
+            '<p class="small muted">Didn\'t ask for this? Close the page and nothing is sent to you.</p></section>'
+            f'<script>{js.replace("</", "<\\/")}</script>')
+    return _page("Confirm your subscription", body, "", cfg)
+
+
 def _subscribe_form(cfg: dict) -> str:
     script = _script_url(cfg)
     if not script:
@@ -819,6 +855,9 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
     (out / "index.html").write_text(_page(cfg.get("podcast", {}).get("title", "AI Briefing"),
                                           landing(cfg, latest, rows, podcast_url, bool(episodes), base_url, dives_and_specials),
                                           cfg=cfg, bare=True), "utf-8")
+    cp = confirm_page(cfg)
+    if cp:                                       # where the confirmation email's link lands (12-16)
+        (out / "confirm.html").write_text(cp.replace("<head>", '<head><meta name="robots" content="noindex,nofollow">', 1), "utf-8")
     (out / "releases").mkdir(exist_ok=True)
     (out / "releases" / "index.html").write_text(releases_page(cfg), "utf-8")
     for name, fn in (("calls", calls_page), ("accuracy", accuracy_page)):   # the public record of our calls and checks
@@ -922,6 +961,8 @@ def landing(cfg: dict, latest, rows: list, podcast_url: str, has_podcast: bool, 
         H.append('<section class="panel" id="email"><h2>Get it by email</h2>'
                  '<p>One email each morning when the briefing is published. Confirm once; unsubscribe with one click.</p>'
                  + _subscribe_form(cfg) +
+                 '<p class="small muted">After you subscribe, look for a confirmation email <b>from AI Briefing</b>. '
+                 'If it isn\'t in your inbox within a few minutes, check Promotions and Spam.</p>'
                  '<p class="small muted">Your address is kept in the briefing\'s own Google account, used only for this briefing, '
                  'and never shared.</p></section>')
     if has_podcast:

@@ -42,6 +42,7 @@ from .archive import append_jsonl, read_jsonl
 
 DECISIONS = "data/pronunciation/decisions.jsonl"
 TABLE = "pronunciations.yaml"
+LINT = "data/pronunciation/lint.json"
 DEFAULTS = {"auto": True, "research": True, "research_max": 8, "research_days": 7, "stage": "pronounce"}
 # Endings that make a name or a derived word, not the second word of a compound ("Altman", "Bloomberg", "sizeable").
 TAILS = {"able", "ible", "ably", "ability", "ibility", "ity", "ness", "ment", "ship", "less", "ful", "ings", "inger",
@@ -240,11 +241,36 @@ def describe(added: list) -> str:
     return ", ".join(f"{e['word']} -> {e['said']} ({e['how'][5:]})" for e in added)
 
 
+def checked_table(root: Path, table: dict, log=print, label: str = "briefing", say=None) -> dict:
+    """The table for voicing with every acronym entry that lint_table finds wrong replaced, in memory only, by its
+    letter-by-letter spelling (12-19: "API: Ay P I" was spoken "I P I" for days). The file keeps its lines (this
+    module never rewrites one); the problems are logged, kept in data/pronunciation/lint.json for ./np pronounce check
+    and the critic email. Any error: the table as it is."""
+    try:
+        say = say or pronreview.Speaker()
+        bad = pronreview.lint_table(table, say)
+    except Exception as e:  # noqa: BLE001 - never a reason to lose the audio
+        log(f"pronunciation: table lint skipped ({label}): {type(e).__name__}: {e}"[:200])
+        return table
+    try:
+        p = root / LINT
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"checked": dt.datetime.now().isoformat(timespec="seconds"), "problems": bad},
+                                ensure_ascii=False, indent=1), "utf-8")
+    except OSError:
+        pass
+    if not bad:
+        return table
+    log(f"pronunciation: {len(bad)} acronym entr{'y' if len(bad) == 1 else 'ies'} not said as letters, voiced as "
+        f"letters instead ({label}): " + ", ".join(f"{b['key']} ({b['value']})" for b in bad[:8]))
+    return {**table, **{b["key"]: b["proposed"] for b in bad}}
+
+
 def finalize(root: Path, cfg: dict, parts: list, day: str, log=print, label: str = "briefing") -> tuple:
     """The spoken parts for voicing, with step 1 applied: [(name, spoken)] and the entries auto-added. Never fails the
     voicing: on any error the parts are spoken with the table as it is."""
     from . import speech
-    table = speech.load_table(root)
+    table = checked_table(root, speech.load_table(root), log=log, label=label)
     said = [(n, speech.spoken(t, table)) for n, t in parts]
     if not pcfg(cfg)["auto"]:
         return said, []
@@ -255,7 +281,7 @@ def finalize(root: Path, cfg: dict, parts: list, day: str, log=print, label: str
         return said, []
     if added:
         log(f"pronunciation: auto-added {len(added)} ({label}): {describe(added)}")
-        table = speech.load_table(root)
+        table = checked_table(root, speech.load_table(root), log=lambda *_: None, label=label)
         said = [(n, speech.spoken(t, table)) for n, t in parts]
     return said, added
 
@@ -386,6 +412,12 @@ def research(root: Path, cfg: dict, day: str, llm=None, check=None, ph=None, dry
             a.update(verdict="unsure", said="", evidence=(a["evidence"] + " (source did not load)").strip())
         res[{"entry": "entries", "fine": "fine", "unsure": "unsure"}[a["verdict"]]].append(a)
         if a["verdict"] == "entry":
+            try:                               # an acronym spelled out must say its letters ("Ay" read "eye", 12-19)
+                bad = pronreview.lint_table({a["word"]: a["said"]}, pronreview.Speaker())
+            except Exception:  # noqa: BLE001
+                bad = []
+            if bad:
+                a["said"] = bad[0]["proposed"]
             entries.append({"word": a["word"], "said": a["said"], "note": f"source: {a['source_url']}, {day}"})
         rows.append({"word": a["word"], "verdict": a["verdict"], "entry": a["said"] or None,
                      "source": a["source_url"] or None, "date": day, "how": "research", "evidence": a["evidence"]})
@@ -431,7 +463,9 @@ def week(root: Path, end: str, days: int = 7) -> dict:
 
 # ---------------------------------------------------------------- ./np pronounce auto
 def main(root: Path, cfg: dict, argv: list) -> int:
-    """./np pronounce auto [DAY] [--dry] [--no-research]"""
+    """./np pronounce auto [DAY] [--dry] [--no-research]   |   ./np pronounce check [DAYS]"""
+    if argv and argv[0] == "check":
+        return check_cmd(root, cfg, argv[1:])
     day = next((a for a in argv if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a)), dt.date.today().isoformat())
     flags = {a.lstrip("-") for a in argv}
     dry = "dry" in flags
@@ -458,3 +492,32 @@ def main(root: Path, cfg: dict, argv: list) -> int:
             print(f"  {label:6}  {a['word']}" + (f": \"{a['said']}\"" if a.get("said") else "")
                   + (f"  [{a['source_url']}]" if a.get("source_url") else "") + (f"  {a['evidence']}" if a["evidence"] else ""))
     return 0
+
+
+def check_cmd(root: Path, cfg: dict, argv: list) -> int:
+    """./np pronounce check [DAYS]: acronym entries in the table not said as their letters (with the fix), and the
+    names and acronyms the listen check did not hear as written in the last DAYS episodes (default 7)."""
+    from . import speech
+    days = int(next((a for a in argv if a.isdigit()), 7))
+    try:
+        bad = pronreview.lint_table(speech.load_table(root), pronreview.Speaker())
+    except Exception as e:  # noqa: BLE001
+        print(f"misaki unavailable: {type(e).__name__}: {e}"[:200])
+        return 1
+    print(f"Acronym entries in {TABLE} not said as their letters: {len(bad) or 'none'}")
+    for b in bad:
+        print(f"  {b['key']}: \"{b['value']}\" says /{b['said']}/, letters are /{b['expected']}/ -> {b['key']}: \"{b['proposed']}\"")
+    print(f"Heard differently in the last {days} episode(s) (Whisper; audition with ./np say before changing):")
+    n = 0
+    for f in sorted((root / "data" / "transcripts").glob("????-??-??.json"))[-days:]:
+        try:
+            names = json.loads(f.read_text("utf-8")).get("names") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        for x in names:
+            n += 1
+            print(f"  {f.stem}  {x['word']}{' (acronym)' if x.get('acronym') else ''} -> heard \"{x.get('heard') or '?'}\""
+                  + (" [has an entry]" if x.get("entry") else ""))
+    if not n:
+        print("  none")
+    return 1 if bad else 0

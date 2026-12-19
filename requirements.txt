@@ -9,3 +9,6 @@ kokoro>=0.9      # local text-to-speech (Python 3.10+; also: brew install espeak
 mlx-whisper>=0.4 ; sys_platform == "darwin" and platform_machine == "arm64"   # the as-published listen check (local, free)
 pillow>=10
 pypdf>=4.0       # text of PDF attachments to the briefing address (pipeline/mailassets.py)
+pip-audit>=2.7     # ./np release-check: known vulnerabilities in installed packages (advisory)
+filelock>=4.3.0    # via torch/huggingface_hub: 24 advisories fixed in 4.3.0 (pip-audit, 2026-12-17)
+setuptools>=84.1.0 # GHSA-xmj3-9gf7-h52w fixed in 84.1.0 (pip-audit, 2026-12-17)

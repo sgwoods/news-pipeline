@@ -173,6 +173,26 @@ def build(root: Path, cfg: dict, cmd: str = "", exit_code=None, output_file: str
     except Exception:  # noqa: BLE001
         pass
 
+    # email sign-ups waiting on their confirmation (counts and sign-up dates only; written by the morning run)
+    try:
+        ep = json.loads((root / "data" / "state" / "email-pending.json").read_text("utf-8"))
+        if ep.get("count"):
+            L += ["## Email confirmations",
+                  f"⚠ {ep['count']} sign-up(s) pending more than {ep.get('days', 2)} days (signed up: "
+                  f"{', '.join(ep.get('dates') or [])}; checked {ep.get('checked', '?')})", ""]
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:                                         # opens, counts only (written by the morning run / ./np email readers)
+        eg = json.loads((root / "data" / "state" / "email-engagement.json").read_text("utf-8"))
+        last = (eg.get("days") or [])[-1:]
+        if last:
+            L += ["## Email opens",
+                  f"{last[0]['day']}: {last[0]['unique_opens']} of {last[0]['sent']} opened · "
+                  f"{eg.get('readers_opened_last_7d', 0)} of {eg.get('readers', 0)} readers opened in the last 7 days", ""]
+    except Exception:  # noqa: BLE001
+        pass
+
     # archive
     idx = read_jsonl(root / paths.get("index", "data/index.jsonl"))
     summ_ids, n_summ = set(), 0

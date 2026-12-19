@@ -149,7 +149,8 @@ RECIPES = {
                       "steps": [("prod", ["slack-post", "archive", "{from}", "{to}"])]},
     "slack-deepdive": {"tier": "chat", "args": {"day": "day"}, "steps": [("prod", ["slack-post", "deepdive", "{day}"])]},
     "deploy-mailer": {"tier": "mac", "args": {}, "steps": [APPROVE, ("local", ["deploy-mailer"]),
-                                                         ("prod", ["mailer", "status"])]},
+                                                         ("prod", ["mailer", "status"]),
+                                                         ("prod", ["email", "confirm-check"])]},
     "mailer-status": {"tier": "auto", "args": {}, "steps": [("prod", ["mailer", "status"])]},
     "mailer-setup": {"tier": "chat", "args": {"script": "text"}, "steps": [("prod", ["mailer", "setup", "{script}"])]},
 }

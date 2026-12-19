@@ -25,6 +25,7 @@ In run order. Details and history: [Fact checking](FACT-CHECKING.md).
 | Deep-dive check | the script checked turn by turn before it is recorded | `audit.py`, `deepdive.py` | `deepdive.fact_check` |
 | Fidelity gate | a quote or figure still in no source is cut (a headline or bold lead loses the figure) | `fidelity.py` | `analysis.fidelity_gate` |
 | Headline check | a Must read headline or summary line that states what its own evidence check disputes is rewritten and checked again | `headcheck.py` | `analysis.headline_check` |
+| Opening check | when fewer than half the Must reads name an opening (who gains, a category, a cost that falls), the local model writes a For early-stage line for up to 2 that don't (3 calls at most); kept only if it names one and adds no figure or name; proposed in the audit only until `opportunity_apply` is set | `opportunity.py` | `analysis.opportunity_check`, `opportunity_target`, `opportunity_apply` |
 | Spoken script | paragraphs of at most ~90 words at the beats; the cold open a teaser, never a verdict; stock phrases of the last 7 scripts named to the writer as phrases to avoid | `scriptcraft.py`, `audio.py` | — |
 | Speech | prices, ranges, model names and acronyms normalised; tokens the voice may garble linted; verified pronunciations added before voicing | `speech.py`, `pronauto.py` | `pronunciation.auto` |
 | Episode floor | a script with no story section is not voiced; the written edition still goes, the podcast is held with an alert | `audio.py` | — |
@@ -56,7 +57,7 @@ with trends. It runs after the send, from files only, and measures the edition t
 | Must read / Worth knowing / In brief | ≤5 / ≤5 / ≤8 |
 | Must read with a primary source, a report or a hands-on test | all |
 | Critiques overstated + unsupported | 15–40% (too few means the critique is soft, too many that selection is) |
-| Our reads naming an opportunity | ≥25% |
+| Must reads naming an opening (Our read or For early-stage) | ≥50% |
 | Links to aggregators or social posts | ≤30% |
 | Quotes not found in sources (left in the sent edition) | 0 |
 | Directive phrasing ("Ask…", "Stop…", "Treat…") | 0 |
@@ -106,6 +107,12 @@ previous critic), the next critic's own read of whether last week's suggestions 
 plan with a status line per item in docs/plans/. A weekly review from local files (`./np review weekly`,
 `review.py`) reads a week of editions side by side for what one day can't show, such as two days disagreeing.
 
+### The daily mini-critic (12-15)
+The scorecard line "Mini-critic (daily)" is the weekly critic's rubric applied to one edition by the local model, within
+minutes of the send (`pipeline/minicritic.py`, `data/minicritic/DAY.json`). It is informational: it is not one of the
+passed/total checks and nothing waits on it. Use it to judge a change the same day: read the difference between two
+editions against its noise (CRITIC.md), not the absolute number. The mini-critic is for comparing two editions (dev vs production, before vs after a change) on depth, accuracy, writing and structure. It does not judge selection, opinion, tone or distinctiveness; the weekly critic stays the measure for those. `./np staging compare` prints it for production and dev.
+
 ## The current goal: the quality push (12-15)
 The 12-12 critic scored us 56.0/100, 11th of 12, and no edition that month had passed every scorecard check
 (misses led by written words, overstated critiques, figures in no source and quotes not found). The targets
@@ -124,7 +131,7 @@ sending at build time rather than after the takes cutoff, and the voice speed.
 1. **Did it go out, and on time?** The status board (`./np health`, Home) and the run record (`data/runs.jsonl`,
    `logs/last-report.md`): a stage that failed, the fetch budget's skipped sources, a network outage, Claude
    unavailable (the edition is then written without Claude's selection and editorial), a held podcast.
-2. **What did the gates do?** `data/audit/<day>-presend.json`, `-fidelity.json`, `-headcheck.json` and the run log:
+2. **What did the gates do?** `data/audit/<day>-presend.json`, `-fidelity.json`, `-headcheck.json`, `-opportunity.json` and the run log:
    many cuts mean thin sources or a careless draft; a high "left" count means a gate didn't run or couldn't fix it.
 3. **Which checks missed?** `./np quality DAY`: word count and long sentences point at the written pass; critique
    share and grounding at selection and sources; untraced figures and quotes at the draft against its sources.

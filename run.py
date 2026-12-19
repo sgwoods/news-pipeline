@@ -390,7 +390,11 @@ def cmd_newsletters(cfg: dict, argv: list) -> int:
         print(f"Gmail newsletters: {'on' if m['enabled'] else 'off'} (config email_sources.enabled) · account {m['account']} · "
               f"label {m['label']} · app password {'set' if st['password_set'] else 'NOT set in .env'}")
         for n in st["newsletters"]:
-            print(f"  {n['tier']:14} {n['name']:36} {n['count']:3} archived · latest {n['latest'] or 'never'}")
+            if n["count"] or not n.get("received"):
+                print(f"  {n['tier']:14} {n['name']:36} {n['count']:3} archived · latest {n['latest'] or 'never'}")
+            else:                           # arrived, but every issue was a copy of a web-feed item already archived
+                print(f"  {n['tier']:14} {n['name']:36} {n['count']:3} archived · {n['received']} received "
+                      f"(copies of web-feed items) · last {n['received_latest']}")
         if st.get("confirms"):
             print("Subscription confirmations waiting under the label (click them in Gmail):")
             for a, u in st["confirms"].items():
@@ -470,11 +474,16 @@ def cmd_email_attachments(cfg: dict, argv: list) -> int:
 
 
 def cmd_email(cfg: dict, argv: list) -> int:
-    """./np email status | key [new] | url URL | list | add EMAIL [--confirmed] | remove EMAIL | test [EMAIL] [DAY] | send [DAY] [--force] | catchup [DAY]"""
+    """./np email status | confirm-check [live [MINUTES]] | readers | key [new] | url URL | list | add EMAIL [--confirmed] | remove EMAIL | test [EMAIL] [DAY] | send [DAY] [--force] | catchup [DAY]"""
     from pipeline import mailer
     sub, rest = (argv[0] if argv else "status"), argv[1:]
     if sub == "attachments":
         return cmd_email_attachments(cfg, rest)
+    if sub == "confirm-check":                   # proves the confirmation flow after a ship + deploy-mailer (12-16)
+        from pipeline import confirmcheck
+        nums = [x for x in rest if x.replace(".", "", 1).isdigit()]
+        return confirmcheck.run(ROOT, cfg, live=any(x.lstrip("-") == "live" for x in rest),
+                                minutes=float(nums[0]) if nums else 10)
     latest = max((f.stem for f in (ROOT / cfg["paths"]["briefings"]).glob("????-??-??.md")), default="")
     try:
         if sub == "status":
@@ -528,6 +537,23 @@ def cmd_email(cfg: dict, argv: list) -> int:
                 print(f"  {x['status']:13} {x['email']:40} {str(x.get('source', '')):10} {str(x.get('created', ''))[:10]}")
             c = mailer.counts(cfg, subs)
             print("Readers (not counting your own test copy): " + " · ".join(f"{v} {k}" for k, v in sorted(c.items())))
+            try:
+                mailer.snapshot_pending(ROOT, cfg, subs)
+            except Exception as e:  # noqa: BLE001
+                print(f"pending snapshot skipped: {e}"[:160])
+            return 0
+        if sub == "readers":                         # per-reader sends and opens (addresses on screen only)
+            d = mailer.engagement(cfg)
+            if not d.get("ok"):
+                print(f"engagement not available: {d.get('error', 'is the new Code.gs deployed?')}")
+                return 1
+            print(f"{'reader':40} {'sent':>5} {'opened':>6} {'rate':>5}  last sent / last opened")
+            for r in sorted(d.get("readers") or [], key=lambda x: (-x["opened"], x["email"])):
+                print(f"{r['email']:40} {r['sent']:5} {r['opened']:6} {r['open_rate'] * 100:4.0f}%  "
+                      f"{str(r.get('last_sent', ''))[:10]} / {str(r.get('last_opened', ''))[:10] or '-'}")
+            print("\nPer day: " + " · ".join(f"{x['day'][5:]} {x['unique_opens']}/{x['sent']}" for x in (d.get("days") or [])[-14:]))
+            s = mailer.snapshot_engagement(ROOT, cfg, d)
+            print(f"{s['readers_opened_last_7d']} of {s['readers']} readers opened in the last 7 days")
             return 0
         if sub == "remind":                          # one reminder to pending sign-ups (all, or the given ones)
             emails = [x for a in rest for x in a.split(",") if "@" in x]
@@ -729,6 +755,13 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                 run.log.info("editorial: %s", why)
         except Exception as e:  # noqa: BLE001
             run.log.warning("stale-lead check skipped: %s", e)
+        try:                                     # selection diversity (quality bundle 1): cite the original behind an
+            from pipeline import diversity       # aggregator, then the per-entity lead and Must read caps
+            dres = diversity.resolve_citations(sel["must"], ROOT, cfg, run.log)
+            dmoves = diversity.apply_rule(sel, diversity.history(ROOT, day, cfg), cfg, run.log, root=ROOT)
+            sel["diversity_stats"] = {**dres, "moves": len(dmoves)}
+        except Exception as e:  # noqa: BLE001 - the rule never stops the edition
+            run.log.warning("diversity rule skipped: %s", e)
         mv, merrs = editorial.run_merge(backends["merge"], sel["must"] + sel["worth"], system, run.log)
         errs += merrs
         st.update({"records": len(entries), "stories": len(stories),
@@ -762,7 +795,8 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
     with run.stage("editorial") as st:
         from pipeline import houseviews
         views = houseviews.load(ROOT) if (cfg.get("editorial") or {}).get("house_views", True) else []
-        ed, ev, eerrs = editorial.run_editorial(backends["editorial"], sel, system, run.log, cfg, earlier, views)
+        ed, ev, eerrs = editorial.run_editorial(backends["editorial"], sel, system, run.log, {**cfg, "_day": day},
+                                                earlier, views)          # _day: the ledger block never sees later days
         if threads_on:
             editorial.mark_threads(sel, stories_dir, day)
         st.update({"top_of_mind": len(ed.get("top_of_mind", [])), "open_questions": len(ed.get("open_questions", [])),
@@ -788,6 +822,8 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
         srec["editorial"] = ed
         if selection_rec:
             srec["selection"] = selection_rec
+        if sel.get("diversity") or sel.get("diversity_stats"):
+            srec["diversity"] = {"moves": sel.get("diversity") or [], **(sel.get("diversity_stats") or {})}
         if views:
             st["positions"] = houseviews.log_positions(ROOT, day, sel, views)
         from pipeline import profiles
@@ -833,6 +869,15 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                 md, st["tighten"] = tighten.apply(md, backends["critique"], run.log.info)
             except Exception as e:  # noqa: BLE001 - tightening never stops the edition
                 run.log.warning("tighten skipped: %s", e)
+        if (cfg.get("analysis") or {}).get("claim_check", False):
+            try:                                 # each sentence against its own sources at write time (experiment
+                from pipeline import claimcheck  # 12-17, docs/experiments/claimscheck-2026-12-17.md; off by default)
+                md, cc = claimcheck.apply(md, srec.get("stories", []), claimcheck.corpus_fn(ROOT),
+                                          backends["critique"], system, run.log.info)
+                st["claim_check"] = {k: (len(v) if isinstance(v, list) else v) for k, v in cc.items()}
+                claimcheck.save(ROOT, day, cc)   # Steven reviews each changed line in the takes email (F items)
+            except Exception as e:  # noqa: BLE001 - never stops the edition
+                run.log.warning("claim check skipped: %s", e)
         pv = {**meta["prompt_versions"], "cluster": cv, "merge": mv, "editorial": ev}
         tp = cfg.get("tuning_profile") or {}
         try:                                     # every figure traced to the sources it cites (fact review 2026-10-18)
@@ -1112,7 +1157,7 @@ def cmd_staging(cfg: dict, argv: list) -> int:
         if sub == "compare":
             from pipeline import compare
             day = next((a for a in rest if not a.startswith("--")), "") or devenv.latest_day(ROOT)
-            r = compare.write(ROOT, devenv.production_root(ROOT), day)
+            r = compare.write(ROOT, devenv.production_root(ROOT), day, cfg=cfg)
             print(r["summary"])
             print(f"Full report: {r['file']}")
             return 0 if not r["review"] else 3
@@ -1622,6 +1667,55 @@ def cmd_takes(cfg: dict, argv: list) -> int:
     return 0
 
 
+def cmd_minicritic(cfg: dict, argv: list) -> int:
+    """./np minicritic [DAY] [--calibrate [--per-week N]] [--noise [N]]: the daily mini-critic (pipeline/minicritic.py).
+    Local model only (no claude -p); DAY defaults to the latest edition. --calibrate scores editions of the weekly
+    critic's weeks and fits the per-characteristic correction; --noise scores DAY again N times (default 3)."""
+    from pipeline import minicritic
+    day = next((a for a in argv if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a)), "")
+    if not day:
+        days = sorted(f.stem for f in (ROOT / cfg["paths"]["briefings"]).glob("????-??-??.md"))
+        day = days[-1] if days else ""
+    try:
+        if "--calibrate" in argv:
+            per = int(argv[argv.index("--per-week") + 1]) if "--per-week" in argv else 2
+            cal = minicritic.calibrate(ROOT, cfg, ROOT, per_week=per, log=print)
+            print(minicritic.table(cal))
+            return 0
+        if "--noise" in argv:
+            n = next((int(a) for a in argv[argv.index("--noise") + 1:] if a.isdigit()), 3)
+            rec = minicritic.noise(ROOT, cfg, day, runs=n, log=print)
+            print(f"Noise on {day}: overalls {rec['overalls']}, sd {rec['overall_sd']}, range {rec['overall_range']}")
+            return 0
+        r = minicritic.score(ROOT, cfg, day, log=print)
+        if r.get("status") != "ok":
+            print(f"Mini-critic {day}: {r.get('status')} {r.get('error', '')}")
+            return 1
+        print(f"Mini-critic {day}: overall {r['overall']} (written {r['written']['overall']}, podcast "
+              f"{r['podcast']['overall']}) in {r['seconds']}s, noise about {r['noise']}")
+        for k, lab, w in [(k, l, w) for k, l, w in minicritic.DIMS]:
+            print(f"  {lab:<26} {r['scores'].get(k, '-'):>5}  {r['written']['reasons'].get(k, '')[:110]}")
+        return 0
+    except Exception as e:  # noqa: BLE001
+        print(f"Mini-critic: {type(e).__name__}: {e}")
+        return 1
+
+
+def _minicritic_after_send(cfg: dict, day: str) -> None:
+    """Morning: score the production edition just sent, in a detached process (the local model takes a few minutes
+    and must not hold up the rest of the morning). Never in staging or tests; never fails the run."""
+    try:
+        from pipeline import env
+        if os.environ.get("NP_TESTING") or env.staging(ROOT) or (cfg.get("minicritic") or {}).get("enabled") is False:
+            return
+        import subprocess
+        subprocess.Popen([str(ROOT / "np"), "minicritic", day], cwd=ROOT, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print(f"Mini-critic: scoring {day} in the background (local model)")
+    except Exception as e:  # noqa: BLE001
+        print(f"mini-critic skipped: {e}")
+
+
 def cmd_critic(cfg: dict, argv: list) -> int:
     """./np critic preview [DATE] | email [DATE] | list: the weekly critic email (pipeline/critic.py)."""
     from pipeline import critic
@@ -1706,7 +1800,8 @@ def _presend_check(run, cfg: dict, day: str) -> dict:
 
 def _fidelity(run, cfg: dict, day: str) -> None:
     """Quotes and figures that can't be traced are cut, then headlines and summaries are matched to their own evidence
-    check (pipeline/fidelity.py, pipeline/headcheck.py; quality push 12-15). Before the audio; never fails the run."""
+    check (pipeline/fidelity.py, pipeline/headcheck.py; quality push 12-15), then Must reads short of an opening get
+    one more For early-stage line (pipeline/opportunity.py). Before the audio; never fails the run."""
     from pipeline import audit, fidelity, headcheck
     a, w = cfg.get("analysis") or {}, run.record["stages"].setdefault("write", {})
     if a.get("fidelity_gate", True):
@@ -1724,6 +1819,30 @@ def _fidelity(run, cfg: dict, day: str) -> None:
                                    "unchecked": r["unchecked"]}
         except Exception as e:  # noqa: BLE001
             run.log.warning("headline check skipped: %s", e)
+    if a.get("opportunity_check", True):                # Must reads naming an opening (pipeline/opportunity.py)
+        try:
+            from pipeline import opportunity
+            r = opportunity.run(ROOT, cfg, day, log=run.log.info)
+            w["opportunity_check"] = {"before": r["before"], "after": r["after"], "fixed": len(r["fixed"]),
+                                      "held": len(r["held"]), "unchecked": r["unchecked"]}
+        except Exception as e:  # noqa: BLE001
+            run.log.warning("opportunity check skipped: %s", e)
+
+
+def _ledger(run, cfg: dict, day: str) -> None:
+    """The cross-day ledger (pipeline/ledger.py; quality push item 6): restatements, contradictions and developing-story
+    counters against earlier editions, after the fidelity gate and the headline check. Never fails the run."""
+    if not ((cfg.get("ledger") or {}).get("enabled", True)):
+        return
+    try:
+        from pipeline import ledger
+        r = ledger.run(ROOT, cfg, day, log=lambda m: (run.log.warning if "for Steven" in m else run.log.info)(m))
+        run.record["stages"].setdefault("write", {})["ledger"] = {
+            "contradictions": len(r["contradictions"]), "restated": len(r["restated"]),
+            "labelled": len(r["labelled"]), "nothing_new": len(r["nothing_new"]),
+            "counters_fixed": len(r["counters_fixed"]), "flags": r["flags"]}
+    except Exception as e:  # noqa: BLE001
+        run.log.warning("ledger skipped: %s", e)
 
 
 def _accuracy_audit(cfg: dict, day: str, alert: bool = True) -> dict:
@@ -1925,10 +2044,14 @@ def cmd_pronounce(cfg: dict, argv: list) -> int:
     """./np pronounce lint [DAYS]: tokens the voice may have garbled in the last DAYS days (default 14), with counts,
     for pronunciations.yaml. ./np pronounce review [DAYS]: the weekly pronunciation review (default 7 days): misheard
     names, lint tokens, prefix compounds, unknown words, with proposed entries. ./np pronounce auto [DAY] [--dry]
-    [--no-research]: the daily auto step and the research step by hand (pipeline/pronauto.py)."""
+    [--no-research]: the daily auto step and the research step by hand (pipeline/pronauto.py). ./np pronounce check
+    [DAYS]: acronym entries not said as their letters, with the fix, and the last DAYS episodes' misheard names."""
     if argv and argv[0] == "review":
         from pipeline import pronreview
         return pronreview.main(ROOT, cfg, argv[1:])
+    if argv and argv[0] == "check":                     # acronym entries not said as letters; what Whisper misheard
+        from pipeline import pronauto
+        return pronauto.check_cmd(ROOT, cfg, argv[1:])
     if argv and argv[0] == "auto":
         from pipeline import pronauto
         code = pronauto.main(ROOT, cfg, argv[1:])
@@ -3049,6 +3172,7 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                     _presend_check(run, cfg, rebrief_day or reprocess_day or run.day)   # before the audio and the takes
                 if not experiment:
                     _fidelity(run, cfg, rebrief_day or reprocess_day or run.day)
+                    _ledger(run, cfg, rebrief_day or reprocess_day or run.day)
                 make_audio(run, cfg, rebrief_day or reprocess_day or run.day, experiment)
     except Exception as e:  # noqa: BLE001
         import traceback
@@ -3810,6 +3934,20 @@ def cmd_daily(cfg: dict, rebuild: str = "") -> int:
                     print(f"Slack promo skipped: {r['skipped']}")
         except Exception as e:  # noqa: BLE001
             print(f"Slack post failed: {e}"[:200])
+        try:                                     # confirmation reminders (2 days after sign-up) and the pending check
+            from pipeline import mailer as _m
+            rem = _m.remind(cfg).get("reminded") or []
+            if rem:
+                print(f"Reminded {len(rem)} pending sign-up(s) to confirm")
+            try:
+                _m.snapshot_engagement(ROOT, cfg)
+            except Exception as e:  # noqa: BLE001
+                print(f"engagement snapshot skipped: {e}"[:160])
+            st = _m.snapshot_pending(ROOT, cfg)
+            if st["count"]:
+                print(f"{st['count']} sign-up(s) pending more than {st['days']} days")
+        except Exception as e:  # noqa: BLE001
+            print(f"reminders skipped: {e}"[:160])
         try:                                     # pending sign-ups 14 days after their reminder -> expired
             from pipeline import mailer as _m
             gone = _m.expire(cfg).get("expired") or []
@@ -3891,6 +4029,7 @@ def cmd_daily(cfg: dict, rebuild: str = "") -> int:
         print(f"X digest skipped: {e}")
     _weekly_report(cfg, today)                   # Saturdays: the weekly report, if the critic session hasn't sent it
     if w.get("status") == "ok":
+        _minicritic_after_send(cfg, today)       # local model, in the background: data/minicritic/DAY.json
         _pron_research(cfg, today)               # last: never before the send, never delaying it
     return code
 
@@ -4090,6 +4229,7 @@ def main() -> int:
     ap.add_argument("--positions", nargs="*", metavar="ARG", help="list | score [DAY]: the house-view calls ledger")
     ap.add_argument("--mailer", nargs="*", metavar="ARG", help="status | setup SCRIPT_ID | deploy: the mail script via clasp")
     ap.add_argument("--critic", nargs="*", metavar="ARG", help="preview | email | list [DATE]: the weekly critic")
+    ap.add_argument("--minicritic", nargs="*", metavar="ARG", help="DAY [--calibrate | --noise]: the daily mini-critic")
     ap.add_argument("--takes", nargs="*", metavar="ARG", help="status | email | preview | done [DAY]: Steven's takes")
     ap.add_argument("--consistency", nargs="*", metavar="ARG", help="[DAY|all]: first-lines and cross-day checks, dry run")
     ap.add_argument("--hub", nargs="*", metavar="ARG", help="status | push: status on the public project hub")
@@ -4185,6 +4325,8 @@ def main() -> int:
         return cmd_takes(cfg, args.takes)
     if args.critic is not None:
         return cmd_critic(cfg, args.critic)
+    if args.minicritic is not None:
+        return cmd_minicritic(cfg, args.minicritic)
     if args.mailer is not None:
         return cmd_mailer(cfg, args.mailer)
     if args.drive is not None:

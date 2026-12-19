@@ -190,6 +190,17 @@ def _heard_forms(word: str) -> set:
     return forms
 
 
+def unrespell(spoken: str, table: dict) -> str:
+    """The voiced script with each pronunciations.yaml respelling turned back into its real spelling (longest first),
+    so a respelled acronym is checked as itself. Before 12-19 "Ay P I" hid API from the check while the voice said
+    "I P I" (Whisper wrote "IPI" six times on 12-18 and 12-19)."""
+    pairs = sorted(((str(v), str(k)) for k, v in (table or {}).items() if isinstance(v, str) and v and v != k),
+                   key=lambda p: -len(p[0]))
+    for said, real in pairs:
+        spoken = re.sub(r"(?<![\w\[/])" + re.escape(said) + r"(?![\w\]])", lambda _m, r=real: r, spoken)
+    return spoken
+
+
 def names_check(spoken: str, heard: str, table: dict | None = None) -> list:
     """Names in the voiced script that the transcript does not contain, with what was heard in their place (Steven,
     2026-11-12: "Huang" read as "H-wong", "AMD" as "a, MD"). `spoken` is what the voice read (respellings and phoneme
@@ -200,6 +211,7 @@ def names_check(spoken: str, heard: str, table: dict | None = None) -> list:
     table = table or {}
     hw = _words(heard)
     heard_blob = " " + " ".join(hw) + " "
+    spoken = unrespell(spoken, table)                                   # "[Ay](/ˈA/) P I" -> API (12-19)
     text = re.sub(r"\[([^\]]+)\]\(/[^)]*/\)", r"\1", spoken)             # [Hwang](/hwɑŋ/) -> Hwang
     back = {}                                                           # respelling word -> real spelling
     for real, said in table.items():
@@ -211,6 +223,7 @@ def names_check(spoken: str, heard: str, table: dict | None = None) -> list:
                     back[a] = b
         elif len(sw_) == 1:
             back[said_plain] = real
+    fwd = {b: a for a, b in back.items() if a != b}                    # real spelling -> what the voice read
     sw = _words(text)
     norm = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
     repl = {}
@@ -239,7 +252,8 @@ def names_check(spoken: str, heard: str, table: dict | None = None) -> list:
         if ratio >= 0.9 and not split_acronym:                 # the same sound, spelled Whisper's way (Clearlake / clear lake)
             continue
         seen.add(real.lower())
-        out.append({"word": real, "said": w if w != real else "", "heard": heard_as, "close": ratio >= 0.7,
+        said = w if w != real else fwd.get(real, "")
+        out.append({"word": real, "said": said, "heard": heard_as, "close": ratio >= 0.7,
                     "entry": real in table or any(k.split()[-1] == real for k in table), "acronym": bool(_ACRONYM.match(real))})
     return out
 

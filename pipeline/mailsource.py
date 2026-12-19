@@ -810,6 +810,32 @@ def label_day(root: Path, cfg: dict, day: str, log=print) -> dict:
     return {"assessed": len(assessed), "labelled": done, "cited": cited_n, "missing": missing}
 
 
+def received(root: Path) -> dict:
+    """{newsletter: {received, received_latest}} from the fetch records in data/runs.jsonl: issues that arrived,
+    counted before the archive drops an email copy of an item it already has from the web feed. Without this, a
+    newsletter read through its web feed looked as if it had never arrived (12-17)."""
+    out = {}
+    try:
+        f = (root / "data" / "runs.jsonl").open(encoding="utf-8")
+    except OSError:
+        return out
+    with f:
+        for line in f:
+            if '"email"' not in line:
+                continue
+            try:
+                run = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            for s in ((run.get("stages") or {}).get("fetch") or {}).get("per_source") or []:
+                if s.get("kind") != "email" or s.get("status") != "ok" or not s.get("new"):
+                    continue
+                b = out.setdefault(s.get("person"), {"received": 0, "received_latest": ""})
+                b["received"] += int(s.get("new") or 0)
+                b["received_latest"] = max(b["received_latest"], str(s.get("latest") or "")[:10])
+    return out
+
+
 def status(root: Path, cfg: dict) -> dict:
     """For the Sources page / ./np newsletters: each newsletter with how many items are archived and the newest."""
     from .archive import read_jsonl
@@ -820,10 +846,11 @@ def status(root: Path, cfg: dict) -> dict:
             b = by.setdefault(r.get("person"), {"count": 0, "latest": ""})
             b["count"] += 1
             b["latest"] = max(b["latest"], (r.get("published") or "")[:10])
+    got = received(root)
     rows = []
     for n in load_newsletters(root):
         b = by.get(n["name"], {"count": 0, "latest": ""})
-        rows.append({**n, **b})
+        rows.append({**n, **b, **got.get(n["name"], {"received": 0, "received_latest": ""})})
     def _j(name):
         try:
             return json.loads((root / "data" / "state" / name).read_text("utf-8"))

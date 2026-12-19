@@ -75,6 +75,24 @@ def _deepdive(root: Path, day: str) -> str:
             f"{a.get('checked', '?')} checked / {len(a.get('held') or [])} held")
 
 
+def _minicritic(dev_root: Path, prod_root: Path, day: str, cfg: dict | None, prod: dict, dev: dict) -> str:
+    """The mini-critic line (pipeline/minicritic.py): both editions scored by the local model, reported only; a
+    ship is never blocked on it. Each side's score is kept in its own data/minicritic/ (an unchanged edition is not
+    scored twice). Empty when either edition is missing."""
+    if not (prod["exists"] and dev["exists"]):
+        return ""
+    try:
+        from . import minicritic
+        calib = minicritic.load_calibration(prod_root) if minicritic.settings(cfg)[1] else {}   # off by default
+        a = minicritic.load(prod_root, day)                       # the morning's score, if it is of this very edition
+        if a.get("status") != "ok" or a.get("digest") != minicritic.digest(*minicritic.texts(prod_root, day)):
+            a = minicritic.score(prod_root, cfg or {}, day, log=lambda *_: None, save=False, calib=calib)
+        b = minicritic.score(dev_root, cfg or {}, day, log=lambda *_: None, calib=calib)
+        return minicritic.compare_line(a, b)
+    except Exception as e:  # noqa: BLE001 - the mini-critic never breaks the compare
+        return f"mini-critic: not scored ({type(e).__name__})"
+
+
 def flags(prod: dict, dev: dict) -> list:
     out = []
     if not dev["exists"]:
@@ -103,7 +121,7 @@ def flags(prod: dict, dev: dict) -> list:
     return out
 
 
-def write(dev_root: Path, prod_root: Path, day: str) -> dict:
+def write(dev_root: Path, prod_root: Path, day: str, cfg: dict | None = None) -> dict:
     prod, dev = edition(prod_root, day), edition(dev_root, day)
     review = flags(prod, dev)
     scan = []
@@ -111,6 +129,7 @@ def write(dev_root: Path, prod_root: Path, day: str) -> dict:
         from .publish import scan_site
         scan = scan_site(dev_root, dev_root / "site")
         review += [f"privacy scan: {x}" for x in scan[:10]]
+    mini = _minicritic(dev_root, prod_root, day, cfg, prod, dev)
     from .version import full
     keys = ["sections", "must read", "worth knowing", "top of mind", "open questions", "words", "source links",
             "must grounded", "evidence", "fact check", "audio minutes", "deep dive", "run"]
@@ -122,13 +141,14 @@ def write(dev_root: Path, prod_root: Path, day: str) -> dict:
     text = (f"# Staging vs production · {day}\n\nDev code v{full(dev_root)} · compared "
             f"{dt.datetime.now():%Y-%m-%d %H:%M}\n\n**{verdict}**\n\n"
             + ("".join(f"- {x}\n" for x in review) + "\n" if review else "")
+            + (f"{mini}\n\n" if mini else "")
             + f"| | production | dev |\n|---|---|---|\n{rows}\n\n"
             f"Wording differs run to run (the models are not deterministic); the diff is for reading, not a verdict.\n\n"
             f"```diff\n{diff}\n```\n")
     p = dev_root / "logs" / f"compare-{day}.md"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text, "utf-8")
-    summary = f"{verdict} ({day})\n" + "".join(f"  - {x}\n" for x in review) + "\n".join(
+    summary = f"{verdict} ({day})\n" + (f"  {mini}\n" if mini else "") + "".join(f"  - {x}\n" for x in review) + "\n".join(
         f"  {k}: production {prod[k] if not isinstance(prod[k], list) else len(prod[k])} · dev "
         f"{dev[k] if not isinstance(dev[k], list) else len(dev[k])}" for k in keys[1:11])
     return {"review": review, "file": str(p.relative_to(dev_root)), "summary": summary, "scan": scan}

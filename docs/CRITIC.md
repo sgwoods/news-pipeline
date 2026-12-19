@@ -84,6 +84,55 @@ quality as two separate numbers, not blended into one, alongside the combined sc
   (11-28) is skipped, not counted as zero, and `weeks` lists the dates used. An average, not a slope (the simplest
   reading). `save()` adds `ours.pillars` and `ours.trend` to new records; older records are computed on the fly.
 
+## The daily mini-critic (12-15)
+The weekly critic runs once a week on Claude, so a change takes a week to show. `pipeline/minicritic.py` scores **one
+edition** on the same ten characteristics, weights and definitions in about 45 seconds, on the free local model
+(qwen3:30b through `llm.local`, reasoning on, a 10-minute budget, never `claude -p`). It returns 1-10 per
+characteristic with a one-line reason quoting the edition (a quote that is not in the text is marked), for the written
+edition and the podcast script apart, averaged and weighted exactly as the weekly critic does (`critic.overall`).
+- **Blend.** Where code has a measure it is blended with the model (weight of the measure): timeliness 0.8 (send time in
+  `data/email-log.jsonl`: by 06:30 is 9, not sent is 1), structure 0.5 (core sections, order, 800-1,500 words, at most 5
+  Must reads, long sentences), writing 0.4 (`craft.measure`: long sentences, repeated phrases, filler, grade level),
+  production 0.5 (written: long paragraphs, link problems; podcast: pace band, long paragraphs, repeats, audio record),
+  accuracy 0.4 (the pre-send audit: share of claims flagged, claims held). Selection, depth, opinion, distinct and
+  tone are the model alone. Then the per-characteristic linear correction in `data/minicritic/calibration.json`, where
+  the fit is usable (correlation 0.5 or more over 5+ weeks, slope kept in 0.3-1.5).
+- **Where it runs.** After the morning send, in a detached process (`data/minicritic/DAY.json`, an informational
+  "Mini-critic (daily)" line on the scorecard, not counted in passed/total). `./np staging compare` scores production
+  and dev and adds "mini-critic: production X · dev Y (Δ, within noise / better / worse)"; it never blocks a ship.
+  `./np minicritic DAY [--calibrate | --noise]`.
+- **Noise.** One edition scored 3 times: overalls 77.6, 75.5, 69.0 (sd 3.7, range 8.6 points of 100). Per
+  characteristic the sd is 0-0.6. The default sd of one sample is 3.7 points; a difference under twice the sd of the
+  mean (never under 3) is "within noise". It is a screen for large effects and for single characteristics, not a replacement for the weekly
+  critic.
+- **Use.** The mini-critic is for comparing two editions (dev vs production, before vs after a change) on depth, accuracy, writing and structure. It does not judge selection, opinion, tone or distinctiveness; the weekly critic stays the measure for those.
+
+- **Averaging and correction.** Each edition is scored `minicritic.samples` times (config, default 3) and the mean is used; the per-sample overalls and their spread are in DAY.json. One sample has sd 3.7 points (the 3-run test above), so the mean has about 2.1, and "within noise" is twice that, never under 3 points. The per-characteristic correction below is kept in code but off (`minicritic.correct: false`); calibration.json is not shipped.
+- **Calibration** (13 editions, 2 per critic week, 10-24 to 12-12; mean of the week against the weekly critic's score):
+
+| Characteristic | critic | mini | bias | correlation |
+|---|---|---|---|---|
+| Content selection | 6.07 | 6.75 | +0.68 | -0.35 |
+| Accuracy & sourcing | 5.71 | 6.44 | +0.73 | 0.59 |
+| Depth & insight | 7.29 | 7.75 | +0.46 | 0.83 |
+| Timeliness & cadence | 6.18 | 6.59 | +0.41 | 0.32 |
+| Structure & pacing | 5.93 | 7.90 | +1.97 | 0.51 |
+| Opinion / point of view | 6.96 | 7.86 | +0.89 | -0.11 |
+| Distinctiveness & fit | 7.43 | 8.39 | +0.96 | 0.25 |
+| Writing / script | 6.07 | 7.08 | +1.00 | 0.56 |
+| Tone & voice | 6.57 | 7.39 | +0.82 | -0.26 |
+| Production | 4.93 | 7.02 | +2.09 | 0.48 |
+| Overall (of 100) | 63.2 | 72.3 | +9.1 | 0.34 |
+
+  With seven weeks and two editions a week these are indications, not proof. The mini-critic runs about a point
+  generous everywhere (two on structure and production), so read it as a difference between two editions, never as an
+  absolute score. It **can** track depth (0.83), and, loosely, accuracy, writing and structure (about 0.5-0.6, the
+  measured parts help). It **cannot** track content selection, opinion and tone (no correlation; the local model
+  rates every edition well), nor distinctiveness, and it only follows the weekly critic's production and timeliness
+  where code measures them (the weekly critic's production score rests on audio it cannot hear either; timeliness
+  there is the week's uptime, which one edition cannot show). Overall correlation is 0.34, so the weekly total is not
+  reproduced. The weekly critic also compares against ten other shows; the mini-critic does not.
+
 ## Limits
 - Scores are informed judgements by a model, not measurements. Different reviewers score different shows, so
   differences of about 3 points are noise; the trend over several weeks matters more than one week.
@@ -92,37 +141,37 @@ quality as two separate numbers, not blended into one, alongside the combined sc
 - The rubric is weighted for this briefing's use. It is not a general ranking of the shows.
 
 ## Latest results
-_Generated at build time from the critic run of 2026-12-12._
+_Generated at build time from the critic run of 2026-12-19._
 
 | Rank | Show | Score | Rated |
 |---|---|---|---|
-| 1 | Stratechery | 78.9 | Agentic Commerce and Cart Construction (2026-11-30) |
-| 2 | Dwarkesh Podcast | 74.7 | Anthropic & OpenAI should release their secret internal mode (2026-12-02) |
-| 3 | All-In | 73.8 | Anthropic Captures Washington, Regulatory Panic, Open Source (2026-12-12) |
-| 4 | The AI Daily Brief (podcast) | 70.9 | An AI Pause Is Becoming a Real Possibility (2026-12-11) |
-| 5 | Acquired | 69.2 | LEGO (2026-12-07) |
-| 6 | The Neuron | 68.4 | Google, Meta aim AI at disease (2026-12-11) |
-| 7 | Machine Gods (NPR) | 65.9 | The AI Encryption Scare + Tales of AI Workplace Drama With E (2026-12-09) |
-| 8 | The AI Daily Brief (newsletter) | 62.1 | An AI Pause Is Becoming a Real Possibility (H2: 'The AI Paus (2026-12-11) |
-| 9 | Latent Space | 59.3 | Inside Lovable: Engineering the $13B Vibe Coding Machine (A  (2026-12-10) |
-| 10 | TLDR AI | 56.1 | SpaceX Colossus 3, Anthropic R&D accelerates, Gemini Transcr (2026-12-11) |
-| 11 | **AI Briefing (us)** | **56.0** | the week's editions (2026-12-12) |
-| 12 | Lex Fridman Podcast | 54.8 | #506 - Threat of Superintelligent AI and the Future of Human (2026-12-01) |
+| 1 | Stratechery | 74.8 | AI Computers (2026-12-14) |
+| 2 | The AI Daily Brief (podcast) | 72.3 | AI Is Moving Faster Than Science Can Keep Up (2026-12-18) |
+| 3 | Dwarkesh Podcast | 70.4 | Anthropic & OpenAI should release their secret internal mode (2026-12-02) |
+| 4 | Acquired | 67.5 | LEGO (Fall 2026 season finale) (2026-12-07) |
+| 5 | The AI Daily Brief (newsletter) | 66.5 | AI Is Moving Faster Than Science Can Keep Up (2026-12-18) |
+| 6 | **AI Briefing (us)** | **60.5** | the week's editions (2026-12-19) |
+| 7 | Machine Gods (NPR) | 59.5 | OpenAI's Skydive Is Here + Joanna Stern on the Year of Yap (2026-12-18) |
+| 8 | All-In | 59.2 | E301: Lutnick Testifies, Market Rallies, RSI Potential, Buff (2026-12-19) |
+| 9 | The Neuron | 59.0 | Anthropic's $100M science experiment (2026-12-18) |
+| 10 | Latent Space | 56.7 | Dark Factories Are Total Bullshit — Atlassian CEO Mike Canno (2026-12-18) |
+| 11 | TLDR AI | 54.8 | TLDR AI 2026-12-18 (Mistral 5 Nano & Flash, Inkling, Devin N (2026-12-18) |
+| 12 | Lex Fridman Podcast | 50.4 | #506: Threat of Superintelligent AI and the Future of Human  (2026-12-01) |
 
 | Characteristic (weight) | Us | Field average | Best |
 |---|---|---|---|
-| Content selection (18) | 6 | 6.9 | 8 (Stratechery) |
-| Accuracy & sourcing (15) | 5 | 7.0 | 9 (Acquired) |
-| Depth & insight (14) | 6.5 | 5.9 | 8 (Stratechery) |
-| Timeliness & cadence (10) | 3.5 | 6.7 | 9 (All-In) |
-| Structure & pacing (10) | 5.25 | 6.5 | 8 (Stratechery) |
-| Opinion / point of view (9) | 6.5 | 6.7 | 9 (Stratechery) |
-| Distinctiveness & fit (7) | 6.75 | 5.8 | 8 (Stratechery) |
-| Writing / script (6) | 5.75 | 7.2 | 9 (Stratechery) |
-| Tone & voice (5) | 6.5 | 7.5 | 8 (The Neuron) |
-| Production (6) | 4.25 | 6.8 | 9 (Acquired) |
+| Content selection (18) | 5.75 | 6.8 | 8 (The AI Daily Brief (podcast)) |
+| Accuracy & sourcing (15) | 5 | 6.5 | 8 (Acquired) |
+| Depth & insight (14) | 7 | 5.3 | 8 (Stratechery) |
+| Timeliness & cadence (10) | 6 | 6.8 | 9 (The AI Daily Brief (podcast)) |
+| Structure & pacing (10) | 5 | 6.4 | 8 (Dwarkesh Podcast) |
+| Opinion / point of view (9) | 7.25 | 5.7 | 8 (Stratechery) |
+| Distinctiveness & fit (7) | 7.25 | 6.0 | 8 (Stratechery) |
+| Writing / script (6) | 6.25 | 6.5 | 8 (Stratechery) |
+| Tone & voice (5) | 7 | 6.6 | 8 (The AI Daily Brief (podcast)) |
+| Production (6) | 5 | 6.2 | 8 (Machine Gods (NPR)) |
 
-Our overall score by week: 2026-10-24 62.2 · 2026-10-31 69.6 · 2026-11-07 70.8 · 2026-11-14 63.8 · 2026-11-21 64.3 · 2026-12-05 55.5 · 2026-12-12 56.0
+Our overall score by week: 2026-10-24 62.2 · 2026-10-31 69.6 · 2026-11-07 70.8 · 2026-11-14 63.8 · 2026-11-21 64.3 · 2026-12-05 55.5 · 2026-12-12 56.0 · 2026-12-19 60.5
 
 ## The weekly report (12-14)
 The critic's email is also the weekly report (Steven, 12-14: "one weekly email saturday am including quality and

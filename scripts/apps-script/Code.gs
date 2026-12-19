@@ -35,6 +35,9 @@
 
 var SHEET = 'subscribers';
 var HEAD = ['email', 'status', 'token', 'created', 'confirmed', 'updated', 'source', 'consent', 'reminded'];
+var SNSHEET = 'sends', SNHEAD = ['at', 'day', 'kind', 'email', 'ok', 'error'];   // one row per recipient per send (12-16)
+var OPSHEET = 'opens', OPHEAD = ['at', 'day', 'kind', 'email'];                 // one row per open-pixel hit (12-16)
+var SEND_KINDS = ['edition', 'deepdive', 'special', 'test'];
 var RSHEET = 'ratings';
 var RHEAD = ['day', 'who', 'email', 'score', 'note', 'at', 'src'];
 var QSHEET = 'dd_queue', QHEAD = ['id', 'topic', 'status', 'why', 'take', 'by'];   // take: Steven's own words; by: who suggested it
@@ -58,6 +61,16 @@ function owners_() {
 }
 function mailOpts_(o) { var r = replyTo_(); if (r) o.replyTo = r; return o; }
 function selfUrl_() { return ScriptApp.getService().getUrl(); }
+// Confirm links point at a page on the public site (12-16: the hand-off from Gmail's google.com/url redirect to
+// script.google.com stalled for about half of sign-ups, and a button on script.google.com looks phishy). The page
+// confirms through this script in the background (JSONP, see doGet) and falls back to the direct link.
+function confirmLink_(r) { return site_().replace(/\/?$/, '/') + 'confirm.html?t=' + r.token; }
+function directConfirmLink_(r) { return selfUrl_() + '?action=confirm&t=' + r.token; }
+function senderLine_() {
+  var who = ''; try { who = Session.getEffectiveUser().getEmail(); } catch (x) { who = ''; }
+  return 'from ' + fromName_() + (who ? ' (' + who + ')' : '');
+}
+var REMIND_AFTER_DAYS = 2;     // first reminder two days after sign-up (12-16; was up to a week)
 
 function sheet_() {
   // SHEET_ID: a standalone script (owned by the briefing account) using a Sheet shared with it.
@@ -423,7 +436,7 @@ function authed_(p) {
 }
 
 function confirmEmail_(r) {
-  var link = selfUrl_() + '?action=confirm&t=' + r.token;
+  var link = confirmLink_(r), direct = directConfirmLink_(r);
   var html = '<div style="background:#07131f;padding:24px 12px;font-family:\'Avenir Next\',\'Segoe UI\',Arial,sans-serif">' +
     '<div style="max-width:560px;margin:0 auto;background:#0c2236;border:1px solid #23415d;border-radius:20px;padding:26px;color:#eff7ff">' +
     '<div style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#9cc4df">AI Briefing</div>' +
@@ -432,14 +445,16 @@ function confirmEmail_(r) {
     'Click to confirm; nothing is sent until you do.</p>' +
     '<p><a href="' + link + '" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#67e6a8;' +
     'color:#06221a;text-decoration:none;font-weight:600">Yes, send me the briefing</a></p>' +
+    '<p style="font-size:13px;color:#9cc4df">Button not working? Paste this into your browser: ' + link + '</p>' +
     '<p style="font-size:13px;color:#9cc4df">If this wasn\'t you, ignore this email and you won\'t hear from us again.</p></div></div>';
   MailApp.sendEmail(r.email, 'Confirm: the daily AI Briefing', 'Confirm your subscription: ' + link +
+    '\n\nIf that page does not open, this direct link also works: ' + direct +
     '\n\nIf this wasn\'t you, ignore this email.', mailOpts_({ htmlBody: html, name: fromName_() }));
 }
 
 // One reminder for someone who signed up but never clicked the confirmation link (Steven, 2026-10-27).
 function remindEmail_(r) {
-  var link = selfUrl_() + '?action=confirm&t=' + r.token;
+  var link = confirmLink_(r), direct = directConfirmLink_(r);
   var html = '<div style="background:#07131f;padding:24px 12px;font-family:\'Avenir Next\',\'Segoe UI\',Arial,sans-serif">' +
     '<div style="max-width:560px;margin:0 auto;border-radius:20px;overflow:hidden;border:1px solid #23415d">' +
     '<div style="background:#3e7e8a;padding:16px 26px;color:#fff"><div style="font-size:22px;font-weight:700">AI Briefing</div>' +
@@ -455,7 +470,8 @@ function remindEmail_(r) {
     'from us again.</p></div></div></div>';
   MailApp.sendEmail(r.email, 'AI Briefing · One click to start receiving it',
     'You asked to get the AI Briefing by email, but the confirmation link wasn\'t clicked, so nothing has been sent yet.\n\n' +
-    'Yes, send me the briefing: ' + link + '\n\nIf you didn\'t ask for this, ignore this email and you won\'t hear from us again.',
+    'Yes, send me the briefing: ' + link + '\n\nIf that page does not open, this direct link also works: ' + direct +
+    '\n\nIf you didn\'t ask for this, ignore this email and you won\'t hear from us again.',
     mailOpts_({ htmlBody: html, name: fromName_() }));
 }
 
@@ -524,12 +540,38 @@ function approvePage_(a) {
 
 function doGet(e) {
   var p = (e && e.parameter) || {};
+  if (p.action === 'open') {                         // the email's open pixel: records a row, never changes a subscriber
+    try {
+      var ot = String(p.t || ''), od = String(p.d || ''), ok_ = String(p.k || '');
+      if (/^[A-Za-z0-9]{20,80}$/.test(ot) && /^\d{4}-\d{2}-\d{2}$/.test(od) && SEND_KINDS.indexOf(ok_) >= 0) {
+        var cache = CacheService.getScriptCache(), ck = 'open:' + ot + ':' + od + ':' + ok_;
+        if (!cache.get(ck)) {
+          var orow = find_('token', ot);
+          if (orow) {
+            cache.put(ck, '1', 600);                 // at most one row per reader, day and kind per 10 minutes
+            tab_(OPSHEET, OPHEAD).appendRow([now_(), od, ok_, orow.email]);
+          }
+        }
+      }
+    } catch (x) { /* an open must never show an error */ }
+    return ContentService.createTextOutput('ok').setMimeType(ContentService.MimeType.TEXT);
+  }
   if (p.action === 'approve') {                      // the phone approval page: the link's nonce only
     var ap = appr_(p.j);
     if (!ap || String(p.n || '') !== ap.nonce) return page_('Link not recognised', '<p>This approval link is old or incomplete.</p>');
     if (Date.now() - new Date(ap.created).getTime() > 20 * 3600 * 1000) return page_('Link expired', '<p>Approval links work on the day they are sent. Ask Claude to queue the job again.</p>');
     if (ap.answer && ap.ok) return page_('Already answered', '<p>You answered ' + esc_(ap.answer) + ' at ' + esc_(ap.at) + '.</p>');
     return approvePage_(ap);
+  }
+  if (p.action === 'confirm' && p.cb) {              // the site's confirm page, in the background (JSONP; no CORS here)
+    var cbn = String(p.cb);
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(cbn)) return json_({ ok: false, error: 'bad callback' });
+    var cr = p.t && find_('token', p.t), out = { ok: false, error: 'not recognised' };
+    if (cr) {
+      if (cr.status !== 'active') { cr.status = 'active'; cr.confirmed = now_(); cr.updated = now_(); put_(cr); }
+      out = { ok: true };
+    }
+    return ContentService.createTextOutput(cbn + '(' + JSON.stringify(out) + ');').setMimeType(ContentService.MimeType.JAVASCRIPT);
   }
   if (p.action === 'confirm' || p.action === 'unsubscribe') {
     var r = p.t && find_('token', p.t);
@@ -614,8 +656,8 @@ function doPost_(e) {
     if (!res.ok) return page_('That address didn\'t look right', '<p>Please go back and check the email address.</p>');
     if (res.status === 'active') return page_('You\'re already subscribed', '<p>The briefing already goes to that address.</p>');
     return page_('Check your inbox', '<p>We sent a confirmation link to <b>' + esc_(String(p.email).trim()) +
-      '</b>. Click it and the briefing starts with the next edition.</p>' +
-      '<p style="color:#9cc4df;font-size:14px">Nothing arrives? Check spam, or sign up again in ten minutes.</p>');
+      '</b> ' + esc_(senderLine_()) + '. Click it and the briefing starts with the next edition.</p>' +
+      '<p style="color:#9cc4df;font-size:14px">Nothing in your inbox? Check Promotions and Spam, or sign up again in ten minutes.</p>');
   }
   if (p.action === 'dd') {                            // the queue page's buttons: owner token only
     if (!isOwnerToken_(p.t)) return page_('Link not recognised', '<p>This link only works from your own evening note.</p>');
@@ -755,14 +797,38 @@ function doPost_(e) {
       return { email: r.email, status: r.status, created: r.created, confirmed: r.confirmed, updated: r.updated, source: r.source };
     }) });
   }
+  if (p.action === 'engagement') {                  // read-only per-reader aggregates (key only): editions sent and opened
+    var sn = tabRows_(SNSHEET, SNHEAD), op = tabRows_(OPSHEET, OPHEAD), R = {}, D = {};
+    var norm = function (v) { return String(v || '').slice(0, 10); };
+    sn.forEach(function (x) {
+      if (x.kind !== 'edition' || x.ok !== 'yes') return;
+      var e = String(x.email).toLowerCase(), d = norm(x.day), a = R[e] = R[e] || { email: e, sentDays: {}, openDays: {}, lastSent: '', lastOpened: '' };
+      a.sentDays[d] = 1; if (x.at > a.lastSent) a.lastSent = x.at;
+      D[d] = D[d] || { day: d, sent: 0, opened: {} }; D[d].sent++;
+    });
+    op.forEach(function (x) {
+      if (x.kind !== 'edition') return;
+      var e = String(x.email).toLowerCase(), d = norm(x.day), a = R[e];
+      if (!a) return;
+      a.openDays[d] = 1; if (x.at > a.lastOpened) a.lastOpened = x.at;
+      D[d] = D[d] || { day: d, sent: 0, opened: {} }; D[d].opened[e] = 1;
+    });
+    var readers = Object.keys(R).map(function (e) { var a = R[e], ns = Object.keys(a.sentDays).length, no = Object.keys(a.openDays).length;
+      return { email: e, sent: ns, last_sent: a.lastSent, opened: no, last_opened: a.lastOpened, open_rate: ns ? Math.round(1000 * no / ns) / 1000 : 0,
+               open_days: Object.keys(a.openDays).sort() }; });
+    var days = Object.keys(D).sort().map(function (d) { return { day: d, sent: D[d].sent, unique_opens: Object.keys(D[d].opened).length }; });
+    return json_({ ok: true, readers: readers, days: days });
+  }
   if (p.action === 'add') return json_(subscribe_(p.email, p.source === 'terminal' ? 'terminal' : 'dashboard', p.confirmed || ''));
-  if (p.action === 'remind') {                      // one reminder to pending sign-ups (key only); at most once a week each
+  if (p.action === 'remind') {                      // reminder to pending sign-ups (key only): first one REMIND_AFTER_DAYS after sign-up, then at most once a week
     var only = String(p.emails || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(String);
     var week = Date.now() - 7 * 86400000, sentTo = [], shd = sheet_();
+    var due = Date.now() - (Number(p.days) >= 0 && p.days !== '' ? Number(p.days) : REMIND_AFTER_DAYS) * 86400000;
     if (!shd.getRange(1, HEAD.length).getValue()) shd.getRange(1, HEAD.length).setValue('reminded');   // new column
     rows_().forEach(function (r) {
       if (r.status !== 'pending' || (only.length && only.indexOf(String(r.email).toLowerCase()) < 0)) return;
       if (r.reminded && new Date(r.reminded).getTime() > week) return;
+      if (!only.length && r.created && new Date(r.created).getTime() > due) return;     // too new: the first email may still be on its way
       remindEmail_(r); r.reminded = now_(); r.updated = now_(); put_(r); sentTo.push(r.email);
     });
     return json_({ ok: true, reminded: sentTo });
@@ -795,8 +861,10 @@ function doPost_(e) {
                      : rows_().filter(function (r) { return r.status === 'active'; });
     var quota = MailApp.getRemainingDailyQuota();
     if (targets.length > quota) return json_({ ok: false, error: 'daily quota too low', quota: quota, needed: targets.length });
-    var sent = 0, failed = [];
+    var sent = 0, failed = [], skind = SEND_KINDS.indexOf(String(p.kind || '')) >= 0 ? String(p.kind) : '', slog = [];
+    var sday = /^\d{4}-\d{2}-\d{2}$/.test(String(p.day || '')) ? String(p.day) : '';
     targets.forEach(function (r) {
+      var openUrl = selfUrl_() + '?action=open&t=' + (r.token || '');
       var un = r.token ? selfUrl_() + '?action=unsubscribe&t=' + r.token : site_();
       var rt = r.token || (owners_().indexOf(String(r.email).toLowerCase()) >= 0 ? ownerToken_(r.email, 'r') : '');
       var rate = selfUrl_() + '?action=rate&d=' + encodeURIComponent(validDay_(p.day) ? p.day : '') + (rt ? '&t=' + rt : '');
@@ -805,12 +873,16 @@ function doPost_(e) {
       var ownt = isOwner ? ownerToken_(r.email, 't') : '';
       var sgl = selfUrl_() + '?action=suggest' + (rt ? '&t=' + rt : '');
       var fill = function (x) { return String(x || '').split('{{UNSUBSCRIBE}}').join(un).split('{{RATE}}').join(rate).split('{{SUGGEST}}').join(sgl)
-        .split('{{OWNERT}}').join(ownt).split('{{OWNER}}').join(own).split('{{SCRIPT}}').join(selfUrl_()); };
+        .split('{{OWNERT}}').join(ownt).split('{{OWNER}}').join(own).split('{{SCRIPT}}').join(selfUrl_())
+        .split('{{OPEN}}').join(openUrl); };
       try {
         MailApp.sendEmail(r.email, p.subject, fill(p.text), mailOpts_({ htmlBody: fill(p.html), name: fromName_() }));
-        sent++;
-      } catch (err) { failed.push(r.email + ': ' + err); }
+        sent++; if (skind) slog.push([now_(), sday, skind, r.email, 'yes', '']);
+      } catch (err) { failed.push(r.email + ': ' + err); if (skind) slog.push([now_(), sday, skind, r.email, 'no', String(err).slice(0, 200)]); }
     });
+    if (slog.length) {                              // per-reader send log, one batch write (a failure here never fails the send)
+      try { var ssh = tab_(SNSHEET, SNHEAD); ssh.getRange(ssh.getLastRow() + 1, 1, slog.length, SNHEAD.length).setValues(slog); } catch (x) { /* ignore */ }
+    }
     return json_({ ok: failed.length === 0, sent: sent, failed: failed, quota: MailApp.getRemainingDailyQuota() });
   }
   return json_({ ok: false, error: 'unknown action' });
