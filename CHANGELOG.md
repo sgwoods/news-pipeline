@@ -5,6 +5,23 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## Unreleased
+- Docs: ARCHITECTURE and FACT-CHECKING describe the acronym check before voicing (`./np pronounce check`), the
+  listen check reading through respellings, and chart credits taking outlet names from sources.yaml.
+
+## v0.2.71-beta · 2026-12-19
+- **The deep dive explains again** (Steven, 12-19: "get the deep dive going with good quality asap"). From 12-15
+  the rule that a dive needs a news hook from the past week made every topic a second take on a recent Must read
+  (OpenAI's enterprise stall, Skydive's 26x claim, AI attacks in the wild); through 12-14 about 70% explained a
+  mechanism, a number or a concept. A hook is now a reason to air, not a filter: after two news reactions in seven
+  days an explainer rated 4+ is preferred, and the pick prompt asks for four of seven explainers and no recap of a
+  Must read from the past three days. An explainer still says it is one.
+- **No lost days**: when a topic fails (no live sources, the writer down) the next topic in Up next is tried once,
+  in the morning and in the 15:30 draft. 12-17 was lost to a single topic with no sources.
+- **Fact check on a two-voice script**: questions and lines addressed to the other voice are no longer checked as
+  claims (6 of the 15 sentences held on 12-19), and a sentence its sources contradict is cut and listed instead of
+  recorded. Sentences a cut left without their end are left out.
+
 ## v0.2.70-beta · 2026-12-21
 - **Acronyms said as their letters** (Steven, 12-19: "API" was spoken "I P I"). pronunciations.yaml spelled the
   letter A as "Ay", which the voice's dictionary doesn't know; the fallback read it "eye" (API, AWS, AMD, AGI and 8

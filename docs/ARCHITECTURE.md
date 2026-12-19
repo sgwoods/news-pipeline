@@ -13,7 +13,7 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.70-beta (2026-12-21)
+- **Release:** v0.2.71-beta (2026-12-19)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
 - **Modules:** 119 in `pipeline/`
@@ -66,7 +66,7 @@ _Generated at build time._
 | deep dive | A second segment on the day's focal topic, from a queue the owner curates; its "why today" hook must be dated within 7 days (`deepdive.hook_days`), otherwise it is written as an evergreen explainer and says so; its script is fact checked turn by turn before it is recorded. | `deepdive.py`, `audit.py` |
 | takes | A private email asks the owner for takes; the edition waits until the cutoff (06:30) or "done"; a later take updates the site until noon; clean takes go into the site, email and audio. | `takes.py` |
 | morning check | First, at 08:00, the missing-edition watchdog (12-08: the 05:00 run hung 13 hours in its fetch and this check said "nothing to do"): if no run wrote today's edition, or the run that should is stuck (a stage running over `morning.stuck_minutes`, 60) or its process is gone, Steven gets an action-needed email and a notification, a stuck run is stopped (only a run.py process; one that can't be stopped is only reported) and closed in the run log, and the edition is rebuilt from the items already archived (the daily flow with no fetch: takes, publish, email). Off with `morning.watchdog: false`. Then, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. It has its own launchd agent: at 08:00 the daily agent is still holding the edition. | `morning.py` |
-| audio | The script becomes speech: a cold open that teases the lead story (a fact or a question written with the script, no verdict; else the lead story's sharpest line), spoken paragraphs split at about 90 words at the beats and voiced with a longer pause (`scriptcraft.py`; the deep dive uses the same splitter), stock phrases from the last 7 scripts passed to the script prompt to avoid and counted in the daily scorecard, pronunciations and a lint for words the voice may garble, acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. A script that kept no story section (or fewer than two after model errors) is not voiced (`audio.episode_floor`): the written edition still goes out, the podcast is held with an alert, and `remaster DAY` fills it in later. | `audio.py`, `speech.py`, `scriptcraft.py` |
+| audio | The script becomes speech: a cold open that teases the lead story (a fact or a question written with the script, no verdict; else the lead story's sharpest line), spoken paragraphs split at about 90 words at the beats and voiced with a longer pause (`scriptcraft.py`; the deep dive uses the same splitter), stock phrases from the last 7 scripts passed to the script prompt to avoid and counted in the daily scorecard, pronunciations and a lint for words the voice may garble, acronym entries in the table checked to be said as their letters (`pronauto.checked_table`), acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. A script that kept no story section (or fewer than two after model errors) is not voiced (`audio.episode_floor`): the written edition still goes out, the podcast is held with an alert, and `remaster DAY` fills it in later. | `audio.py`, `speech.py`, `scriptcraft.py` |
 | release gate | Tests, a secret scan, privacy invariants, approval of security-sensitive changes. | `release.py` |
 | publish | The static site, RSS and the podcast feed, after a privacy scan (a link carrying a credential, such as a token or signed link, blocks it); then a wait until the pages answer. If today's page still isn't served, the GitHub Pages build is checked, an errored build is rebuilt once, and the email is held with an alert rather than sending dead links. A push still going after 35 min is cut and retried once; a publish that fails on the network is retried every 10 min for up to 2 h (`publish.retry_minutes`; a standalone `./np publish` for a correction, takes or a queue job retries for up to 30 min, `publish.standalone_retry_minutes`), and a connection lost before the live check is waited out, not taken for a failed build. Production pages count views and audio plays with GoatCounter, and the podcast feed's enclosures go through OP3 to count downloads (below). | `site.py`, `publish.py`, `episodes.py` |
 | email | The edition to subscribers through an Apps Script mailer, only once the site is live. Links to the reader's own edition carry `?utm_source=email` (share links stay plain). A send gets up to 10 min to answer and is never retried blind (the script may have sent); read calls are retried once. | `mailer.py`, `confirmcheck.py` (`./np email confirm-check`: proves the confirm flow after a deploy) |
@@ -127,7 +127,7 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   source_decisions.yaml, a report or primary outlet in source_profiles) and chart-likeness (chart words, %, $; a
   landscape aspect; width ≥ 500; minus 3 for photo or headshot words, minus 1 for an og:image). The best one at or
   above `edition.chart_of_day.min_score` (6) becomes "## Chart of the day" after Must read: the image hotlinked
-  from its original https URL with alt text, "Chart: <source>, <link>", and "*What it shows:*" from its own
+  from its original https URL with alt text, "Chart: <source>, <link>" (the outlet named as sources.yaml writes it when that name spells the domain, so "The Neuron", not "Theneuron"; `stages.outlet_name`), and "*What it shows:*" from its own
   alt/caption/context (a number only when it is in that text or the story's sources) plus "Relates to Must read N".
   Never from an attachment or inline image, a forward, shared or Slack material, text marked confidential or not
   for redistribution, a personal or tracking URL, or text naming someone from the private network. The email
@@ -484,7 +484,13 @@ queue.
   `./np pronounce review [DAYS]`) merges those misheard names with the speech lint tokens, prefix compounds the
   voice's G2P reads with a reduced prefix ("pretraining", fixed by "pre-training") and words it has no entry for,
   and proposes pronunciations.yaml entries. The daily build hyphenates prefix compounds before voicing and
-  researches the remaining names and proposed two-word splits after the send (`pronauto.py`; docs/OPERATIONS.md "Pronunciations"). The
+  researches the remaining names and proposed two-word splits after the send (`pronauto.py`; docs/OPERATIONS.md "Pronunciations").
+  Before the names check, respellings are turned back into their real spelling, so a respelled acronym is checked as
+  itself (`listen.unrespell`; 12-19 "API" was said "I P I" and the check missed it). Before voicing, acronym entries
+  spelled letter by letter are checked with misaki and its espeak fallback (`pronreview.lint_table`): one not said as
+  its letters is voiced as letters that day (in memory; the file is not rewritten), recorded in
+  `data/pronunciation/lint.json` and listed with its fix in the Saturday critic email. `./np pronounce check [DAYS]`
+  prints the lint and the week's misheard names. The
   transcript is kept
   in `data/transcripts/` and published with the next publish: a WebVTT file next to the episode, a
   `podcast:transcript` tag in the feed and a link on the day's page. `./np audio-check [DAY]` (run queue: `audio-check`).

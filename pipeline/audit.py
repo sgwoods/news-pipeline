@@ -357,15 +357,23 @@ DD_ATTRIB = re.compile(r"\b(?:argues?|argued|says|said|wrote|writes|called|calls
                        r"according to|in (?:his|her|their|its) words)\b", re.I)
 
 
-def dd_framing(sent: str, section: str) -> bool:
-    """True when SENT frames, imagines or gives our view rather than stating a fact (not fact-checked)."""
+def dd_framing(sent: str, section: str, hosts=()) -> bool:
+    """True when SENT frames, imagines or gives our view rather than stating a fact (not fact-checked). A question
+    and a line addressed to the other voice ("My first question is simple, Bella.") are talk, not claims (12-19:
+    6 of the 15 sentences held for Steven were such lines)."""
     if DD_FRAMING.search(sent):
         return True
+    s = sent.strip()
+    if s.endswith("?"):
+        return True
+    for h in hosts or ():
+        if re.search(rf"(?:^{re.escape(h)},\s|,\s*{re.escape(h)}[.!?]?$)", s):
+            return True
     return section == "readings" and not DD_ATTRIB.search(sent)
 DD_N = 24
 
 
-def dd_claims(sections: list, corpus: list, n: int = DD_N) -> list:
+def dd_claims(sections: list, corpus: list, n: int = DD_N, hosts=()) -> list:
     """[{n, text, story (section id), texts}]: sentences of the factual sections, those naming something no source
     has first, then those with a figure, then the rest; each section at most 8."""
     hay = " ".join(corpus)
@@ -376,7 +384,7 @@ def dd_claims(sections: list, corpus: list, n: int = DD_N) -> list:
             continue
         for sent in _SENT.split(text):
             sent = sent.strip()
-            if len(sent.split()) < 6 or dd_framing(sent, base):
+            if len(sent.split()) < 6 or dd_framing(sent, base, hosts):
                 continue
             pri = 0 if untraced_names(sent, hay) else 1 if _FIG.search(sent) else 2 if re.search(r"\b[A-Z][a-z]+\b.*\b[A-Z]", sent) else 3
             pool.append((pri, sid, sent, k))
@@ -392,14 +400,15 @@ def dd_claims(sections: list, corpus: list, n: int = DD_N) -> list:
 
 
 def check_sections(root: Path, day: str, sections: list, corpus: list, llm, system: str, log=print, judge=None,
-                   finder=None, stamp=None, ok_sentence=None, name: str = "deepdive") -> tuple:
+                   finder=None, stamp=None, ok_sentence=None, name: str = "deepdive", hosts=(),
+                   cut_contradicted: bool = False) -> tuple:
     """The deep dive's version of presend, before it is recorded: -> (sections, report, found pages to add as
     sources). Sentences are spoken text, so a rewrite stays one plain sentence (no links, no markup; ok_sentence
     decides, e.g. the audio rules), and a page found by search joins the deep dive's Sources list instead of
     getting an inline link. Saves data/audit/DAY-deepdive.json."""
     import datetime as dt
     judge = judge or llm
-    cl = dd_claims(sections, corpus)
+    cl = dd_claims(sections, corpus, hosts=hosts)
     checks, version = _check(root, cl, llm, system, log)
     widened = [c for c in cl if checks.get(c["n"], {}).get("verdict") == "not found"]
     if widened:
@@ -438,7 +447,7 @@ def check_sections(root: Path, day: str, sections: list, corpus: list, llm, syst
             and len(new) <= len(c["text"]) * 1.5 + 60 and (ok_sentence is None or ok_sentence(new))
         sid, k = c["story"], c["turn"]
         if not good or c["text"] not in text_of[k]:
-            held.append({"claim": c["text"], "section": sid, **checks[c["n"]]})
+            held.append({"claim": c["text"], "section": sid, "turn": k, **checks[c["n"]]})
             continue
         text_of[k] = text_of[k].replace(c["text"], new, 1)
         fixes.append({"turn": k, "section": sid, "before": c["text"], "after": new, "why": checks[c["n"]]["why"][:300],
@@ -456,7 +465,7 @@ def check_sections(root: Path, day: str, sections: list, corpus: list, llm, syst
                 kept.append(f)
                 continue
             text_of[f["turn"]] = text_of[f["turn"]].replace(f["after"], f["before"], 1)
-            held.append({"claim": f["before"], "section": f["section"], "verdict": "rewrite not confirmed",
+            held.append({"claim": f["before"], "section": f["section"], "turn": f["turn"], "verdict": "rewrite not confirmed",
                          "why": f"second check: {f['recheck']}; proposed: {f['after'][:200]}",
                          "proposed": f["after"], "recheck": [f["recheck"]]})
         fixes = kept
@@ -469,17 +478,26 @@ def check_sections(root: Path, day: str, sections: list, corpus: list, llm, syst
     for c in cl:
         if checks.get(c["n"], {}).get("verdict") == "not found" and not c.get("found"):
             held.append({"claim": c["text"], "section": c["story"], **checks[c["n"]]})
+    cut = []
+    if cut_contradicted:                         # 12-19: a sentence its sources contradict is cut, not recorded
+        for h in list(held):                     # and listed (the dive is spoken; there is no one to correct it live)
+            contra = h.get("verdict") == "contradicted" or "contradicted" in (h.get("recheck") or [])
+            k = h.get("turn")
+            if contra and isinstance(k, int) and h["claim"] in text_of[k]:
+                text_of[k] = re.sub(r"\s{2,}", " ", text_of[k].replace(h["claim"], "", 1)).strip()
+                held.remove(h)
+                cut.append(h)
     res = {"day": day, "at": (stamp or dt.datetime.now)().isoformat(timespec="seconds"), "prompt": version,
            "model": getattr(llm, "label", ""), "judge": getattr(judge, "label", ""), "checked": len(checks),
            "supported": sum(1 for v in checks.values() if v["verdict"] == "supported"), "widened": len(widened),
-           "searched": searched, "flagged": len(bad), "fixes": fixes, "held": held,
+           "searched": searched, "flagged": len(bad), "fixes": fixes, "held": held, "cut": cut,
            "added_sources": [{"url": u, "outlet": f["outlet"]} for u, f in used.items()]}
     out = Path(root) / DIR / f"{day}-{name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(res, ensure_ascii=False, indent=1), "utf-8")
     log(f"Deep-dive fact check: {res['checked']} sentences, {len(fixes)} rewritten, "
-        f"{len(used)} new source(s), {len(held)} for Steven")
-    return [(sid, text_of[k]) for k, (sid, _t) in enumerate(sections)], res, list(used.values())
+        f"{len(used)} new source(s), {len(cut)} contradicted cut, {len(held)} for Steven")
+    return [(sid, text_of[k]) for k, (sid, _t) in enumerate(sections) if text_of[k].strip()], res, list(used.values())
 
 
 def supports_text(page: str, sentence: str, n: int = 5) -> bool:

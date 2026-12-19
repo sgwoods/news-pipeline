@@ -36,7 +36,8 @@ OUTRO = ("That's the deep dive, and today's AI Briefing. Every source is linked 
 
 def dcfg(cfg: dict) -> dict:
     return {"enabled": True, "max_per_week": 7, "minutes": 10, "max_minutes": 13, "avoid_repeat_days": 21, "web": True,
-            "timeout_seconds": 1800, "technical_themes": list(TECH_THEMES), "hook_days": 7, **(cfg.get("deepdive") or {})}
+            "timeout_seconds": 1800, "technical_themes": list(TECH_THEMES), "hook_days": 7, "prefer_fresh_hook": True, "news_per_week": 2,
+            "fallback": True, "drop_broken": True, **(cfg.get("deepdive") or {})}
 
 
 # Technical explainers for investors and business people (Steven, 2026-10-31): the pick prompt keeps one such
@@ -356,7 +357,10 @@ def check_script(sections: list, corpus: list, cfg: dict) -> tuple:
         if dropped:
             notes.append(f"{sid}: {len(dropped)} sentence(s) cut (markup or a figure in words)")
         broken = [x for x in keep if broken_sentence(x)]
-        if broken:                                       # a cut left a sentence without its end: say so, keep it
+        if broken and dcfg(cfg).get("drop_broken", True):   # 12-19: flagged most days and recorded anyway
+            keep = [x for x in keep if x not in broken]
+            notes.append(f"{sid}: {len(broken)} sentence(s) cut short, left out: " + " | ".join(b[:120] for b in broken[:3]))
+        elif broken:                                     # a cut left a sentence without its end: say so, keep it
             notes.append(f"{sid}: {len(broken)} sentence(s) look cut short, check before recording: "
                          + " | ".join(b[:120] for b in broken[:3]))
         text = " ".join(keep).strip()
@@ -691,16 +695,38 @@ def suggest(root: Path, cfg: dict, day: str, llm=None, log=print) -> dict:
     if isinstance(best_i, int) and 0 <= best_i < len(cands) and (cands[best_i].get("strength") or 0) >= 4:
         days = int(dcfg(cfg)["hook_days"])
         fresh = [c for c in cands if (c.get("strength") or 0) >= 4 and not is_evergreen({**c, "source_day": day}, day, days)]
-        if is_evergreen({**cands[best_i], "source_day": day}, day, days) and fresh:
+        if dcfg(cfg)["prefer_fresh_hook"] and is_evergreen({**cands[best_i], "source_day": day}, day, days) and fresh:
             log(f"Deep dive: best pick has no hook this week; {fresh[0].get('topic', '')} has one")   # 12-15, item 13
             best_i = cands.index(fresh[0])
+        if news_heavy(root, cfg, day) and str(cands[best_i].get("kind") or "") in NEWS_KINDS:
+            alt = [c for c in cands if (c.get("strength") or 0) >= 4 and str(c.get("kind") or "") in EXPLAIN_KINDS]
+            if alt:                              # 12-19: the dive had become a second take on the briefing's news
+                log(f"Deep dive: {news_count(root, day)} news reactions this week; explainer {alt[0].get('topic', '')} instead")
+                best_i = cands.index(alt[0])
         bt = cands[best_i].get("topic", "")
         best = next((x for x in load_queue(root) if x["topic"] == bt and x["status"] == "suggested"), None)
     log(f"Deep dive suggestions: {len(added)} new" + (f"; best today: {best['topic']}" if best else "; none strong enough today"))
     return {"added": added, "best": best, "stories": stories}
 
 
-def ensure_next(root: Path, log=print) -> dict | None:
+# ---------- the mix (Steven, 12-19: "get the deep dive going with good quality"): explainers first ----------
+# From 12-15 the hook rule turned the dive into a second take on the briefing's news (4 of 4 topics, each a recent
+# Must read); through 12-14 about 70% explained a mechanism, a number or a concept the briefing can't.
+EXPLAIN_KINDS = ("technical", "concept", "trajectory", "breakthrough")
+NEWS_KINDS = ("developing", "controversy")
+
+
+def news_count(root: Path, day: str, days: int = 7) -> int:
+    """Deep dives written in the DAYS before DAY whose topic reacted to news (kind developing or controversy)."""
+    return sum(1 for r in recent(root, day, days)
+               if str((r.get("pick") or {}).get("kind") or "") in NEWS_KINDS and r.get("status") in ("written", "published"))
+
+
+def news_heavy(root: Path, cfg: dict, day: str) -> bool:
+    return news_count(root, day) >= int(dcfg(cfg).get("news_per_week", 2))
+
+
+def ensure_next(root: Path, log=print, cfg: dict | None = None, day: str = "") -> dict | None:
     """Keep Up next non-empty (Steven, 2026-10-19: "the queue should never be empty"): if nothing is queued, the
     strongest recent suggestion goes to the top (4+ first, else the best rated 3; a 2 is too thin to air), so the next deep dive is always
     known in advance and can be changed on the dashboard or from the note."""
@@ -710,7 +736,9 @@ def ensure_next(root: Path, log=print) -> dict | None:
         or [x for x in load_queue(root) if x["status"] == "suggested" and (x.get("strength") or 0) >= 3]
     if not cands:
         return None
-    best = sorted(cands, key=lambda x: (x.get("strength") or 0, x.get("source_day", ""), x.get("created", "")), reverse=True)[0]
+    heavy = bool(cfg) and news_heavy(root, cfg, day or dt.date.today().isoformat())
+    best = sorted(cands, key=lambda x: (x.get("strength") or 0, heavy and str(x.get("kind") or "") in EXPLAIN_KINDS,
+                                        x.get("source_day", ""), x.get("created", "")), reverse=True)[0]
     it = set_status(root, best["id"], "queued", auto=True)
     log(f"Deep dive up next: {it['topic']} (Claude's pick; change it on the dashboard)")
     return it
@@ -748,14 +776,14 @@ def plan_today(root: Path, cfg: dict, day: str, llm=None, log=print) -> dict | N
         res = {"best": None}
     if _week_count(root, day) >= int(dcfg(cfg)["max_per_week"]):
         log(f"Deep dive: weekly cap ({dcfg(cfg)['max_per_week']}) reached; suggestions kept for later")
-        ensure_next(root, log)
+        ensure_next(root, log, cfg, day)
         return None
-    pick = (queued(root) or [None])[0] or res.get("best") or ensure_next(root, log)   # the top of Up next airs
+    pick = (queued(root) or [None])[0] or res.get("best") or ensure_next(root, log, cfg, day)   # the top of Up next airs
     if not pick:
         return None
     it = set_status(root, pick["id"], "scheduled", for_day=day)
     log(f"Deep dive today: {it['topic']} ({'from Up next' if pick.get('order') else 'best suggestion'})")
-    ensure_next(root, log)                          # tomorrow's is known now
+    ensure_next(root, log, cfg, day)                          # tomorrow's is known now
     return it
 
 
@@ -775,12 +803,12 @@ def plan_ahead(root: Path, cfg: dict, target: str, llm=None, log=print) -> dict 
     if _week_count(root, target) >= int(dcfg(cfg)["max_per_week"]):
         log(f"Deep dive: weekly cap ({dcfg(cfg)['max_per_week']}) reached; no draft for {target}")
         return None
-    pick = (queued(root) or [None])[0] or res.get("best") or ensure_next(root, log)
+    pick = (queued(root) or [None])[0] or res.get("best") or ensure_next(root, log, cfg, target)
     if not pick:
         return None
     it = set_status(root, pick["id"], "scheduled", for_day=target)
     log(f"Deep dive for {target}: {it['topic']} ({'from Up next' if pick.get('order') else 'best suggestion'})")
-    ensure_next(root, log)
+    ensure_next(root, log, cfg, target)
     return it
 
 
@@ -794,7 +822,7 @@ def draft_tomorrow(root: Path, cfg: dict, log=print) -> dict:
     if not item:
         return {"skipped": "nothing to draft"}
     apply_brief_reply(root, cfg, target, item, log)     # a "B:" brief sent by email before the draft (12-13)
-    rec = run(root, cfg, target, log=log, tts=False, draft=True)
+    rec = run_or_next(root, cfg, target, log=log, tts=False, draft=True)
     if rec.get("status") != "written":
         return {"skipped": rec.get("reason") or rec.get("status")}
     out = {"day": target, "title": rec.get("title"), "status": "drafted"}
@@ -933,6 +961,44 @@ def apply_draft_feedback(root: Path, cfg: dict, day: str, log=print) -> dict:
 def _week_count(root: Path, day: str) -> int:
     """Deep-dive DAYS in the last week (a re-recording or a write+voice pair is one day, not two)."""
     return len({r.get("day") for r in recent(root, day, 6)})
+
+
+def host_names(cfg: dict) -> tuple:
+    """First names the two voices use for each other ("..., Bella."): their lines are talk, not claims (12-19)."""
+    i = icfg(cfg)
+    names = [str(i.get(k) or "") for k in ("host_name", "sceptic_name")] + [str(x) for x in (i.get("names") or [])]
+    names += [str(v) for v in (dcfg(cfg).get("host_names") or [])] + ["Bella", "Michael", "Emma", "George"]
+    return tuple(dict.fromkeys(n.split()[0] for n in names if n.strip()))
+
+
+def run_or_next(root: Path, cfg: dict, day: str, log=print, **kw) -> dict:
+    """run(), and when it fails (no live sources, a failed check, the writer down) the next topic in Up next once,
+    so a day is not lost to one bad topic (12-17: one topic, no sources, no deep dive). The failed topic stays
+    marked failed with its reason; Steven sees both in the log and the draft email."""
+    try:
+        rec = run(root, cfg, day, log=log, **kw)
+    except Exception as e:  # noqa: BLE001 - the writer or the network: try the next topic, then give up
+        log(f"Deep dive: first topic failed ({type(e).__name__}: {e})"[:240])
+        item = scheduled_for(root, day)
+        if item:
+            set_status(root, item["id"], "failed", note=f"{type(e).__name__}: {e}"[:200])
+        rec = {"status": "failed", "reason": f"{type(e).__name__}"}
+    if rec.get("status") != "failed" or not dcfg(cfg).get("fallback", True) or kw.get("topic"):
+        return rec
+    nxt = ensure_next(root, log, cfg, day)
+    if not nxt:
+        log("Deep dive: no second topic in Up next")
+        return rec
+    set_status(root, nxt["id"], "scheduled", for_day=day)
+    log(f"Deep dive: trying the next topic instead: {nxt['topic']}")
+    try:
+        rec2 = run(root, cfg, day, log=log, **kw)
+    except Exception as e:  # noqa: BLE001
+        log(f"Deep dive: second topic failed too ({type(e).__name__}: {e})"[:240])
+        set_status(root, nxt["id"], "queued")
+        return rec
+    rec2["fallback_from"] = rec.get("reason", "")
+    return rec2
 
 
 def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool = False,
@@ -1194,7 +1260,7 @@ def _fact_check(root: Path, cfg: dict, day: str, sections: list, corpus: list, s
                                                            headers={"User-Agent": ua}), [], None)
         new, res, pages = audit.check_sections(root, day, sections, corpus, llm_check, system, log=log, judge=judge,
                                                finder=finder, ok_sentence=lambda t: not (banned(t) or spelled_figures(t)),
-                                               name=EDITION)
+                                               name=EDITION, hosts=host_names(cfg), cut_contradicted=True)
     except Exception as e:  # noqa: BLE001
         log(f"deep-dive fact check skipped: {type(e).__name__}: {e}"[:200])
         return sections, srcs, []
@@ -1206,7 +1272,7 @@ def _fact_check(root: Path, cfg: dict, day: str, sections: list, corpus: list, s
             corpus.append(pg["text"][:20000])
     new, again, _fatal = check_script(new, corpus, cfg)      # quotes, figures, privacy, audio rules once more
     notes = [f"fact check: {res['checked']} sentences, {len(res['fixes'])} rewritten, {len(pages)} source(s) added, "
-             f"{len(res['held'])} for Steven"] + again
+             f"{len(res.get('cut') or [])} contradicted cut, {len(res['held'])} for Steven"] + again
     return new, srcs, notes
 
 

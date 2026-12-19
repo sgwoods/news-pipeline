@@ -3163,7 +3163,7 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                             run.log.info("deep dive: yesterday's draft%s%s", " + your take" if fb.get("take") else "",
                                          " · revised from your notes" if fb.get("revised") else "")
                         elif deepdive.plan_today(ROOT, cfg, run.day, log=run.log.info):
-                            deepdive.run(ROOT, cfg, run.day, log=run.log.info, tts=False)
+                            deepdive.run_or_next(ROOT, cfg, run.day, log=run.log.info, tts=False)
                     except Exception as e:  # noqa: BLE001
                         run.log.warning("deep dive skipped: %s", e)
                     _align_with_deepdive(run, cfg, run.day)
