@@ -13,7 +13,7 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.73-beta (2026-12-20)
+- **Release:** v0.2.74-beta (2026-12-20)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
 - **Modules:** 119 in `pipeline/`
@@ -63,13 +63,13 @@ _Generated at build time._
 | editorial / write | Day in brief, Top of mind, Must read, Worth knowing, Money (rounds, valuations, M&A with an amount), Open questions; citations point at the real article. One chart a day: a Must read with 3-6 comparable figures gets HTML bars, every value checked against that story's sources. Then tighten's model pass, and last a deterministic pass on the text that is saved: long sentences split, links linted, the 1,500-word cap held (`written.py`, below). | `editorial.py`, `links.py`, `questions.py`, `chart.py`, `tighten.py`, `written.py` |
 | fact check | Figures traced to their source, searched before they are cut, flagged when unconfirmed; numbers cross-checked; quotes kept only if word for word. Then the pre-send check: every factual sentence of the top section, What happened and Worth knowing is checked against its sources, rewritten when a second model confirms the fix, or listed to the owner in the takes email. Last, before the audio, the fidelity gate cuts any quote or figure still in no source (headlines and bold leads lose the figure), and the headline check has the local model compare each Must read's headline and summary line with its own Evidence check and body, rewriting what asserts a disputed claim or what the body contradicts. Then the cross-day ledger checks the edition against what earlier editions said: old facts told as news, the same source restated with a different value, and developing-story counters. | `factcheck.py`, `factsearch.py`, `numbers.py`, `audit.py`, `fidelity.py`, `headcheck.py`, `ledger.py` |
 | first lines | The day in brief, Top of mind, deep-dive summaries, "Why today" and Agenda lines checked against the checked body and the item's own source; "not disclosed" claims compared with the last 14 editions; after the deep dive is written, the briefing is aligned with it (no story twice, no contradictions). | `consistency.py` |
-| deep dive | A second segment on the day's focal topic, from a queue the owner curates; its "why today" hook must be dated within 7 days (`deepdive.hook_days`), otherwise it is written as an evergreen explainer and says so; its script is fact checked turn by turn before it is recorded. | `deepdive.py`, `audit.py` |
+| deep dive | A second segment on the day's focal topic, from a queue the owner curates; its "why today" hook must be dated within 7 days (`deepdive.hook_days`), otherwise it is written as an evergreen explainer and says so. Eight candidates a day, at least three of them explainers, from the whole week (Must reads and Worth knowing) and the standing themes (`deepdive.technical_themes`, `candidates`); three explainers are always kept waiting in Up next (`deepdive.explainers_ahead`, 12-20). Its script is fact checked turn by turn before it is recorded, against every open source it cites (up to 12, 120,000 characters each; an arXiv abstract page is read as the paper, a PDF as its text; v0.2.74). | `deepdive.py`, `audit.py` |
 | takes | A private email asks the owner for takes; the edition waits until the cutoff (06:30) or "done"; a later take updates the site until noon; clean takes go into the site, email and audio. | `takes.py` |
 | morning check | First, at 08:00, the missing-edition watchdog (12-08: the 05:00 run hung 13 hours in its fetch and this check said "nothing to do"): if no run wrote today's edition, or the run that should is stuck (a stage running over `morning.stuck_minutes`, 60) or its process is gone, Steven gets an action-needed email and a notification, a stuck run is stopped (only a run.py process; one that can't be stopped is only reported) and closed in the run log, and the edition is rebuilt from the items already archived (the daily flow with no fetch: takes, publish, email). Off with `morning.watchdog: false`. Then, while the edition is held: a light fetch (feeds, Bluesky, X), the new items analysed, and one Claude call on whether anything would displace the lead or enter the top three. If so the cutoff is extended, Steven is told, and the edition is rebuilt from everything known (the 11-12 Huang re-run, automated). `./np morning`; off with `morning.enabled: false`. It has its own launchd agent: at 08:00 the daily agent is still holding the edition. | `morning.py` |
 | audio | The script becomes speech: a cold open that teases the lead story (a fact or a question written with the script, no verdict; else the lead story's sharpest line), spoken paragraphs split at about 90 words at the beats and voiced with a longer pause (`scriptcraft.py`; the deep dive uses the same splitter), stock phrases from the last 7 scripts passed to the script prompt to avoid and counted in the daily scorecard, pronunciations and a lint for words the voice may garble, acronym entries in the table checked to be said as their letters (`pronauto.checked_table`), acronyms starting with A spelled out (AMD "Ay M D"; AI itself is left alone), loudness normalised (−16 LUFS, 96 kbps); the briefing and the deep dive are joined into one episode. Stories covered on earlier days get a short "what's new" segment. A script that kept no story section (or fewer than two after model errors) is not voiced (`audio.episode_floor`): the written edition still goes out, the podcast is held with an alert, and `remaster DAY` fills it in later. | `audio.py`, `speech.py`, `scriptcraft.py` |
 | release gate | Tests, a secret scan, privacy invariants, approval of security-sensitive changes. | `release.py` |
 | publish | The static site, RSS and the podcast feed, after a privacy scan (a link carrying a credential, such as a token or signed link, blocks it); then a wait until the pages answer. If today's page still isn't served, the GitHub Pages build is checked, an errored build is rebuilt once, and the email is held with an alert rather than sending dead links. A push still going after 35 min is cut and retried once; a publish that fails on the network is retried every 10 min for up to 2 h (`publish.retry_minutes`; a standalone `./np publish` for a correction, takes or a queue job retries for up to 30 min, `publish.standalone_retry_minutes`), and a connection lost before the live check is waited out, not taken for a failed build. Production pages count views and audio plays with GoatCounter, and the podcast feed's enclosures go through OP3 to count downloads (below). | `site.py`, `publish.py`, `episodes.py` |
-| email | The edition to subscribers through an Apps Script mailer, only once the site is live. Links to the reader's own edition carry `?utm_source=email` (share links stay plain). A send gets up to 10 min to answer and is never retried blind (the script may have sent); read calls are retried once. | `mailer.py`, `confirmcheck.py` (`./np email confirm-check`: proves the confirm flow after a deploy) |
+| email | The edition to subscribers through an Apps Script mailer, only once the site is live. Links to the reader's own edition carry `?utm_source=email` (share links stay plain). A send gets up to 10 min to answer and is never retried blind (the script may have sent); read calls are retried once. A pending sign-up gets at most two reminders (two days and a week after signing up); 14 days after sign-up, with nothing sent for a week, it is marked expired and the row is kept, so unconfirmed sign-ups stay counted (`mailer.remind`, `expire`; 12-19). | `mailer.py`, `confirmcheck.py` (`./np email confirm-check`: proves the confirm flow after a deploy) |
 | hub status | The project's status file and page on the public project hub. | `hub.py` |
 | afterwards | Source labels in the mailbox, reader feedback collected, tidied (copies and the owner's own takes set aside) and triaged, the day's pronunciation research, a quality scorecard, on Saturdays the weekly report's numbers if the critic sent none, a private backup. | `mailsource.py`, `feedback.py`, `pronauto.py`, `quality.py`, `weekly.py`, `publish.py` |
 
@@ -164,7 +164,9 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   and its findings become choices there (`factopts.py`, v0.2.55); otherwise it runs after sending, and partly right
   or contradicted claims send Steven one alert; the site's Accuracy page shows the daily counts and every correction (`shipped.py`). The same
   module runs the checks before sending (`audit.presend`) and before a deep dive is recorded
-  (`audit.check_sections`); `./np audit deepdive DAY` is a dry run on a recorded dive. Details:
+  (`audit.check_sections`); `./np audit deepdive DAY` is a dry run on a recorded dive. Each claim is checked against
+  the source passages that share its names, figures, amounts with their units, rarer lowercase words and quoted
+  phrases, best first, with sentences split across footnote numbers (`audit._excerpt`, v0.2.74). Details:
   [Fact checking](FACT-CHECKING.md) 4d and 4e.
 - **Fidelity gate and headline check** (`fidelity.py`, `headcheck.py`; quality push 12-15): the last checks before
   the audio and the send. The gate cuts a quotation or a figure no source carries (the save step uses its quote
@@ -194,8 +196,9 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   one edition in about a minute on the local model (qwen3:30b, reasoning on, 10-minute budget, no `claude -p`), blended
   per characteristic with what code can measure (send time, format spec, `craft.py` metrics, the pre-send audit). Morning:
   scored in a detached process after the send, `data/minicritic/DAY.json`, one informational line on the scorecard.
-  `./np staging compare` scores production and dev and reports the difference as better, worse or within noise; it never
-  blocks a ship. `./np minicritic DAY [--calibrate | --noise]`. Details: [The critic](CRITIC.md).
+  `./np staging compare` scores production and dev and reports the difference as better, worse or within noise. It
+  stops a ship only on a dramatic drop: dev 12% or more below production on the same day, past the noise
+  (`minicritic.gate`; config `minicritic.gate_pct`, or `gate_drop` in points; 0 turns it off; v0.2.73, was 8 points). `./np minicritic DAY [--calibrate | --noise]`. Details: [The critic](CRITIC.md).
 - **The top of the edition** (`textutil.legacy_top`): with `briefing.top_format: merged` one 5-bullet "Today in 30
   seconds" with the diligence question replaces the day in brief and Top of mind; every reader of the markdown sees
   it in the classic shape through one function.
@@ -391,6 +394,14 @@ with production, and a compare that needs review stops the ship unless the owner
 dive with the dev code (v0.2.44). A nightly rehearsal at 00:30 (`rehearse`) does the same rebuild and compare; a
 ship of exactly that code the next day skips its soak (v0.2.53).
 
+**The release window** (v0.2.72, for weekends and focus days): `./np release-window open "why"` queues a
+`release-window` job that only the owner can approve (the Mac dialog or the phone page; never a chat yes, Claude or
+a schedule). The approval writes `data/state/release-window.json`, signed with the Keychain key, so a file written by
+hand is not a window. Until 20:00 that day, up to 3 slot ships go, on any day and before 13:00 too. A window ship
+never starts 14:50-16:15 (around the 15:30 `claude -p` run; the morning rules still hold), and after each one the
+runner queues a canary (`rehearse`: a no-send rebuild and compare); the next window ship waits until that passes.
+Fix-lane ships don't count. `./np release-window status | close`. Rules: docs/security/RELEASE.md.
+
 Protected files (code, tests, `config.yaml`, `house_views.md`, `newsletters.yaml` and the other security-sensitive
 files) change in production only through a release (v0.2.46): a pre-commit hook on production's main branch refuses
 other commits, and the run queue notices protected files that differ from the last approval (uncommitted edits
@@ -411,6 +422,7 @@ perspective, takes) isn't code and is edited in production at any time.
 | `./np release VERSION "reviewed: ..."` | production | merges dev with one approval, then tags it and updates the public code, backup and hub |
 | `./np rollback "reviewed: ..."` | production | returns the code to the previous release |
 | `./np runner status` | production | the run queue: what's queued, waiting for Approve, and done |
+| `./np release-window open "why"` | production | up to 3 ships until 20:00, any day, once the owner approves (`status`, `close`) |
 
 Modules: `env.py` (production or staging), `devenv.py` (the development checkout), `compare.py` (staging vs production, edition and deep dive), `releaser.py` (release and
 rollback), `release.py` (the gate).
@@ -429,7 +441,7 @@ replacing the first. The queue's time windows are read in `schedule.timezone`, l
 |---|---|---|
 | auto | `tests`, `rescue-item`, `sync`, `preview`, `compare`, `doctor`, `gate`, `verify`, `consistency`, `critic-email`, `takes-test`, `takes-check`, `takes-sync`, `drive-save`, `mailer-status`, `audio-check`, `audit`, `audit-deepdive`, `positions-score`, `x-probe`, `advance`, `remaster`, `deepdive-rebuild`, `rehearse`, `say-compare`, `ntfy-test`, `jev-report`, `slack-card` | at once |
 | chat | `correct`, `morning-check`, `publish`, `restore`, `takes-done`, `takes-apply`, `send-held`, `source-add`, `mailer-setup`, `setup`, `email-remind`, `email-remove`, `service-install`, `wake-schedule`, the special-edition steps (`special-draft`, `special-revise`, `special-decide`, `special-release`, `special-slack`) and the Slack posts (`slack-post`, `slack-deepdive`, `slack-promo`, `slack-archive`) | the job quotes the owner's yes from the chat |
-| mac | `ship`, `release`, `rollback`, `approve`, `install-hooks`, `phone-setup`, `ntfy-setup`, `slack-setup`, `jev-setup`, `push-code` (the public code push), `deploy-mailer` | for `ship` and `release` only (v0.2.37), the owner's yes quoted from the chat when the task starts, once tests and the soak pass; otherwise the owner clicks Approve in a dialog on the Mac, or on his phone (below) (also early, while the morning run is still going: the job then runs as soon as the edition is out); a ship's Approve also covers the public code export and the mail-script deploy |
+| mac | `ship`, `release`, `release-window`, `rollback`, `approve`, `install-hooks`, `phone-setup`, `ntfy-setup`, `slack-setup`, `jev-setup`, `push-code` (the public code push), `deploy-mailer` | for `ship` and `release` only (v0.2.37), the owner's yes quoted from the chat when the task starts, once tests and the soak pass; otherwise the owner clicks Approve in a dialog on the Mac, or on his phone (below) (also early, while the morning run is still going: the job then runs as soon as the edition is out); a ship's Approve also covers the public code export and the mail-script deploy |
 
 The click grants presence in memory for that job's approved steps only (`presence.py`). Apart from the quoted
 chat yes for `ship` and `release` (which rests on Claude quoting the owner faithfully, as the chat tier does), no

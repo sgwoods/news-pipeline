@@ -87,17 +87,34 @@ def claims(md: str, stories: list, n: int = N_CLAIMS, every: bool = False, corpu
     return out
 
 
+_EX_STOP = set("""about above after again against also among another because been before being below between both
+cannot could does doing during each every further having here into itself just more most much must never only other
+ours over same should some such than that their theirs them then there these they this those through under until
+very were what when where which while whom whose will with would your said says the and for are but not you all any
+can had has her him his how its may new now old one our out see two way who did get got let put too use""".split())
+
+
 def _excerpt(texts: list, claim: str, limit: int = 4800) -> str:
-    """The parts of the source texts that share the claim's figures and names, best matches first (v0.2.33: ranked,
-    and twice the room, so a detail deep in a long source still reaches the check)."""
+    """The parts of the source texts that share the claim's quotes, figures, names and rarer words, best matches
+    first (v0.2.33: ranked; 12-20: lowercase content words and quoted phrases count too, so "a placeholder called
+    sorry" finds the paragraph about sorry, not every paragraph that says Lean)."""
     keys = {w.lower() for w in re.findall(r"[A-Z][\w.-]+|\d[\d,.]*", claim) if len(w) > 1}
+    keys |= {re.sub(r"\s+", " ", w.lower()) for w in                    # "$1 million": the amount with its unit
+             re.findall(r"\d[\d,.]*\s?(?:million|billion|trillion|percent|%)", claim)}
+    words = {w.lower() for w in re.findall(r"\b[a-z]{5,}\b", claim.replace("-", " "))} - _EX_STOP - keys
+    quotes = [q.lower() for q in re.findall(r"['\u2018\u201c\"]([^'\u2019\u201d\"]{12,})['\u2019\u201d\"]", claim)]
     scored = []
     for t in texts:
-        for i, para in enumerate(re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", t))):
+        # a footnote number after the full stop ("endnote).68 The core") also ends a sentence (12-20)
+        for i, para in enumerate(re.split(r"(?<=[.!?])\d{0,3}\s+", re.sub(r"\s+", " ", t))):
             low = para.lower()
             hits = sum(1 for k in keys if k in low)
-            if hits >= 2 or (hits == 1 and len(keys) <= 2):
-                scored.append((-hits, len(scored), para[:400]))
+            soft = sum(1 for w in words if w in low)
+            quoted = any(q[:40] in low for q in quotes)
+            score = (10 if quoted else 0) + 2 * hits + soft
+            if quoted or hits >= 2 or (hits == 1 and (len(keys) <= 2 or soft >= 1)) or soft >= 3:
+                at = min([low.find(k) for k in keys | words if k in low] or [0]) if len(para) > 400 else 0
+                scored.append((-score, len(scored), para[max(0, at - 150):max(0, at - 150) + 400]))
     parts = [p for _h, _i, p in sorted(scored)]
     txt = " … ".join(dict.fromkeys(parts))
     return txt[:limit] if txt else " ".join(texts)[:limit]

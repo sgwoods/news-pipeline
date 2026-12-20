@@ -7,9 +7,10 @@ breakthrough and its controversy, a concept suddenly everywhere (the "third scal
 at inference time), a change in the trajectory of the field, or a story that has matured over several days.
 
 - **Who decides:** Claude picks the topic from today's briefing, the past week and recent deep dives, and may
-  say there is none today. Every day's suggestions include one technical explainer for investors and business
-  people when the news gives it a hook (how something works and why it changes what can be built, what it costs or
-  who wins; standing themes in `deepdive.technical_themes`). One a day (`deepdive.max_per_week` 7, since 2026-10-19), no repeat within 21 days unless something
+  say there is none today. Every day's suggestions (up to eight, `deepdive.candidates`; since v0.2.73) include at
+  least three explainers for investors and business people (how something works and why it changes what can be
+  built, what it costs or who wins), drawn from today, the past week's Must reads and Worth knowing, and the standing
+  themes in `deepdive.technical_themes`. One a day (`deepdive.max_per_week` 7, since 2026-10-19), no repeat within 21 days unless something
   material is new. `./np deepdive --topic "..."` sets the topic yourself.
 - **Why today, this week (12-15):** every suggestion carries a `hook_date`, the dated event that makes it the
   moment. A hook older than `deepdive.hook_days` (7), or a queued topic suggested more than 7 days before it airs,
@@ -72,7 +73,7 @@ at inference time), a change in the trajectory of the field, or a story that has
   before the run that writes it. It is read verbatim as "Steven's take" at the end of the deep dive (its own section
   on the site and in the podcast), after the same privacy check as morning takes; a take that fails it is held back
   and stays private. Takes are opinion: never rewritten by a model, outside the fact check.
-- **Queue:** dashboard /deep-dives: Claude adds up to 4 suggestions each morning; queue, reorder, dismiss or add your own. Up next goes first; otherwise the day's best (strength 4+). One a day; Up next is never left empty (the best suggestion is moved up if you queued nothing). A day that ends with no deep dive sends a notification and an email and puts its topic back at the top of Up next; topics left "scheduled" for a past day that had none are re-queued the same way (`deepdive.requeue_stranded`).
+- **Queue:** dashboard /deep-dives: Claude adds up to 4 suggestions each morning; queue, reorder, dismiss or add your own. Up next goes first; otherwise the day's best (strength 4+). One a day; Up next is never left empty (the best suggestion is moved up if you queued nothing), and always holds three explainers: when fewer are waiting, the newest strong (4+) explainer suggestions join the end, your order kept (`deepdive.top_up_explainers`, `explainers_ahead` 3; v0.2.73). A day that ends with no deep dive sends a notification and an email and puts its topic back at the top of Up next; topics left "scheduled" for a past day that had none are re-queued the same way (`deepdive.requeue_stranded`).
 - **Voices:** briefing am_michael ("Michael", ~131 words a minute), deep dive af_bella ("Bella", ~157), changeable on
   the Tuning page. Script length is set from each voice's measured speed (`audio.voice_wpm`).
 

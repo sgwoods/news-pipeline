@@ -1139,8 +1139,8 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     rec["sources_dropped"] = [s["url"] for s in srcs if not live.get(s["url"])]
     rec["sources_paywalled"] = [s["url"] for s in srcs_live if s.get("paywalled")]
     n_open = sum(1 for s in srcs_live if not s.get("paywalled"))
-    for s in [s for s in srcs_live if not s.get("paywalled")][:8]:
-        t = page_text(s["url"], cfg, 20000)
+    for s in [s for s in srcs_live if not s.get("paywalled")][:12]:   # 12-20: every open source (was 8: the
+        t = source_text(s["url"], cfg, SOURCE_CHARS, page_text)         # quote checked as "not found" was in the 11th)
         if t:
             corpus.append(t)
     if len(srcs_live) < 2 or n_open < 1:
@@ -1254,6 +1254,46 @@ def _render(root: Path, cfg: dict, day: str, title: str, parts: list) -> float:
                                      (cfg.get("audio") or {}).get("bitrate", "64k"), brand=sonic.for_audio(root)), 1)
     rebuilt(root, f"{EDITION}:{day}")
     return minutes
+
+
+SOURCE_CHARS = 120000      # 12-20: a 40k cut lost the CNAS report's cost estimate the dive cited
+
+
+def source_text(url: str, cfg: dict, chars: int = SOURCE_CHARS, fetch=None) -> str:
+    """The text the fact check reads for a source: an arXiv abstract page is read as the full paper (its HTML
+    version, else the PDF), and a PDF as its text (12-20: the writer cited a paper's body; the check saw only the
+    abstract and held the sentence)."""
+    from .record import page_text
+    fetch = fetch or page_text
+    m = re.match(r"https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/([\w.\-/]+?)(?:v\d+)?(?:\.pdf)?/?$", url)
+    if m:
+        t = fetch(f"https://arxiv.org/html/{m.group(1)}", cfg, chars)
+        if len(t) > 3000:
+            return t
+        return pdf_text(f"https://arxiv.org/pdf/{m.group(1)}", cfg, chars) or fetch(url, cfg, chars)
+    if url.lower().split("?")[0].endswith(".pdf"):
+        return pdf_text(url, cfg, chars) or fetch(url, cfg, chars)
+    return fetch(url, cfg, chars)
+
+
+def pdf_text(url: str, cfg: dict, chars: int = SOURCE_CHARS) -> str:
+    try:
+        import io
+        import pypdf
+        from .netguard import client as guarded_client
+        ua = (cfg.get("fetch") or {}).get("user_agent", "news-pipeline/0.1")
+        with guarded_client(timeout=30, follow_redirects=True, headers={"User-Agent": ua}) as c:
+            r = c.get(url)
+        if r.status_code != 200 or not r.content.startswith(b"%PDF") or len(r.content) > 30_000_000:
+            return ""
+        out = []
+        for pg in pypdf.PdfReader(io.BytesIO(r.content)).pages:
+            out.append(pg.extract_text() or "")
+            if sum(len(x) for x in out) >= chars:
+                break
+        return re.sub(r"[ \t]+", " ", "\n".join(out))[:chars]
+    except Exception:  # noqa: BLE001 - no text, the page fetch is the fallback
+        return ""
 
 
 def latest(root: Path, day: str) -> dict | None:

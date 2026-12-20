@@ -7,6 +7,15 @@ together as a release (docs/plans/release-process.md).
 
 ## Unreleased
 
+## v0.2.74-beta · 2026-12-20
+- **The deep dive's fact check reads what the writer read** (Steven, 12-20: "3. yes" to a source-backed dive).
+  Sentences were held for Steven as "not found" although their sources said them: only 8 of up to 12 sources were
+  read, each cut at 20,000 characters; an arXiv link was read as its abstract, not the paper; and passages were found
+  only by capitalised words and figures, so a sentence about Lean's "sorry" matched every paragraph naming Lean. Now
+  every open source is read (up to 120,000 characters, papers and PDFs as text), and passages are found by their
+  words, amounts and quoted phrases, across footnote numbers. The writer marks its own conclusions as ours instead
+  of stating them as sourced facts. Replays: 12-20 11 -> 13 of 18 supported; the 12-21 draft 7 -> 4-6 held.
+
 ## v0.2.73-beta · 2026-12-20
 - **Three explainers always waiting in Up next** (Steven, 12-20: "yes and do this always"): the newest strong
   explainer suggestions join the end of the queue whenever fewer than three are waiting; your order is kept.

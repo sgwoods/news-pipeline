@@ -94,8 +94,9 @@ The newsletter matters more than the next feature. From v0.2.33:
   before 13:00. A window ship never starts 14:50-16:15 (around the 15:30 `claude -p` run; the morning rules still
   hold), and after each one the runner queues a canary (`rehearse`: a no-send rebuild and compare); the next window
   ship waits until that passes. `./np release-window status | close`. The fix lane is unchanged.
-- **The mini-critic gate (12-19).** The compare reports the mini-critic score of dev against production; it stops a
-  ship only when dev is 8 or more points lower and the drop is past the noise (`minicritic.gate_drop`; 0 = off).
+- **The mini-critic gate (12-19; a % since 12-20, v0.2.73).** The compare reports the mini-critic score of dev
+  against production; it stops a ship only when dev is 12% or more lower on the same day and the drop is past the
+  noise (`minicritic.gate_pct`; `gate_drop` in points if set; 0 = off). It was 8 points in v0.2.72.
 - `release` (no tests, no soak) is only for finishing a ship whose release step failed.
 
 Baseline: the first approval is Steven's, after reading `REVIEW-2026-10-15.md`. Until then every outbound

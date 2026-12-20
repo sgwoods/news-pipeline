@@ -99,8 +99,12 @@ edition and the podcast script apart, averaged and weighted exactly as the weekl
   the fit is usable (correlation 0.5 or more over 5+ weeks, slope kept in 0.3-1.5).
 - **Where it runs.** After the morning send, in a detached process (`data/minicritic/DAY.json`, an informational
   "Mini-critic (daily)" line on the scorecard, not counted in passed/total). `./np staging compare` scores production
-  and dev and adds "mini-critic: production X · dev Y (Δ, within noise / better / worse)"; it never blocks a ship.
+  and dev and adds "mini-critic: production X · dev Y (Δ, within noise / better / worse)".
   `./np minicritic DAY [--calibrate | --noise]`.
+- **The gate (12-19; a % since 12-20, v0.2.73).** The one way it blocks a ship (`minicritic.gate`): dev scores 12% or
+  more below production on the same day and the drop is past the noise; the compare then needs review. Smaller drops
+  are reported only. Config `minicritic.gate_pct` (12; 0 turns it off); `minicritic.gate_drop`, if set, is in points
+  instead (v0.2.72 used 8 points).
 - **Noise.** One edition scored 3 times: overalls 77.6, 75.5, 69.0 (sd 3.7, range 8.6 points of 100). Per
   characteristic the sd is 0-0.6. The default sd of one sample is 3.7 points; a difference under twice the sd of the
   mean (never under 3) is "within noise". It is a screen for large effects and for single characteristics, not a replacement for the weekly

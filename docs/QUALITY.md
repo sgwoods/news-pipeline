@@ -22,7 +22,7 @@ In run order. Details and history: [Fact checking](FACT-CHECKING.md).
 | Figure trace and search | every figure traced to its sources, searched for before it is cut | `factcheck.py`, `factsearch.py`, `numbers.py` | `factcheck.search` |
 | First lines | the day in brief, Top of mind, deep-dive summaries and "Why today" checked against the body | `consistency.py` | — |
 | Pre-send check | up to 24 factual sentences re-checked against their sources; a fix is kept only when a second model confirms it | `audit.py` | `analysis.presend_check` |
-| Deep-dive check | the script checked turn by turn before it is recorded | `audit.py`, `deepdive.py` | `deepdive.fact_check` |
+| Deep-dive check | the script checked turn by turn before it is recorded, against every open source it cites (up to 12, papers and PDFs read as text; v0.2.74) | `audit.py`, `deepdive.py` | `deepdive.fact_check` |
 | Fidelity gate | a quote or figure still in no source is cut (a headline or bold lead loses the figure) | `fidelity.py` | `analysis.fidelity_gate` |
 | Headline check | a Must read headline or summary line that states what its own evidence check disputes is rewritten and checked again | `headcheck.py` | `analysis.headline_check` |
 | Opening check | when fewer than half the Must reads name an opening (who gains, a category, a cost that falls), the local model writes a For early-stage line for up to 2 that don't (3 calls at most); kept only if it names one and adds no figure or name; proposed in the audit only until `opportunity_apply` is set | `opportunity.py` | `analysis.opportunity_check`, `opportunity_target`, `opportunity_apply` |
@@ -42,8 +42,10 @@ heard differently become pronunciation candidates.
 
 **Before a code change ships**, the soak rebuilds today's edition with the new code and compares it with what went
 out (`compare.py`: sections, story counts, words, links, the evidence mix, fact-check counts, audio minutes, the
-privacy scan); a compare that needs review stops the ship. The nightly rehearsal does the same at 00:30
-([Architecture](ARCHITECTURE.md), Releases).
+privacy scan, the mini-critic score of dev against production); a compare that needs review stops the ship. The
+mini-critic adds a review item only on a dramatic drop: dev 12% or more below production, past the noise
+(`minicritic.gate_pct`; v0.2.73). The nightly rehearsal does the same at 00:30, and in a release window a canary
+rehearsal runs between ships ([Architecture](ARCHITECTURE.md), Releases).
 
 ## 2. The daily scorecard
 `./np quality [DAY|all]` writes `data/quality/<day>.json` and a table; the dashboard's Quality page shows it by day,
@@ -110,7 +112,8 @@ plan with a status line per item in docs/plans/. A weekly review from local file
 ### The daily mini-critic (12-15)
 The scorecard line "Mini-critic (daily)" is the weekly critic's rubric applied to one edition by the local model, within
 minutes of the send (`pipeline/minicritic.py`, `data/minicritic/DAY.json`). It is informational: it is not one of the
-passed/total checks and nothing waits on it. Use it to judge a change the same day: read the difference between two
+passed/total checks and the send never waits on it; in a ship's compare it stops the ship only when dev scores 12%
+or more below production on the same day, past the noise (`minicritic.gate`, v0.2.73). Use it to judge a change the same day: read the difference between two
 editions against its noise (CRITIC.md), not the absolute number. The mini-critic is for comparing two editions (dev vs production, before vs after a change) on depth, accuracy, writing and structure. It does not judge selection, opinion, tone or distinctiveness; the weekly critic stays the measure for those. `./np staging compare` prints it for production and dev.
 
 ## The current goal: the quality push (12-15)

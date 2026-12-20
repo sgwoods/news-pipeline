@@ -92,7 +92,11 @@ send, `pipeline/audit.presend` checks every factual sentence of the top section,
 knowing (up to 24) against that story's own source texts, with the same verdicts as the accuracy audit.
 Sentences naming an acronym no source contains go first, and the model is told which names are missing.
 
-1. **A wider look.** Excerpts are ranked, best match first (4,800 characters per claim). A claim the sources
+1. **A wider look.** Excerpts are ranked, best match first (4,800 characters per claim). A passage counts by the
+   claim's names and figures, amounts with their units ("$1 million"), its rarer lowercase words and any quoted
+   phrase (a quote match ranks first); sentences are split at a footnote number after the full stop too, and a long
+   passage is cut around its first match (`audit._excerpt`, v0.2.74: a claim about Lean's "sorry" used to match every
+   paragraph naming Lean). A claim the sources
    "don't address" is looked at again with up to 12,000 characters of them before anything else happens.
 2. **A source we didn't cite.** A claim still partly right, contradicted or not found gets a search
    (`factsearch.pages_for`: Bing News then web RSS, free, no account; at most 6 per edition). Only live pages
@@ -123,7 +127,11 @@ that attributes a view to someone is. On 10-31, most of the 12 held items were o
 The same check runs on the deep dive's script (`audit.check_sections`, from `deepdive.run` after the script checks
 of section 3), turn by turn, so a two-voice script whose turns share a section keeps every turn (v0.2.36): up to 24 sentences of Why today, Plainly, the evidence and How people read it (So what and What to
 watch are analysis), names no source has first, against the dive's sources (archived stories plus the live pages
-it cites). Not found → a wider look → a search; partly right or contradicted → the sentence rewritten as one plain
+it cites). Since v0.2.74 every open source is read (up to 12, each up to 120,000 characters; was 8 at 20,000): an
+arXiv abstract page is read as the paper (its HTML version, else the PDF) and a PDF as its text
+(`deepdive.source_text`, `pdf_text`), because the writer cites a paper's body, not its abstract. The writer marks its
+own conclusions, summaries and counts as ours ("Our read is that...") rather than stating them as sourced facts, and
+those are not checked. Not found → a wider look → a search; partly right or contradicted → the sentence rewritten as one plain
 spoken sentence (prompt `audit_fix_spoken.md`: no links or markup, passes the audio rules, may say "according to
 …" for a found page); the second model re-checks it; a found page whose fix checks out joins the dive's Sources.
 The script checks run again over the result. Saved in `data/audit/DAY-deepdive.json`.
