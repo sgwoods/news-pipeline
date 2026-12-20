@@ -74,6 +74,14 @@ waits only while a run is in progress, or while today's edition is between the m
 until it is sent, at most until 11:00). Evenings and nights are fine. A waiting approval is signed for one day and
 lapses at 23:30 (was 20:00); no Mac dialog is shown if its answer would land after 23:30.
 
+**The daily launch comes first (Steven, 2026-12-20; v0.2.75).** Protected files changed outside a release no
+longer hold the morning edition. Before the morning run (and before a later retry of a held send),
+`release.restore_released` sets the changed files aside in `data/state/held-changes/<time>/`, puts back the last
+release's versions (the tag in data/state/releases.jsonl) and removes protected files the release didn't have; the
+approval then matches and the edition runs on released code. Steven gets a notification and the action-needed
+email naming the files. Nothing is lost: ship the change through dev, or copy it back and approve it. Off with
+`release.restore_for_launch: false`. A failing test or a secret still holds the edition, as before.
+
 ## Release rules for day-to-day stability (2026-10-30)
 The newsletter matters more than the next feature. From v0.2.33:
 - **One slot a day.** Feature work batches into one `ship` per weekday, from 13:00 (`release.slot`): after the

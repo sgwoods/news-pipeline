@@ -941,6 +941,8 @@ def create_app(root: Path = ROOT) -> Flask:
     explore.register(app, root, cfg, P, _check_post, render_markdown_safely, DAY_RE)
     from dashboard import readers                  # engagement first (Steven, 12-14)
     readers.register(app, root)
+    from dashboard import room as roompage          # the situation room (Steven, 12-20)
+    roompage.register(app, root, cfg)
     return app
 
 

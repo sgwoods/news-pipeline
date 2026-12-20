@@ -82,6 +82,7 @@ section.story{scroll-margin-top:60px}section.speaking{outline:2px solid var(--ac
              ("/lens", "Lens"), ("/tuning", "Tuning"), ("/voices", "Voices"), ("/audio-brand", "Audio branding"), ("/brand", "Brand")]),
 ] %}
 <a href="/" class="{{ 'on' if p == '/' }}">Today</a>
+<a href="/room" class="{{ 'on' if p.startswith('/room') }}">Room</a>
 {% for g, links in nav_groups %}{% set ns = namespace(on=false) %}{% for h, _l in links %}{% if p.startswith(h) %}{% set ns.on = true %}{% endif %}{% endfor %}
 <span class="grp" tabindex="0"><span class="gl {{ 'on' if ns.on }}">{{ g }}{% if g == 'Readers' and fb_counts and fb_counts.new %} <span class="pill flag">{{ fb_counts.new }}</span>{% endif %} ▾</span>
 <span class="menu">{% for href, label in links %}{{ item(href, label, p.startswith(href)) }}{% endfor %}</span></span>{% endfor %}

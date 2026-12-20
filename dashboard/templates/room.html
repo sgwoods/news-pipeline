@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}situation room{% endblock %}
+{% block body %}
+<style>
+.rm{--goal:var(--warn)}
+.rm .north{font-size:12px;color:var(--muted);margin:0 0 10px}.rm .north b{color:var(--ink)}
+.rm .tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.rm .tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0;color:inherit;cursor:pointer}
+.rm .tile:hover{border-color:var(--accent);text-decoration:none}
+.rm .tile .k{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.rm .tile .v{font-size:23px;font-weight:650;line-height:1.15;margin-top:2px}.rm .tile .v small{font-size:12px;font-weight:500;color:var(--muted)}
+.rm .tile .s{font-size:12px;margin-top:2px}.rm svg.sp{display:block;margin-top:6px;width:100%;height:30px}
+.rm .st{font-weight:600}.rm .ok{color:var(--ok)}.rm .warn{color:var(--warn)}.rm .err{color:var(--err)}
+.rm .halves{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.rm .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px;min-width:0}
+.rm .panel h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;margin:0 0 8px;color:var(--muted);display:flex;gap:8px}
+.rm .panel h2 a{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500}
+.rm .ht{font-size:13px;font-weight:700;margin:0 0 8px;color:var(--accent)}
+.rm table{border:0}.rm td,.rm th{padding:4px 6px;text-align:center;font-size:12px}.rm td.l,.rm th.l{text-align:left}
+.rm .cell{display:inline-block;width:18px;height:18px;border-radius:4px;line-height:18px;font-size:11px;font-weight:700;color:#fff;cursor:pointer}
+.rm .c-ok{background:var(--ok)}.rm .c-warn{background:var(--warn)}.rm .c-err{background:var(--err)}.rm .c-skip{background:var(--skip)}
+.rm .c-plan{background:transparent;border:1.5px dashed var(--muted);color:var(--muted)}
+.rm .future{background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(62,126,138,.08) 6px 12px)}
+.rm .sm{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.rm .sm>div{min-width:0}
+.rm .sm .n{font-size:11px;color:var(--muted);display:flex;justify-content:space-between}.rm .sm svg{width:100%;height:46px;display:block}
+.rm .bar{height:8px;background:var(--chip);border-radius:4px;overflow:hidden}.rm .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.rm .goal{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
+.rm .goal small,.rm .why{display:block;color:var(--muted);font-size:12px}
+.rm .rrow{padding:6px 0;border-bottom:1px solid var(--line)}.rm .rrow:last-child,.rm .goal:last-child{border-bottom:0}
+.rm .rtag{display:inline-block;font-size:10.5px;padding:0 7px;border-radius:8px;border:1px solid var(--line);color:var(--muted);margin-right:4px;white-space:nowrap}
+.rm .rdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.rm .run{background:var(--ok);box-shadow:0 0 0 3px rgba(46,125,79,.2)}.rm .idle{background:var(--skip)}
+.rm .needs{display:flex;flex-direction:column;gap:6px;margin:0 0 10px}.rm .needs div{background:var(--panel);border:1px solid var(--warn);border-radius:8px;padding:6px 10px}
+.rm .legend{font-size:11px;color:var(--muted);margin-top:6px}.rm .legend span{margin-right:12px}
+.rm pre{white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto;background:var(--chip);padding:8px;border-radius:6px;margin:6px 0 0}
+.rm .tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:5px 8px;border-radius:6px;display:none;max-width:320px;z-index:9}
+.rm dialog{max-width:760px;width:92vw;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink)}
+.rm .live{border-color:var(--accent)}
+@media (max-width:1100px){.rm .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.rm .halves{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="rm">
+<p class="north"><b>North star:</b> the best AI newsletter and podcast for technical builders and investors: skeptical, curious, accurate, on time.
+<b>Priorities:</b> 1 the daily launch (edition, podcast, deep dive out on time) · 2 accuracy · 3 craft · 4 growth · 5 cost. <span id="stamp" class="muted"></span></p>
+<div class="needs" id="needs"></div>
+<section class="tiles" id="tiles"></section>
+<div class="panel live" id="livebox" style="margin-top:12px"><h2>Running now <a href="/queue">queue ›</a></h2><div id="live">…</div></div>
+<section class="halves">
+<div>
+ <p class="ht">THE PRODUCT: what readers and listeners get, day to day</p>
+ <div class="panel"><h2>Last 7 days → next 3 <a href="/runs">runs ›</a></h2><table id="timeline"></table>
+  <div class="legend"><span class="ok">■ on time / passed</span><span class="warn">■ late or partial</span><span class="err">■ missed / failed</span><span>dashed = planned · click a cell for detail</span></div>
+  <div id="misses" class="legend"></div></div>
+ <div class="panel"><h2>Quality by characteristic · weekly critic <a href="/quality">quality ›</a></h2><div class="sm" id="sm"></div>
+  <p class="legend">Same 1–10 scale on every chart; dotted line = 7. Hover a point for its week.</p></div>
+ <div class="panel"><h2>Deep dive health <a href="/deep-dives">dives ›</a></h2><table id="dives"></table><p class="legend" id="divenote"></p></div>
+</div>
+<div>
+ <p class="ht">THE WORK: what we are doing, why, and what comes next</p>
+ <div class="panel"><h2>Goals <a href="/quality">quality ›</a></h2><div id="goals"></div></div>
+ <div class="panel"><h2>Built, not shipped · open decisions <a href="/todo">to do ›</a></h2><div id="state"></div></div>
+ <div class="panel"><h2>Planned (roadmap) <a href="/quality">plan ›</a></h2><div id="planned"></div></div>
+ <div class="panel"><h2>Shipped, and why <a href="/control">releases ›</a></h2><div id="shipped"></div></div>
+ <div class="panel"><h2>Compute: model calls per day</h2><svg id="compute" viewBox="0 0 420 120" style="width:100%;height:130px"></svg>
+  <div class="legend"><span style="color:var(--accent)">■ claude -p (subscription)</span><span style="color:var(--skip)">■ local model (free)</span></div></div>
+</div>
+</section>
+<dialog id="dlg"><div id="dlgbody"></div><form method="dialog" style="text-align:right"><button>Close</button></form></dialog>
+<div class="tip" id="tip"></div>
+</div>
+<script>
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id), last=a=>a&&a.length?a[a.length-1]:null;
+const tip=$('tip');
+function hovers(root){root.querySelectorAll('[data-t]').forEach(el=>{el.onmousemove=e=>{tip.style.display='block';tip.textContent=el.dataset.t;tip.style.left=(e.clientX+12)+'px';tip.style.top=(e.clientY+12)+'px'};el.onmouseleave=()=>tip.style.display='none'})}
+function show(html){$('dlgbody').innerHTML=html;$('dlg').showModal()}
+function spark(vals,goal,w=200,h=30,lo=null,hi=null,labels=null){const v=vals.filter(x=>x!=null);if(!v.length)return '<svg class="sp"></svg>';
+ lo=lo??Math.min(...v,goal??Infinity)-2;hi=hi??Math.max(...v,goal??-Infinity)+2;if(hi===lo)hi=lo+1;
+ const X=i=>4+i*(w-8)/Math.max(1,vals.length-1),Y=x=>h-3-(x-lo)*(h-6)/(hi-lo);let p='',pts='';
+ vals.forEach((x,i)=>{if(x==null)return;p+=(p?'L':'M')+X(i).toFixed(1)+','+Y(x).toFixed(1);
+  pts+=`<circle cx="${X(i)}" cy="${Y(x)}" r="${i==vals.length-1?3:6}" fill="${i==vals.length-1?css('--accent'):'transparent'}" data-t="${labels?esc(labels[i])+': ':''}${x}"/>`});
+ const g=goal!=null?`<line x1="0" x2="${w}" y1="${Y(goal)}" y2="${Y(goal)}" stroke="${css('--warn')}" stroke-dasharray="3 3"/>`:'';
+ return `<svg class="sp" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${g}<path d="${p}" fill="none" stroke="${css('--accent')}" stroke-width="2" vector-effect="non-scaling-stroke"/>${pts}</svg>`}
+function draw(D){
+ $('stamp').textContent=`· v${D.version} · data ${D.at.slice(11,16)}`;
+ $('needs').innerHTML=(D.needs||[]).map(n=>`<div><b class="${n.level=='act'?'err':'warn'}">${n.level=='act'?'Needs you':'Look'}:</b> <a href="${esc(n.href||'#')}">${esc(n.text)}</a></div>`).join('');
+ const W=D.critic.weeks||[], w=last(W)||{}, days=D.launch.days||[], today=last(days)||{};
+ const onTime=days.filter(d=>d.send.state=='ok').length, dv=D.dives||{}, comp=D.compute.days||[], ct=last(comp)||{};
+ const tiles=[
+  {k:"Daily launch (priority 1)",v:`${onTime}/${days.length} <small>days on time</small>`,s:`<span class="st ${today.send?.state=='ok'?'ok':'warn'}">● today ${esc(today.send?.text)}</span>`,sp:spark(days.map(d=>d.send.state=='ok'?1:0),null,200,30,-.2,1.2,days.map(d=>d.day+' '+d.send.text)),d:'launch'},
+  {k:"Weekly critic",v:`${w.overall??'–'} <small>rank ${w.rank??'–'} of ${w.of??'–'}</small>`,s:`<span class="st ${w.overall>=70?'ok':'warn'}">● goal 70</span> · field median ${w.median??'–'}`,sp:spark(W.map(x=>x.overall),70,200,30,null,null,W.map(x=>x.date)),d:'critic'},
+  {k:"Today's edition",v:`${today.checks?.text?.split(' checks')[0]??'–'} <small>checks</small>`,s:`<span class="st ${today.checks?.state=='ok'?'ok':'warn'}">● ${esc((today.checks?.failed||[]).length)} failing</span>`,sp:spark(days.map(d=>{const m=/(\d+) of (\d+)/.exec(d.checks.text);return m?100*m[1]/m[2]:null}),null,200,30,null,null,days.map(d=>d.day+' '+d.checks.text)),d:'checks'},
+  {k:"Deep dive",v:`${dv.share??'–'}% <small>source-backed</small>`,s:`<span class="st ${dv.share>=60?'ok':'warn'}">● goal 60%</span> · explainers ${dv.explainers} of ${dv.published}`,sp:spark((dv.rows||[]).map(r=>r.share),60,200,30,0,100,(dv.rows||[]).map(r=>r.day+' '+r.title)),d:'dives'},
+  {k:"Readers",v:`${D.readers.last??'–'} <small>sent · ${D.readers.pending??'?'} pending</small>`,s:`<span class="st ok">● ${(D.readers.sent||[]).length?'+'+(last(D.readers.sent)-D.readers.sent[0])+' in 7 days':''}</span>`,sp:spark(D.readers.sent||[],null),d:'readers'},
+  {k:"Compute today",v:`${ct.claude??0} <small>claude -p · ${ct.local??0} local</small>`,s:`<span class="st ${ct.failed?'warn':'ok'}">● ${ct.failed||0} failed calls</span> · ${ct.hours??0} model-hours`,sp:spark(comp.map(c=>c.claude),null,200,30,null,null,comp.map(c=>c.day)),d:'compute'}];
+ $('tiles').innerHTML=tiles.map(t=>`<div class="tile" data-d="${t.d}"><div class="k">${t.k}</div><div class="v">${t.v}</div><div class="s">${t.s}</div>${t.sp}</div>`).join('');
+ $('tiles').querySelectorAll('.tile').forEach(el=>el.onclick=()=>detail(el.dataset.d,D));
+ // timeline
+ const ah=D.ahead||[];
+ let h='<tr><th class="l"></th>'+days.map(d=>`<th>${d.day.slice(8)}</th>`).join('')+ah.map(a=>`<th class="future">${a.day.slice(8)}</th>`).join('')+'</tr>';
+ const row=(name,key,mark)=>`<tr><td class="l">${name}</td>`+days.map((d,i)=>`<td><span class="cell c-${d[key].state}" data-t="${d.day}: ${esc(d[key].text)}" data-i="${i}" data-k="${key}">${mark?mark(d):''}</span></td>`).join('')
+   +ah.map(a=>`<td class="future"><span class="cell c-plan" data-t="${a.day}: ${key=='dive'?esc(a.dive||'not planned'):'planned'}"></span></td>`).join('')+'</tr>';
+ $('timeline').innerHTML=h+row('Newsletter sent','send')+row('Daily checks','checks')+row('Podcast','podcast')+row('Deep dive','dive',d=>d.dive.state=='err'?'✗':d.dive.kind=='news'?'N':d.dive.kind?'E':'');
+ $('timeline').querySelectorAll('.cell[data-i]').forEach(el=>el.onclick=()=>{const d=days[el.dataset.i],x=d[el.dataset.k];
+  show(`<h3>${d.day} · ${el.dataset.k}</h3><p>${esc(x.text)}</p>`+(x.failed?.length?'<p><b>Checks that failed:</b></p><ul>'+x.failed.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'')+`<p><a href="/briefings/${d.day}">the edition ›</a></p>`)});
+ $('misses').innerHTML=(D.launch.misses||[]).length?'<b>Got in the way of the daily launch:</b> '+D.launch.misses.map(esc).join(' · '):'';
+ // small multiples
+ const keys=Object.keys(w.scores||{});
+ $('sm').innerHTML=keys.map(k=>`<div><div class="n"><span>${k}</span><b>${w.scores[k]}</b></div>${spark(W.map(x=>x.scores[k]??null),7,120,46,2,10,W.map(x=>x.date))}</div>`).join('');
+ // dives
+ $('dives').innerHTML='<tr><th class="l">day</th><th class="l">topic</th><th>kind</th><th>backed by a source</th><th>held for you</th></tr>'+
+  (dv.rows||[]).map(r=>`<tr><td class="l">${r.day.slice(5)}</td><td class="l">${esc(r.title)}</td><td><span class="rtag">${esc(r.kind)}</span></td><td class="${r.status=='failed'?'err':''}">${r.status=='failed'?'failed':r.checked?`${r.supported} of ${r.checked} (${r.share}%)`:'–'}</td><td>${r.held||''}</td></tr>`).join('')
+  +ah.map(a=>`<tr class="future"><td class="l">${a.day.slice(5)}</td><td class="l">${esc(a.dive)}</td><td></td><td>${a.drafted?'drafted':'queued'}</td><td></td></tr>`).join('');
+ $('divenote').textContent=`Targets: 4 of 7 explainers (${dv.explainers} this week), 60% backed by a source, no missed days (${dv.missed} missed in 7).`;
+ // goals
+ $('goals').innerHTML=(D.goals||[]).map(g=>{const p=Math.round(100*(g.progress||0));return `<div class="goal"><div>${esc(g.text)}<small>now ${g.now??'–'} · target ${g.target}${g.of?' of '+g.of:''} · set ${esc(g.set)}</small></div><div class="bar"><i style="width:${p}%"></i></div><b>${p}%</b></div>`}).join('');
+ const S=D.state||{};
+ $('state').innerHTML=`<div class="why">STATE.md updated ${esc(S.updated)}</div><pre>${esc(S.dev||'')}</pre>`+(S.decisions?`<p><b>Open decisions</b></p><pre>${esc(S.decisions)}</pre>`:'');
+ $('planned').innerHTML=((D.roadmap||{}).planned||[]).slice(0,6).map(r=>`<div class="rrow"><span class="rtag">${esc(r.area)}</span><span class="rtag">${esc(r.when)}</span><br>${esc(r.text)}</div>`).join('')||'<span class="muted">nothing planned</span>';
+ $('shipped').innerHTML=(D.releases||[]).map(r=>`<div class="rrow"><b>v${esc(r.version)}</b> <span class="muted">${r.day}</span><div class="why">${r.what.map(esc).join(' · ')}</div></div>`).join('');
+ // compute bars
+ const mx=Math.max(1,...comp.map(c=>Math.max(c.claude,c.local)));let out='';const step=400/Math.max(1,comp.length);
+ comp.forEach((c,i)=>{const x=14+i*step;[[c.claude,'--accent','claude -p'],[c.local,'--skip','local']].forEach(([v,col,n],j)=>{const hh=96*v/mx;
+  out+=`<rect x="${x+j*(step*.36+2)}" y="${104-hh}" width="${step*.36}" height="${hh}" rx="4" fill="${css(col)}" data-t="${c.day}: ${v} ${n} calls"/>`});
+  out+=`<text x="${x+step*.36}" y="117" font-size="10" text-anchor="middle" fill="${css('--muted')}">${c.day.slice(5)}</text>`});
+ $('compute').innerHTML=out;
+ hovers(document);
+}
+function detail(k,D){const map={launch:'/runs',critic:'/quality',checks:'/quality',dives:'/deep-dives',readers:'/readers',compute:'/runs'};
+ if(k=='launch'){show('<h3>Daily launch, last 7 days</h3><ul>'+D.launch.days.map(d=>`<li>${d.day}: newsletter ${esc(d.send.text)} · podcast ${esc(d.podcast.text)} · deep dive ${esc(d.dive.text||'none')}</li>`).join('')+'</ul>'+(D.launch.misses.length?'<p><b>What got in the way:</b> '+D.launch.misses.map(esc).join(' · ')+'</p>':''));return}
+ if(k=='checks'){const t=last(D.launch.days);show(`<h3>Today's checks: ${esc(t.checks.text)}</h3><ul>${(t.checks.failed||[]).map(f=>`<li>${esc(f)}</li>`).join('')}</ul><p><a href="/quality">all checks ›</a></p>`);return}
+ location.href=map[k]||'/'}
+function drawLive(L){const b=[];
+ if(L.run)b.push(`<div class="rrow"><span class="rdot run"></span><b>Pipeline run</b> ${esc(L.run.run_id||'')} · ${esc(L.run.stage||L.run.current||'')}<div class="why">${esc(JSON.stringify(L.run.stages||{}).slice(0,300))}</div></div>`);
+ if(L.job)b.push(`<div class="rrow"><span class="rdot run"></span><b>Queue job</b> ${esc(L.job.recipe)} ${esc(L.job.version||'')} · step ${L.job.step} of ${L.job.total}: ${esc(L.job.what)} (since ${esc((L.job.step_started||L.job.started||'').slice(11,16))})<details><summary class="why">log tail</summary><pre>${esc(L.tail)}</pre></details></div>`);
+ (L.agents||[]).filter(a=>a.status=='running').forEach(a=>b.push(`<div class="rrow"><span class="rdot run"></span><b>${esc(a.name)}</b> <span class="rtag">${esc(a.kind)}</span><span class="rtag">${esc(a.category)}</span> since ${esc(a.started.slice(11,16))}<div class="why">Goal: ${esc(a.goal)}${a.where?' · '+esc(a.where):''}</div></div>`));
+ (L.pending||[]).forEach(j=>b.push(`<div class="rrow"><span class="rdot idle"></span>Queued: ${esc(j.recipe)} <span class="why">${esc(j.deferred)}</span></div>`));
+ (L.waiting||[]).forEach(j=>b.push(`<div class="rrow"><span class="rdot idle"></span><b class="warn">Waiting for your approval:</b> ${esc(j.recipe)} (${esc(j.id)})</div>`));
+ if(L.window&&L.window.opened&&!L.window.closed)b.push(`<div class="rrow"><span class="rdot idle"></span>Release window open until ${esc(L.window.until)} (${esc(L.window.reason)})</div>`);
+ if(!b.length)b.push('<span class="muted">Nothing running. The next scheduled run is on the Schedule page.</span>');
+ const C=L.compute||{},P=L.processes||[],cnt=k=>P.filter(p=>p.kind==k).length;
+ b.push(`<div class="rrow"><b>Compute now</b> · ${(C.models||[]).map(m=>`model loaded: ${esc(m.name)} ${esc(m.size)} (${esc(m.where)})`).join(' · ')||'no local model loaded'} · memory free ${C.mem_free_pct??'?'}% · CPU load ${C.load??'?'} of ${C.cpus??'?'} cores · ${cnt('claude -p')} claude -p call(s) · ${cnt('pipeline')} pipeline process(es) · ${cnt('background')} background job(s)</div>`);
+ b.push(`<div class="rrow"><b>Processes</b><table>${P.map(p=>`<tr><td class="l"><span class="rtag">${esc(p.kind)}</span></td><td class="l mono">${esc(p.for)}</td><td class="l mono">${esc(p.what)}</td></tr>`).join('')||'<tr><td class="l muted">none</td></tr>'}</table></div>`);
+ const done=(L.agents||[]).filter(a=>a.status!='running').slice(-5).reverse();
+ b.push(`<details><summary class="why">${(L.worktrees||[]).length} work trees · ${done.length} recently finished agents</summary><pre>${esc(done.map(a=>(a.ended||'').slice(11,16)+'  '+a.name+': '+(a.result||a.goal)).join('\n'))}\n\n${esc((L.worktrees||[]).map(w=>(w.branch||'')+'  '+w.path).join('\n'))}</pre></details>`);
+ $('live').innerHTML=b.join('');}
+async function load(){try{draw(await (await fetch('/room/data.json')).json())}catch(e){$('stamp').textContent='· data failed: '+e}}
+async function loadLive(){try{drawLive(await (await fetch('/room/live.json')).json())}catch(e){}}
+load();loadLive();setInterval(load,60000);setInterval(loadLive,15000);
+</script>
+{% endblock %}

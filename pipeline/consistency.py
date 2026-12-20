@@ -18,6 +18,10 @@ that investor the company's "founder" in an unsourced Agenda line. These checks 
 - cross_day(md, earlier): flags only. A "not disclosed" claim in today's edition when an earlier edition (14 days)
   gave that figure for the same company. Logged and shown in ./np consistency; a day can be right about its own
   sources and still contradict the record, so this is for review, not a cut.
+- same_edition(md) (critic 2026-12-19, item 1): flags only. A line about an item (its summary bullet, the day in
+  brief, its evidence check, its open question) that denies what the item's What happened says: "no published score"
+  or a question asking for a score it gives, "not independently validated" against "independently checked" (or the
+  reverse), "not disclosed" against a given figure. Logged with cross_day; a quality-scorecard check.
 - audit(root, days): all of the above over published editions, dry run (./np consistency all).
 - align_deepdive(md, title, body, head) (v0.2.5, critic 2026-10-24): the briefing against the same day's deep dive.
   A Must read the deep dive covers shrinks to a pointer (no story told twice in one episode), a "not disclosed"
@@ -350,7 +354,8 @@ def audit(root, days: list | None = None, log=print) -> dict:
         earlier = {k: v for k, v in texts.items()
                    if 0 < (d0 - __import__("datetime").date.fromisoformat(k)).days <= 14}
         flags = cross_day(md, earlier)
-        rep["days"].append({"day": day, "header": notes, "roles": roles, "cross_day": flags})
+        rep["days"].append({"day": day, "header": notes, "roles": roles, "cross_day": flags,
+                            "same_edition": same_edition(md)})
     for f in sorted((root / "briefings" / "deepdives").glob("????-??-??.md")):
         if days and f.stem not in days:
             continue
@@ -466,3 +471,115 @@ def align_deepdive(md: str, title: str, body: str, head: str) -> tuple:
     # a Top of mind bullet left as a bare lead is removed
     out_lines = [ln for ln in out_lines if not re.fullmatch(r"\s*-\s*\*\*[^*]+\*\*\s*", ln)]
     return "\n".join(out_lines), notes, flags
+
+
+# Same-edition contradictions (weekly critic 2026-12-19, item 1, option A; flag only, like cross_day). An item's What
+# happened line states facts (a rank or score, an independent check, a figure); the lines about that item elsewhere in
+# the edition (its Today in 30 seconds / Top of mind bullet, the day in brief, its own Evidence check, its open
+# question) must not deny them. A line belongs to an item when it is inside the item's block or links its number
+# ("[3](...)"). Rule-based, no model.
+_ITEM_HEAD = re.compile(r"^(?:###\s+|-\s+\*\*)(\d+)\.\s")
+_REF = re.compile(r"\[(\d+)\]\([^)]*\)")
+_SCORE_FACT = re.compile(r"\b(?:ranks?|ranked|placed?|places)\s+(?:#|No\.\s?|number\s)\d+|"
+                         r"\bscor(?:es|ed|ing)\s+(?:an?\s+)?\d[\d.]*|\b\d[\d.]*%?\s+on\s+(?:the\s+)?[A-Z][\w.-]*(?:[\s-]+"
+                         r"[\w.-]+){0,3}?\s+(?:benchmark|index|eval|leaderboard)\b", re.I)
+_NO_SCORE = re.compile(r"\b(?:no|without(?:\s+a)?|lacks?(?:\s+a)?|lacking(?:\s+a)?|missing(?:\s+a)?)\s+(?:published\s+|public\s+|"
+                       r"disclosed\s+|reported\s+|stated\s+)?(?:benchmark\s+|index\s+)?(?:scores?|numbers?\s+on\s+the\s+"
+                       r"benchmark)\b|\bunverified without (?:a\s+)?score\b", re.I)
+_ASKS_SCORE = re.compile(r"\bwhat (?:does|did|do|will)\s+(.{2,60}?)\s+score\s+on\s+(?:the\s+)?(.{3,60}?)(?:,|\?| and\b)", re.I)
+_INDEP = re.compile(r"\b(?<!not )(?<!not been )(?<!not yet )(?<!never )(?<!no )independently\s+(?:checked|verified|validated|"
+                    r"confirmed|reproduced|replicated|audited|tested)\b|\b(?:checked|verified|validated|confirmed|"
+                    r"reproduced|replicated)\s+independently\b|\ban independent (?:check|audit|replication|review)\s+"
+                    r"(?:confirmed|found|showed|verified)\b", re.I)
+_NOT_INDEP = re.compile(r"\b(?:not|never|hasn't|haven't|wasn't|weren't|isn't|aren't)\s+(?:been\s+|yet\s+|been\s+yet\s+)?"
+                        r"independently\s+(?:checked|verified|validated|confirmed|reproduced|replicated|audited|tested)\b|"
+                        r"\b(?:no|without(?:\s+an?)?|lacks?(?:\s+an?)?)\s+independent\s+(?:check|verification|validation|"
+                        r"confirmation|replication|audit|review|test)s?\b", re.I)
+_CLAIM_LEADS = ("Evidence check", "Critical pass")
+
+
+def _edition_parts(md: str) -> tuple:
+    """-> ({n: {"head", "facts", "lines"}}, [(where, line, refs)]): numbered items (Must read ### blocks and numbered
+    Worth knowing bullets) and the lines elsewhere that point at items."""
+    from .textutil import QUESTION_LEAD, TOP_MERGED
+    items, others, cur, section = {}, [], None, ""
+    for ln in (md or "").split("\n"):
+        if ln.startswith("## "):
+            section, cur = ln[3:].strip(), None
+            continue
+        m = _ITEM_HEAD.match(ln)
+        if m and section not in ("Open questions", "Money", "Recommended reading", "In brief", "Top of mind", TOP_MERGED):
+            n = int(m.group(1))
+            cur = n if ln.startswith("###") else None
+            it = items.setdefault(n, {"head": _plain(ln), "facts": [], "lines": []})
+            if not ln.startswith("###"):                      # a Worth knowing bullet: its text is its facts,
+                body = _plain(_BOLD_LEAD.match(ln).group(2)) if _BOLD_LEAD.match(ln) else _plain(ln)
+                ev = re.split(r"\bEvidence check:", body, maxsplit=1)
+                it["facts"].append(ev[0])
+                if len(ev) > 1:                               # and its inline evidence check is a claim on them
+                    it["lines"].append(("evidence check", "Evidence check:" + ev[1]))
+            continue
+        if cur is not None and ln.startswith("- **"):
+            lead = ln[4:].split(":**", 1)[0]
+            if lead == "What happened":
+                items[cur]["facts"].append(_plain(ln.split(":**", 1)[1]))
+            elif lead in _CLAIM_LEADS:
+                items[cur]["lines"].append(("evidence check", _plain(ln)))
+            continue
+        refs = {int(x) for x in _REF.findall(ln)}
+        if section in ("Top of mind", TOP_MERGED) and ln.startswith("- **") and refs:
+            others.append(("summary", ln, refs))
+        elif section == "Open questions" and ln.startswith("- **") and refs:
+            others.append(("open question", ln, refs))
+        elif ln.startswith(("**The day in brief.**", QUESTION_LEAD)):
+            others.append(("day in brief", ln, refs))
+    for where, ln, refs in others:
+        if not refs and where == "day in brief":             # no links: tie it to items by distinctive names
+            refs = {n for n, it in items.items() if len(_distinct(ln) & _distinct(it["head"] + " " + " ".join(it["facts"]))) >= 2}
+        for n in refs:
+            if n in items:
+                items[n]["lines"].append((where, _plain(ln)))
+    return items
+
+
+def same_edition(md: str) -> list:
+    """-> [{item, kind, line_a, line_b, why}]: lines in one edition that deny what the same item's What happened says.
+    line_a is the stated fact, line_b the line that contradicts it. Flags only (never cut or blocked)."""
+    out, seen = [], set()
+    for n, it in sorted(_edition_parts(md).items()):
+        fact_sents = [s for f in it["facts"] for s in _sentences(f)]
+        for where, line in it["lines"]:
+            for sent in _sentences(line):
+                hits = []
+                sc = next((s for s in fact_sents if _SCORE_FACT.search(s)), "")
+                if sc and _NO_SCORE.search(sent):
+                    hits.append(("score", sc, f"says there is no published score, but What happened gives one "
+                                              f"({_SCORE_FACT.search(sc).group(0)})"))
+                q = _ASKS_SCORE.search(sent) if sent.rstrip().endswith("?") or where == "open question" else None
+                if sc and q:
+                    bench = _distinct(q.group(2))
+                    if bench and bench <= _distinct(sc):
+                        hits.append(("score", sc, f"asks for a {q.group(2).strip()} score that What happened gives "
+                                                  f"({_SCORE_FACT.search(sc).group(0)})"))
+                ind = next((s for s in fact_sents if _INDEP.search(s)), "")
+                if ind and _NOT_INDEP.search(sent):
+                    hits.append(("verification", ind, f"says '{_NOT_INDEP.search(sent).group(0)}', but What happened "
+                                                      f"says '{_INDEP.search(ind).group(0)}'"))
+                notind = next((s for s in fact_sents if _NOT_INDEP.search(s)), "")
+                if notind and _INDEP.search(sent) and not _NOT_INDEP.search(sent):
+                    hits.append(("verification", notind, f"says '{_INDEP.search(sent).group(0)}', but What happened "
+                                                         f"says '{_NOT_INDEP.search(notind).group(0)}'"))
+                for m in _NOT_DISCLOSED.finditer(sent):
+                    for term in re.split(r"\s*(?:,|\band\b|\bor\b)\s*", m.group(1)):
+                        term = term.strip()
+                        if len(term) >= 3 and term.lower() not in ("score", "scores"):
+                            hit = _disclosed(term, set(), " ".join(fact_sents))
+                            if hit:
+                                hits.append(("disclosure", hit, f"says {term} wasn't disclosed, but What happened gives it"))
+                for kind, a, why in hits:
+                    key = (n, kind, a, sent)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append({"item": n, "kind": kind, "where": where, "line_a": a[:240],
+                                    "line_b": re.sub(r"^-\s+", "", sent)[:240], "why": why})
+    return out

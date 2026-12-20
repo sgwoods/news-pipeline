@@ -912,7 +912,11 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                 if f_.exists():
                     earlier[f_.stem] = f_.read_text("utf-8")
             xd = consistency.cross_day(md, earlier)
-            st["consistency"] = {"dropped": hn[:20], "cross_day": xd[:10]}
+            se = consistency.same_edition(md)          # critic 12-19: lines that deny their own item; flag only
+            st["consistency"] = {"dropped": hn[:20], "cross_day": xd[:10], "same_edition": se[:10]}
+            for x_ in se:
+                run.log.info("consistency: review: inside the edition (%s, item %s): %s: %s", x_["kind"], x_["item"],
+                             x_["why"][:120], x_["line_b"][:120])
             for n_ in hn:
                 run.log.warning("consistency: %s", n_)
             for x_ in xd:
@@ -1483,6 +1487,25 @@ def _drive_tick(cfg: dict) -> None:
         print(f"drive sync skipped: {e}"[:160])
 
 
+def cmd_agents(argv: list) -> int:
+    """./np agents list | start NAME "goal" [category] [kind] | stop NAME ["result"]: who is working on what and why,
+    for the situation room (Steven, 12-20: "if a run is ongoing with parallel agents or swarm or whatever")."""
+    from pipeline import room
+    sub = argv[0] if argv else "list"
+    if sub == "start" and len(argv) >= 3:
+        a = room.start(ROOT, argv[1], argv[2], kind=argv[4] if len(argv) > 4 else "agent",
+                       category=argv[3] if len(argv) > 3 else "", where=os.getcwd())
+        print(f"agent {a['name']}: {a['goal']}")
+        return 0
+    if sub == "stop" and len(argv) >= 2:
+        print("stopped" if room.stop(ROOT, argv[1], argv[2] if len(argv) > 2 else "") else f"no running agent {argv[1]}")
+        return 0
+    for a in room.load_agents(ROOT):
+        print(f"{a.get('status'):8} {a.get('started', '')[5:16]}  {a.get('name')}: {a.get('goal')}"
+              + (f" -> {a['result']}" if a.get("result") else ""))
+    return 0
+
+
 def cmd_runner(cfg: dict, argv: list) -> int:
     """./np runner status | tick | approve ID | reject ID | install | remove: the run queue (pipeline/runner.py).
     Claude queues jobs (data/queue/pending/); this Mac runs them; mac-tier jobs wait for Approve in a dialog."""
@@ -1617,7 +1640,7 @@ def cmd_runner(cfg: dict, argv: list) -> int:
 
 def cmd_consistency(cfg: dict, argv: list) -> int:
     """./np consistency [DAY|all]: dry run of the first-lines checks (day in brief, Top of mind, Agenda roles,
-    deep-dive summaries) and the cross-day check over published editions. Nothing is edited."""
+    deep-dive summaries), the cross-day check and the same-edition check over published editions. Nothing is edited."""
     from pipeline import consistency
     days = None if not argv or argv[0] == "all" else [a for a in argv if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a)]
     r = consistency.audit(ROOT, days)
@@ -1631,6 +1654,10 @@ def cmd_consistency(cfg: dict, argv: list) -> int:
             n += 1
         for x in d["cross_day"]:
             print(f"{d['day']}  REVIEW  says {x['term']} wasn't disclosed; {x['earlier_day']} gave it: {x['earlier'][:120]}")
+            n += 1
+        for x in d.get("same_edition", []):
+            print(f"{d['day']}  REVIEW  inside the edition, item {x['item']} ({x['where']}): {x['why'][:100]}: "
+                  f"{x['line_b'][:120]}")
             n += 1
     for d in r["deepdives"]:
         for h in d["header"]:
@@ -3467,6 +3494,30 @@ def _takes_step(cfg: dict, today: str) -> dict:
         takes.mark_released(ROOT, today)
 
 
+def _restore_released(cfg: dict, today: str) -> dict:
+    """The daily launch comes first (Steven, 12-20): protected files changed outside a release no longer hold the
+    edition. They are set aside and the last release's versions put back (release.restore_released); Steven gets a
+    notification and the action-needed email. Off with release.restore_for_launch: false."""
+    if (cfg.get("release") or {}).get("restore_for_launch") is False:
+        return {}
+    try:
+        from pipeline import release
+        r = release.restore_released(ROOT, log=print)
+    except Exception as e:  # noqa: BLE001 - never stops the run; the gate still decides what goes out
+        print(f"restore for launch skipped: {e}"[:200])
+        return {}
+    if r.get("restored") or r.get("removed"):
+        files = r["restored"] + r["removed"]
+        _notify("News pipeline: protected files put back",
+                f"{len(files)} file(s) changed outside a release were set aside so today's edition runs on {r['tag']}.")
+        _alert(cfg, "gate", day=today, detail=f"Protected files changed outside a release were set aside in {r['saved']} "
+               f"and put back as in {r['tag']}, so today's edition runs on released code: {', '.join(files)[:400]}. "
+               "Ship the change through dev, or copy it back and approve it.", files=files)
+    elif r.get("error"):
+        print(f"restore for launch: {r['error']}")
+    return r
+
+
 def _retry_outbound(cfg: dict, today: str) -> int:
     """A later scheduled run: if today's edition was built but never emailed (the release gate blocked it, say),
     send what was held back once the gate passes. Nothing is sent twice: email and labels skip what is done."""
@@ -3478,6 +3529,7 @@ def _retry_outbound(cfg: dict, today: str) -> int:
     if takes.waiting(ROOT, today):                # the morning run is holding the edition for Steven's takes
         print(f"Held for your takes until {takes.tcfg(cfg)['cutoff']}: the morning run is waiting; nothing to do.")
         return 0
+    _restore_released(cfg, today)
     try:
         release.require(ROOT, cfg, "held-back publish and email")
     except Exception as e:  # noqa: BLE001
@@ -3784,6 +3836,33 @@ def cmd_advance(cfg: dict) -> int:
     _note_after_draft(cfg, r)
     if cfg.get("archive", {}).get("git_commit", True) and r.get("status") == "drafted":
         print("git:", Archive(ROOT, cfg["paths"]).git_commit(f"deep dive draft {r['day']}", paths=(deepdive.DIR, deepdive.LOG, "data/deepdive_queue.json")))
+    _weekly_review(cfg)                          # Sundays, after the draft (Steven, 12-20)
+    return 0
+
+
+def _weekly_review(cfg: dict, force: bool = False) -> dict:
+    from pipeline import weeklyreview
+    today = dt.date.today().isoformat()
+    if not force and not weeklyreview.due(ROOT, cfg, today):
+        return {}
+    try:
+        r = weeklyreview.run(ROOT, cfg, today, log=print)
+    except Exception as e:  # noqa: BLE001 - never breaks the advance run
+        print(f"weekly review skipped: {e}"[:200])
+        return {}
+    if r.get("file") and cfg.get("archive", {}).get("git_commit", True):
+        print("git:", Archive(ROOT, cfg["paths"]).git_commit(f"weekly project review {today}", paths=(weeklyreview.DIR,)))
+    return r
+
+
+def cmd_scout(cfg: dict, argv: list) -> int:
+    """./np scout [run|preview]: the weekly project review (pipeline/weeklyreview.py)."""
+    from pipeline import weeklyreview
+    if (argv or ["preview"])[0] == "run":
+        r = _weekly_review(cfg, force=True)
+        print(r or "not written")
+        return 0 if r.get("file") else 1
+    print(weeklyreview.readings(ROOT, dt.date.today().isoformat())[:4000])
     return 0
 
 
@@ -3894,6 +3973,7 @@ def cmd_daily(cfg: dict, rebuild: str = "") -> int:
             deepdive.apply_remote(ROOT, cfg)
     except Exception as e:  # noqa: BLE001
         print(f"deep-dive queue page skipped: {e}")
+    _restore_released(cfg, today)                # protected files changed outside a release: run on released code
     code = cmd_run(cfg, net=net)
     if not net["ok"] and not rebuild:
         _network_alert(cfg, today, net, notify=False)   # the email again, once the network may be back (sent once a day)
@@ -4243,6 +4323,8 @@ def main() -> int:
                     help="overnight analysis: fetch and judge new items, no edition (schedule.overnight)")
     ap.add_argument("--rehearse-queue", action="store_true", help="queue tonight's rehearsal of the dev code")
     ap.add_argument("--runner", nargs="*", metavar="ARG", help="status | tick | approve ID | reject ID | install | remove")
+    ap.add_argument("--agents", nargs="*", metavar="ARG", help='list | start NAME "goal" [category] | stop NAME ["result"]')
+    ap.add_argument("--scout", nargs="*", metavar="ARG", help="run | preview: the weekly project review")
     ap.add_argument("--listen", nargs="*", metavar="ARG", help="[DAY]: transcribe the published episode and check it")
     ap.add_argument("--drive", nargs="*", metavar="ARG", help="save [DAY] [draft]: the edition and deep dive as Google Docs")
     ap.add_argument("--audit", nargs="*", metavar="ARG", help="[DAY]: the accuracy audit (claims against their sources)")
@@ -4390,6 +4472,10 @@ def main() -> int:
         return cmd_positions(cfg, args.positions)
     if args.listen is not None:
         return cmd_listen(cfg, args.listen)
+    if args.agents is not None:
+        return cmd_agents(args.agents)
+    if args.scout is not None:
+        return cmd_scout(cfg, args.scout)
     if args.runner is not None:
         return cmd_runner(cfg, args.runner)
     if args.overnight is not None:

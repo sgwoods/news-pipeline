@@ -242,12 +242,21 @@ class ClaudeCode(Backend):
                   "TodoWrite,Skill,SlashCommand,BashOutput,KillShell,KillBash,ExitPlanMode,mcp__*")
 
     def __init__(self, c: dict):
-        self.cmd = c.get("command", "claude")
+        self.cmd = self.resolve(c.get("command", "claude"))
         self.model = c.get("model", "")
         self.timeout = c.get("timeout_seconds", 600)
         # Only the source-suggestion stage turns this on: it may search the web for feed URLs.
         # Still no shell/file tools, and every URL it returns is verified by our own code.
         self.web = False
+
+    @staticmethod
+    def resolve(cmd: str) -> str:
+        """A pinned install (e.g. ~/.local/share/claude-code-pipeline/node_modules/.bin/claude, 12-20: 2.1.353 before
+        Homebrew carries it) when it exists, else `claude` on PATH: a missing pin never stops a run (priority 1)."""
+        path = os.path.expanduser(str(cmd or "claude"))
+        if os.sep in path and not (os.path.isfile(path) and os.access(path, os.X_OK)):
+            return "claude"
+        return path
 
     def check(self):
         if not shutil.which(self.cmd):

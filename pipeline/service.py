@@ -187,8 +187,17 @@ def restart_ollama() -> str:
     return (r.stdout or r.stderr).strip() or "restarted"
 
 
-def claude_status() -> dict:
-    exe = shutil.which("claude")
+def claude_status(cfg: dict | None = None) -> dict:
+    """The CLI the pipeline actually runs: the pinned install from llm.claude_code.command, else `claude` on PATH."""
+    from .llm import ClaudeCode
+    if cfg is None:
+        try:
+            import yaml
+            cfg = yaml.safe_load((Path(__file__).resolve().parent.parent / "config.yaml").read_text("utf-8")) or {}
+        except Exception:  # noqa: BLE001 - no config: the CLI on PATH
+            cfg = {}
+    cmd = ClaudeCode.resolve(((cfg.get("llm") or {}).get("claude_code") or {}).get("command", "claude"))
+    exe = shutil.which(cmd)
     if not exe:
         return {"installed": False}
     r = _sh([exe, "--version"])

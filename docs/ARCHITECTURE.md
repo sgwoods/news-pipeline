@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.74-beta (2026-12-20)
+- **Release:** v0.2.76-beta (2026-12-20)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 119 in `pipeline/`
+- **Modules:** 122 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -80,6 +80,9 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   via the API. Each stage picks its backend in config. Before the Claude stages the run probes `claude -p` and, if
   it doesn't answer, waits (`llm.claude_code.wait_minutes` 60, probing every `retry_every_minutes` 10); if it is
   still down the edition is written without Claude and Steven gets a notification and an action-needed email.
+  The CLI is pinned (12-20): `llm.claude_code.command` names the rehearsed install (2.1.353 in
+  ~/.local/share/claude-code-pipeline, docs/SETUP.md 2b); if it is missing, `claude` on PATH. `service.claude_status`
+  and the dashboard report the version the pipeline actually runs.
 - **Compute** (`compute.py`): every model call appends a line to `data/compute/llm-calls.jsonl` (stage, backend,
   model, seconds, characters, tokens when reported). `./np compute` rolls it up per day and ISO week; days before
   the log are estimated from `data/runs.jsonl` and the run logs, with pauses over ten minutes counted as idle.
@@ -186,12 +189,23 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   not flagged. Deterministic, about a second. Logged under "Ledger" in the run log and in
   `data/audit/DAY-ledger.json`; scorecard "Cross-day contradictions / restatements". Details:
   [Fact checking](FACT-CHECKING.md) 4i.
+- **Same-edition contradictions** (`consistency.py`, `same_edition`; critic 12-19, item 1): right after the cross-day
+  check, each numbered item's What happened facts (a rank or score, an independent check, a figure) are compared with
+  the lines about that item in the same edition (its summary bullet, the day in brief, its Evidence check, its open
+  question). A line that denies them ("without a published score", "not independently validated", "not disclosed")
+  is flagged for Steven, never cut: run log, `./np consistency`, the pre-send audit and the scorecard's
+  "Contradictions inside the edition". Rule-based, no model. Details: [Fact checking](FACT-CHECKING.md) 4j.
 - **Opening check** (`opportunity.py`; quality push 12-15, item 3): after the headline check, when fewer than half the
   Must reads name an opening in their Our read or For early-stage line (`quality.OPPORTUNITY`), the local model
   writes a new For early-stage line for the first story without one, then the next (up to 2 lines kept, 3 calls, 300 seconds in all). The code keeps a
   line only if it names an opening, adds no figure or name the story lacks and keeps its hedges; otherwise the text
   stays. Logged to `data/audit/DAY-opportunity.json`; until `analysis.opportunity_apply` is set (off by default)
   the lines are only proposed there, not put in the edition. Never blocks the send. Details: [Voice](VOICE.md) 5.
+- **The weekly project review** (`weeklyreview.py`; 12-20): Sundays after the 15:30 draft (`project_review`), one
+  `claude -p` call with web search reads the latest critic, the goals, recent releases, STATE.md and last week's
+  review, and proposes experiments, model changes, upgrades and approaches, each with the priority it serves and a
+  pass/fail experiment. Written to data/reviews/DAY.md and emailed to Steven; nothing is installed or changed until
+  he decides. `./np scout run | preview`. The first one: docs/research/review-2026-12-20.md.
 - **The daily mini-critic** (`minicritic.py`; 12-15): the weekly critic's ten characteristics and weights, scored for
   one edition in about a minute on the local model (qwen3:30b, reasoning on, 10-minute budget, no `claude -p`), blended
   per characteristic with what code can measure (send time, format spec, `craft.py` metrics, the pre-send audit). Morning:
@@ -204,6 +218,18 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   it in the classic shape through one function.
 - **Tuning** (`tuning.py`, `profiles/`): named presets for lengths, sections and tone, edited from the dashboard.
 - **Status board** (`health.py`): what is live and what is broken, one tile per link in the chain, from the records the Mac keeps; top of Home, `./np health`, one line after the morning run. The day is read in `schedule.timezone`; record ages use the Mac's clock, which stamps them. A Claude CLI tile turns red when the last run's Claude stages failed (`claude -p`; the edition then ships without Claude's selection, editorial or deep dive) and shows the CLI's own error, usually a login or usage limit. The Podcast tile shows the episode's minutes and turns red for a held episode or one under 2 minutes on a day with stories (with a Remaster button); a Deep dive tile shows whether the day's deep dive was published.
+- **Passages by meaning** (`semantic.py`; 12-20): for the deep dive's fact check, a local embedding model ranks source
+  passages by closeness in meaning to each sentence, ahead of the words-based excerpts (`audit._excerpt`). Off until
+  `factcheck.semantic.enabled`; falls back to words only if Ollama or the model is missing.
+- **The situation room** (`room.py`, `dashboard/room.py`; 12-20): one screen at `/room` for how the product is doing
+  and what work is under way. Top strip: the daily launch (priority 1: edition, podcast and deep dive out on time),
+  the weekly critic, today's checks, the deep dive's share of sentences backed by a source, readers and compute.
+  Below: running now (the pipeline run, the queue job with its log tail, agents and their goals from
+  `./np agents start|stop`, compute now: the local model loaded, memory free, CPU load and claude -p calls in
+  flight, a process table, work trees; refreshed every 15 seconds), a 7-days-back / 3-ahead launch grid
+  with what got in the way, the critic's characteristics as small multiples, deep dive health, the goals from
+  docs/public/quality-timeline.yaml with progress, built-not-shipped and open decisions from docs/STATE.md (dev),
+  the roadmap, releases with their why (CHANGELOG), and model calls per day. Read-only; never calls a model.
 - **Dashboard** (`dashboard/`): a local Flask app on 127.0.0.1 for sources, watchlist, tuning, takes, feedback, selection (why each story was picked, what was left out, what the filter kept without the model, rescued or dropped, with a one-click rescue that analyses a dropped item now: `./np rescue DAY ID`),
   runs, quality and control. It's never exposed to the internet.
   Its home screen (`home.py`, v0.2.48) leads with what needs Steven, today's edition (run, site, email, Slack, takes,
@@ -393,6 +419,11 @@ run and its send (from 04:30 until it is sent, at most until 11:00). Evenings an
 with production, and a compare that needs review stops the ship unless the owner accepts it. The soak also rewrites the day's deep
 dive with the dev code (v0.2.44). A nightly rehearsal at 00:30 (`rehearse`) does the same rebuild and compare; a
 ship of exactly that code the next day skips its soak (v0.2.53).
+
+**Restore for launch** (v0.2.75; Steven, 12-20: the daily launch comes first): when protected files changed
+outside a release, the morning run sets them aside in data/state/held-changes/, puts back the last release's
+versions (`release.restore_released`) and runs on released code, with an alert to Steven, instead of holding the
+edition at the gate (docs/security/RELEASE.md).
 
 **The release window** (v0.2.72, for weekends and focus days): `./np release-window open "why"` queues a
 `release-window` job that only the owner can approve (the Mac dialog or the phone page; never a chat yes, Claude or
@@ -608,6 +639,7 @@ _Generated from each module's own description at build time._
 | `releaser.py` | Promote a release from dev to production, or roll production back (docs/plans/release-process.md). |
 | `report.py` | Compact, paste-friendly status report → logs/last-report.md. |
 | `review.py` | Weekly quality review, run on the Mac from local files only (no web, no tools, no mailbox). |
+| `room.py` | The situation room (Steven, 12-20) |
 | `runlog.py` | Records every run |
 | `runner.py` | Run queue |
 | `schedule.py` | When the scheduled jobs actually run |
@@ -615,6 +647,7 @@ _Generated from each module's own description at build time._
 | `scriptcraft.py` | Spoken-script craft, by code (quality push 2026-12-15, items 7 and 8; critic 2026-12-12 #7, #8). |
 | `scrub.py` | Scrubbing shared by the public code export and the public docs |
 | `selection.py` | Claude chooses the day's stories (selection review, 2026-11-13). |
+| `semantic.py` | Passages found by meaning for the fact check (weekly review 12-20, candidate 2; Steven |
 | `service.py` | Background services on macOS (launchd user agents) + health of what the pipeline depends on. |
 | `settings.py` | Change single values in config.yaml without disturbing comments or layout. |
 | `shipped.py` | Shipped editions don't break (v0.1.7). |
@@ -640,6 +673,7 @@ _Generated from each module's own description at build time._
 | `watchgate.py` | The watchlist news gate (Steven, 12-14) |
 | `watchlist.py` | Company watchlist |
 | `weekly.py` | The weekly numbers for the Saturday email (Steven, 12-14 |
+| `weeklyreview.py` | The weekly project review (Steven, 12-20 |
 | `written.py` | The written edition's last deterministic pass (quality push 12-15, items 11 and 12) |
 | `xdigest.py` | Weekly X digest by Claude web search, for the accounts in x.yaml no mirror can reach. |
 | `xsource.py` | X / Twitter accounts via Nitter-style mirrors (public RSS), never via X's paid API. |

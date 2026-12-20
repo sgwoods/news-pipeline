@@ -140,6 +140,11 @@ What's left for Steven appears in tomorrow's **draft Doc** ("Fact check: please 
 answers in Notes for the editor, and the morning revision is checked again) and in the takes email (4f). The deep-dive
 page ends with the same Notes footnote. `deepdive.fact_check: false` turns it off.
 
+Passages by meaning (12-20, `semantic.py`, off until `factcheck.semantic.enabled`): a small local embedding model
+(Ollama `qwen3-embedding:0.6b`) ranks every source passage by its closeness in meaning to the sentence, and the
+closest go to the judge first, ahead of the passages found by words and figures. It finds support a source states in
+other words. Local and free; if Ollama or the model is missing, the check falls back to words only and says so.
+
 ## 4f. Choices in the takes email (since v0.2.55)
 Steven, 2026-11-04: everything the checks found reaches him before the edition is sent. The pre-send check (4d),
 the deep-dive check (4e) and the accuracy audit, which now runs before the takes email when there is a takes step,
@@ -241,6 +246,19 @@ Everything is deterministic (no model call). Saved in `data/audit/DAY-ledger.jso
 `contradict_days` (30) and `label_restated` (true) are optional. A read-only replay over any archive:
 `python -m pipeline.ledger replay --root <checkout> --store <scratch dir> --days 30`.
 
+## 4j. Contradictions inside one edition (since 12-20, on dev)
+The critic of 12-19 found single editions denying themselves: 12-19 said GPT-Live-1.2 "ranks #5 (88.3)" in What
+happened, while its summary said "Its claimed benchmark lead comes without a published score" and its open question
+asked what it scores on the Speech-to-Speech Index; 12-14 said Rubinstein "independently checked" the ERH proof
+while the Evidence check said "Self-reported Lean check not independently validated". `consistency.same_edition`
+reads each numbered item's What happened line (or a Worth knowing bullet's text) as its facts, and the lines about
+that item (inside its block, or linking its number: summary bullets, the day in brief, the Evidence check, the open
+question) as claims. It flags "no published score" or a question asking for a score the item gives, "not
+independently validated" against "independently checked" (and the reverse), and "not disclosed" against a figure
+the item gives. Deterministic, flag only (never a cut or a block), like `cross_day`: logged as "consistency: review:
+inside the edition", in `./np consistency`, in the pre-send audit's contradictions and the scorecard's
+"Contradictions inside the edition" (target 0). Over the 11-01 to 12-20 archive it flags 12-14 (one) and 12-19 (three).
+
 ## 5. Privacy gate: the one check that blocks
 `links.py`, `mailer.privacy_gate`, `publish.scan_site`, `stages.scrub_private`: private names, the owner's
 addresses, board-seat notes and tracker links never leave. Credentials in links (a paid feed's per-reader token, a
@@ -265,7 +283,7 @@ the gate, the send is blocked.
 ./np factcheck              dry run on the latest edition: FOUND / CUT / FLAG, nothing edited
 ./np factcheck 2026-10-13   same for a day
 ./np factcheck probe "Harvey raised $300M at a $5B valuation." '$5B'    one live search
-./np consistency all        first lines vs the body, Agenda roles, cross-day flags over published editions (dry run)
+./np consistency all        first lines vs the body, Agenda roles, cross-day and same-edition flags (dry run)
 ./np audit deepdive DAY     the deep-dive check (4e) on a recorded dive, as a dry run
 ./np correct DAY "note"     record a hand edit to a shipped edition (shown on its pages)
 ./np review weekly          the weekly quality review

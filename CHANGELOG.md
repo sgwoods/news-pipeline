@@ -7,6 +7,42 @@ together as a release (docs/plans/release-process.md).
 
 ## Unreleased
 
+## v0.2.76-beta · 2026-12-20
+- **Claude Code pinned to 2.1.353** (weekly review 12-20, candidate 1; Steven: "on 1 yes"): 2.1.352-2.1.353 fix
+  `claude -p` returning part of an answer or nothing. Rehearsed 12-20: the compare was "same shape as production",
+  31 calls, 0 failures. Installed in ~/.local/share/claude-code-pipeline (docs/SETUP.md 2b); if that install is
+  missing, `claude` on PATH. `claude_api.model` updated from the retired claude-sonnet-4-5 (the API stays unused).
+- **Situation room: compute now** (Steven, 12-20: "where in the situation room does it show active compute
+  activities, agents, processes"): Running now shows the local model loaded, memory free, CPU load and claude -p
+  calls in flight, and a table of the pipeline's processes.
+- **The deep dive's fact check finds what the writer used** (weekly review 12-20; Steven: "2, yes when you can"):
+  passages are ranked by meaning too (a small local embedding model, `qwen3-embedding:0.6b`), and up to 20 sources
+  are kept and read instead of 12; the writer is told a fact from a page it doesn't list will be held back. The 12-21
+  test draft (same topic as the morning's 6 of 17): 14 of 19 sentences backed by a source, 2 held for Steven; the
+  12-22 test draft: 16 of 22, 4 held.
+- **Contradictions inside one edition** (weekly critic 12-19, item 1, option A, flag only). `consistency.same_edition`
+  compares each item's What happened with the edition's other lines about it: 12-19's "ranks #5 (88.3)" against "Its
+  claimed benchmark lead comes without a published score", 12-14's "independently checked" against "Self-reported
+  Lean check not independently validated". Logged with the cross-day check, shown in `./np consistency`, the pre-send
+  audit and the scorecard ("Contradictions inside the edition"). Over 11-01 to 12-20: 4 flags, on 12-14 and 12-19.
+
+## v0.2.75-beta · 2026-12-20
+- **The situation room** (Steven, 12-20: "a dashboard that is running locally that shows the status of key metrics
+  like a 'situation room' would"; "lets get it running and iterate"). `/room` on the dashboard: the daily launch
+  first (on time, 7 days back and 3 ahead, what got in the way), the weekly critic and its characteristics, the deep
+  dive's share of sentences backed by a source, readers and compute; running now (the run, the queue job and its log
+  tail, agents and their goals, processes, work trees; every 15 seconds), goals with progress, built-not-shipped work
+  and open decisions, the roadmap, and what shipped and why. `./np agents start|stop` records who works on what.
+- **The daily launch comes first** (Steven: "4. yes asap"): protected files changed outside a release no longer hold
+  the morning edition. They are set aside in data/state/held-changes/ and the last release's versions put back, with
+  an alert; the edition runs on released code.
+- **A weekly project review** (Steven: "evaluate the project ... at least weekly"): Sundays after the 15:30 draft, one
+  `claude -p` call with web search proposes experiments, model changes and approaches, each with a pass/fail test;
+  emailed to Steven. `./np scout`. The first: docs/research/review-2026-12-20.md.
+- **Goals:** out on time every day (first), deep dive 60% backed by a source, and 25 confirmed readers, with
+  promotion only once the 65 critic goal holds (Steven: "we need to be at a point of quality that justifies pushing
+  the newsletter").
+
 ## v0.2.74-beta · 2026-12-20
 - **The deep dive's fact check reads what the writer read** (Steven, 12-20: "3. yes" to a source-backed dive).
   Sentences were held for Steven as "not found" although their sources said them: only 8 of up to 12 sources were

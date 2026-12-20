@@ -94,6 +94,9 @@ very were what when where which while whom whose will with would your said says 
 can had has her him his how its may new now old one our out see two way who did get got let put too use""".split())
 
 
+SEMANTIC = None          # a semantic.Ranker while a deep dive's fact check runs with factcheck.semantic on (12-20)
+
+
 def _excerpt(texts: list, claim: str, limit: int = 4800) -> str:
     """The parts of the source texts that share the claim's quotes, figures, names and rarer words, best matches
     first (v0.2.33: ranked; 12-20: lowercase content words and quoted phrases count too, so "a placeholder called
@@ -116,6 +119,8 @@ def _excerpt(texts: list, claim: str, limit: int = 4800) -> str:
                 at = min([low.find(k) for k in keys | words if k in low] or [0]) if len(para) > 400 else 0
                 scored.append((-score, len(scored), para[max(0, at - 150):max(0, at - 150) + 400]))
     parts = [p for _h, _i, p in sorted(scored)]
+    if SEMANTIC is not None:                          # passages closest in meaning first, then the words-based ones
+        parts = [p[:400] for p in SEMANTIC.top(texts, claim)] + parts
     txt = " … ".join(dict.fromkeys(parts))
     return txt[:limit] if txt else " ".join(texts)[:limit]
 
@@ -137,6 +142,7 @@ def contradictions(root: Path, day: str) -> list:
     out = []
     for d in rep.get("days", []):
         out += [f"against the last two weeks: {x}" for x in d.get("cross_day", [])]
+        out += [f"inside the edition: {x}" for x in d.get("same_edition", [])]
         out += [f"against its own body: {x}" for x in d.get("header", [])]
     return [str(x)[:200] for x in out]
 

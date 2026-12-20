@@ -1130,7 +1130,7 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         log(f"Deep dive: why today opens on an old date ({rec['stale_opening']})")
 
     # 3 check
-    srcs = [dict(s) for s in out.get("sources") or [] if isinstance(s, dict) and str(s.get("url", "")).startswith("http")][:12]
+    srcs = [dict(s) for s in out.get("sources") or [] if isinstance(s, dict) and str(s.get("url", "")).startswith("http")][:MAX_SOURCES]
     live = check_links([s["url"] for s in srcs], cfg)
     srcs_live = [s for s in srcs if live.get(s["url"])]
     for s in srcs_live:
@@ -1139,7 +1139,7 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     rec["sources_dropped"] = [s["url"] for s in srcs if not live.get(s["url"])]
     rec["sources_paywalled"] = [s["url"] for s in srcs_live if s.get("paywalled")]
     n_open = sum(1 for s in srcs_live if not s.get("paywalled"))
-    for s in [s for s in srcs_live if not s.get("paywalled")][:12]:   # 12-20: every open source (was 8: the
+    for s in [s for s in srcs_live if not s.get("paywalled")][:MAX_SOURCES]:   # 12-20: every open source (was 8: the
         t = source_text(s["url"], cfg, SOURCE_CHARS, page_text)         # quote checked as "not found" was in the 11th)
         if t:
             corpus.append(t)
@@ -1256,6 +1256,7 @@ def _render(root: Path, cfg: dict, day: str, title: str, parts: list) -> float:
     return minutes
 
 
+MAX_SOURCES = 20           # 12-20: a cap of 12 dropped sources the writer listed; held sentences cited them
 SOURCE_CHARS = 120000      # 12-20: a 40k cut lost the CNAS report's cost estimate the dive cited
 
 
@@ -1317,12 +1318,19 @@ def _fact_check(root: Path, cfg: dict, day: str, sections: list, corpus: list, s
                 ua = (cfg.get("fetch") or {}).get("user_agent", "news-pipeline/0.1")
                 finder = factsearch.Finder(netguard.client(follow_redirects=True, timeout=12,
                                                            headers={"User-Agent": ua}), [], None)
+        from . import semantic
+        if semantic.scfg(cfg)["enabled"]:
+            audit.SEMANTIC = semantic.Ranker(cfg)          # passages by meaning too (12-20); reset in finally
         new, res, pages = audit.check_sections(root, day, sections, corpus, llm_check, system, log=log, judge=judge,
                                                finder=finder, ok_sentence=lambda t: not (banned(t) or spelled_figures(t)),
                                                name=EDITION, hosts=host_names(cfg), cut_contradicted=True)
     except Exception as e:  # noqa: BLE001
         log(f"deep-dive fact check skipped: {type(e).__name__}: {e}"[:200])
         return sections, srcs, []
+    finally:
+        if audit.SEMANTIC is not None and audit.SEMANTIC.failed:
+            log(f"deep-dive fact check: passages by meaning off ({audit.SEMANTIC.failed}); words only")
+        audit.SEMANTIC = None
     have = {x["url"] for x in srcs}
     for pg in pages:
         if pg["url"] not in have:

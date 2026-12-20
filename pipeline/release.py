@@ -313,6 +313,71 @@ def changed_sensitive(root: Path = ROOT) -> list:
     return [x for x in r.stdout.split() if x]
 
 
+HELD = "data/state/held-changes"     # protected-file edits set aside so the morning edition runs on released code
+
+
+def last_release(root: Path = ROOT) -> str:
+    """The tag of the last release or rollback (data/state/releases.jsonl), e.g. "v0.2.74-beta", or ""."""
+    try:
+        rows = [json.loads(x) for x in _read(root / "data" / "state" / "releases.jsonl").splitlines() if x.strip()]
+    except json.JSONDecodeError:
+        rows = []
+    for r in reversed(rows):
+        v = r.get("version") if r.get("kind") in ("release", None) else (r.get("to") or r.get("version"))
+        if v:
+            return "v" + str(v).lstrip("v")
+    return ""
+
+
+def restore_released(root: Path = ROOT, log=print, now: dt.datetime | None = None) -> dict:
+    """The daily launch comes first (Steven, 12-20: "4. yes asap"): when security-sensitive files changed outside a
+    release (so the gate would hold today's edition), set the changed files aside in data/state/held-changes/<time>/,
+    put back the last release's versions, and let the run go on released code. -> {} when nothing was needed, else
+    {"tag", "restored": [...], "removed": [...], "saved": dir, "ok": approval now passes}. Never touches a file
+    the gate doesn't protect; never runs inside a release (NP_RELEASE=1) or a staging checkout."""
+    import fnmatch
+    import os
+    import shutil
+    import subprocess
+    from .env import staging
+    if os.environ.get("NP_TESTING") and Path(root).resolve() == ROOT.resolve():
+        return {}                      # 12-20: a test of the morning run put the dev checkout's own code back
+    if check_approval(root)[0] or os.environ.get("NP_RELEASE") == "1" or staging(root):
+        return {}
+    tag = last_release(root)
+    if not tag or subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], cwd=root,
+                                 capture_output=True).returncode:
+        return {"error": f"no release tag to restore from ({tag or 'none recorded'})"}
+    pats = [g.replace("**/", "") for g in SENSITIVE] + SENSITIVE
+    listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", tag], cwd=root, capture_output=True, text=True).stdout.split("\n")
+    in_tag = {f for f in listed if f and any(fnmatch.fnmatch(f, g) for g in pats)}
+    here = {str(p.relative_to(root)) for p in _files(SENSITIVE, root)}
+    restored, removed = [], []
+    for f in sorted(in_tag | here):
+        cur = (root / f).read_bytes() if (root / f).is_file() else None
+        old = subprocess.run(["git", "show", f"{tag}:{f}"], cwd=root, capture_output=True).stdout if f in in_tag else None
+        if cur == old:
+            continue
+        (restored if f in in_tag else removed).append(f)
+    if not restored and not removed:
+        return {"tag": tag, "restored": [], "removed": [], "ok": check_approval(root)[0],
+                "note": "the protected files already match the release; the approval record is what differs"}
+    saved = root / HELD / (now or dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
+    for f in restored + removed:
+        if (root / f).is_file():
+            (saved / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / f, saved / f)
+    for f in restored:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_bytes(subprocess.run(["git", "show", f"{tag}:{f}"], cwd=root, capture_output=True).stdout)
+    for f in removed:
+        (root / f).unlink()
+    ok = check_approval(root)[0]
+    log(f"Release gate: {len(restored) + len(removed)} protected file(s) changed outside a release; put back as in "
+        f"{tag} for today's edition (your versions are in {saved.relative_to(root)}): " + ", ".join(restored + removed)[:300])
+    return {"tag": tag, "restored": restored, "removed": removed, "saved": str(saved.relative_to(root)), "ok": ok}
+
+
 def check_approval(root: Path = ROOT) -> tuple:
     fp = fingerprint(SENSITIVE, root)
     ok = any(a.get("sensitive") == fp for a in approvals(root))

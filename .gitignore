@@ -33,3 +33,4 @@ data/inbox/
 
 # local transcription tools (scripts/voice/transcribe.py)
 .venv-voice/
+data/state/held-changes/      # protected-file edits set aside for the daily launch (release.restore_released)

@@ -64,6 +64,7 @@ TARGETS = [
     ("stock_phrases", "Stock phrases repeated from the last 7 scripts (scriptcraft.py)", "0", lambda v: v in (None, 0)),
     ("chart_of_day", "Chart of the day: sourced and linked", "ok", lambda v: v in (None, "ok")),
     ("ledger_flags", "Cross-day contradictions / restatements (ledger.py)", "0", lambda v: v in (None, 0)),
+    ("same_edition", "Contradictions inside the edition (consistency.same_edition)", "0", lambda v: v in (None, 0)),
     ("lead_diversity_7d", "Lead diversity (7 days): leads by the most frequent company (diversity.py)", "≤3 of 7",
      lambda v: v is None or v <= 3),
     ("lead_original_7d", "Leads citing a primary source or direct report (7 days)", "≥50%",
@@ -159,6 +160,15 @@ def _chart_of_day(md: str):
     return "ok" if not p else "; ".join(p)
 
 
+def _same_edition(md: str):
+    """Lines that deny what their own item's What happened says (critic 12-19); flag only, never cuts."""
+    try:
+        from .consistency import same_edition
+        return len(same_edition(md))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _number_issues(md: str):
     try:
         from .numbers import check
@@ -231,6 +241,7 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
         "directive": directive,
         "minutes": audio.get("minutes"), "script_problems": len(errs) if audio else None,
         "number_issues": _number_issues(md),
+        "same_edition": _same_edition(md),
         **_fidelity(root, day, last),
         **_written(md),
         "chart_of_day": _chart_of_day(md),
