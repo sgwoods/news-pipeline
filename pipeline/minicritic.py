@@ -530,24 +530,29 @@ def compare_line(prod: dict, dev: dict, floor: float | None = None) -> str:
             f"({d:+.1f}, {verdict(prod['overall'], dev['overall'], f)}; noise about ±{f:.1f})")
 
 
-GATE_DROP = 8.0      # Steven, 12-19: "dont gate it unless its dramatic": a drop this big (and past the noise) stops a ship
+GATE_PCT = 12.0      # Steven, 12-19: "dont gate it unless its dramatic"; 12-20: a % drop, not points ("1. yes")
 
 
 def gate(prod: dict, dev: dict, cfg: dict | None = None) -> str:
-    """The one way the mini-critic blocks a ship: dev scores GATE_DROP or more below production on the same day,
+    """The one way the mini-critic blocks a ship: dev scores GATE_PCT % or more below production on the same day,
     and the drop is past the noise. "" otherwise (not scored, within noise, smaller drops: reported only).
-    config minicritic.gate_drop sets the size; 0 turns the gate off."""
+    config minicritic.gate_pct sets the size (0 turns the gate off); minicritic.gate_drop, if set, is in points."""
     if prod.get("status") != "ok" or dev.get("status") != "ok":
         return ""
-    g = float(((cfg or {}).get("minicritic") or {}).get("gate_drop", GATE_DROP) or 0)
+    c = (cfg or {}).get("minicritic") or {}
+    if "gate_drop" in c:
+        g = float(c.get("gate_drop") or 0)
+    else:
+        g = float(c.get("gate_pct", GATE_PCT) or 0) * float(prod["overall"]) / 100
     if g <= 0:
         return ""
     f = max(DEFAULT_NOISE, 2 * (prod.get("noise") or 0), 2 * (dev.get("noise") or 0))
     d = round(prod["overall"] - dev["overall"], 1)
     if d < max(g, f):
         return ""
-    return (f"mini-critic dropped {d:.1f} points (production {prod['overall']:.1f}, dev {dev['overall']:.1f}); "
-            f"a drop of {g:.0f} or more stops a ship")
+    pct = 100 * d / prod["overall"] if prod["overall"] else 0
+    return (f"mini-critic dropped {d:.1f} points, {pct:.0f}% (production {prod['overall']:.1f}, dev "
+            f"{dev['overall']:.1f}); a drop of {g:.1f} or more stops a ship")
 
 
 # --- calibration against the weekly critic -----------------------------------------------------------------------

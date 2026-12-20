@@ -7,6 +7,22 @@ together as a release (docs/plans/release-process.md).
 
 ## Unreleased
 
+## v0.2.73-beta · 2026-12-20
+- **Three explainers always waiting in Up next** (Steven, 12-20: "yes and do this always"): the newest strong
+  explainer suggestions join the end of the queue whenever fewer than three are waiting; your order is kept.
+- **A wider topic search for the deep dive** (Steven: "there is more than enough topical advances and news daily to
+  do dozens of deep dives"): eight candidates a day instead of five, at least three of them explainers, drawn from
+  the whole week (Worth knowing too, not only Must reads) and seven new standing themes in Steven's words:
+  recursive self-improvement, AI in science, lab model differences and cost trends, sovereignty, release pacing
+  versus internal use, security and government response, and access to compute and funding outside the big labs.
+- **The mini-critic gate is a % drop** (Steven: "1. yes"): a ship stops when dev scores 12% or more below
+  production on the same day, past the noise (was 8 points).
+- **Two sign-up reminders, then stop** (Steven, 12-19: "yes but dont delete - we want track sign up not confirmed"):
+  a reminder two days after sign-up and a last one at a week; 14 days after sign-up, with nothing sent for a week, the
+  sign-up is marked expired and kept in the sheet, so unconfirmed sign-ups stay counted. Was one a week until expiry.
+- Tests: the mail script checks read through tests/gs.py (spacing, quotes and layout free; Steven, 12-19: "yes go
+  ahead"). Callback names, tokens, the key check before an action and escaping are still checked exactly.
+
 ## v0.2.72-beta · 2026-12-19
 - **A release window for weekends and focus days** (Steven, 12-19: "we probably need a process to push work and
   repairs through more frequently on weekends or on days I commit a lot of time"). `./np release-window open "why"`;

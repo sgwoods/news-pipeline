@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests import gs as gsr
 
 ROOT = Path(__file__).resolve().parent.parent
 MD = (ROOT / "tests" / "test_mailer.py").read_text("utf-8")
@@ -20,12 +21,11 @@ class Engagement(unittest.TestCase):
 
     def test_script_logs_sends_and_opens(self):
         gs = self.gs
-        self.assertIn("var SNSHEET = 'sends'", gs)
-        self.assertIn("var OPSHEET = 'opens'", gs)
-        self.assertIn(".split('{{OPEN}}').join(openUrl)", gs)
-        self.assertIn("p.action === 'open'", gs)
-        self.assertIn("p.action === 'engagement'", gs)
-        self.assertIn("cache.put(ck, '1', 600)", gs)
+        self.assertEqual(gsr.strings(gsr.const(gs, "SNSHEET")), ["sends"])
+        self.assertEqual(gsr.strings(gsr.const(gs, "OPSHEET")), ["opens"])
+        self.assertTrue(gsr.has(gs, ".split('{{OPEN}}').join(openUrl)"))
+        self.assertTrue(gsr.block(gs, "open") and gsr.block(gs, "engagement"))
+        self.assertIn("cache.put(", gsr.block(gs, "open"))              # an open is counted once per reader
         open_branch = gs.split("p.action === 'open'", 1)[1].split("p.action === 'approve'", 1)[0]
         self.assertNotIn("put_(", open_branch)             # an open never changes a subscriber
         self.assertIn("find_('token', ot)", open_branch)

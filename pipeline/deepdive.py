@@ -37,7 +37,7 @@ OUTRO = ("That's the deep dive, and today's AI Briefing. Every source is linked 
 def dcfg(cfg: dict) -> dict:
     return {"enabled": True, "max_per_week": 7, "minutes": 10, "max_minutes": 13, "avoid_repeat_days": 21, "web": True,
             "timeout_seconds": 1800, "technical_themes": list(TECH_THEMES), "hook_days": 7, "prefer_fresh_hook": True, "news_per_week": 2,
-            "fallback": True, "drop_broken": True, **(cfg.get("deepdive") or {})}
+            "fallback": True, "drop_broken": True, "explainers_ahead": 3, "candidates": 8, **(cfg.get("deepdive") or {})}
 
 
 # Technical explainers for investors and business people (Steven, 2026-10-31): the pick prompt keeps one such
@@ -261,8 +261,9 @@ def week_block(root: Path, day: str) -> str:
     d0 = dt.date.fromisoformat(day)
     for i in range(1, 8):
         d = (d0 - dt.timedelta(days=i)).isoformat()
-        heads = [s.get("headline", "") + (f" (developing, day {s['thread_day']})" if (s.get("thread_day") or 1) > 1 else "")
-                 for s in _stories(root, d) if s.get("section") == "must"]
+        heads = [("" if s.get("section") == "must" else "(worth knowing) ") + s.get("headline", "")
+                 + (f" (developing, day {s['thread_day']})" if (s.get("thread_day") or 1) > 1 else "")
+                 for s in _stories(root, d) if s.get("section") in ("must", "worth")]   # 12-20: the whole week, wider
         if heads:
             out.append(f"{d}: " + " | ".join(heads))
     return "\n".join(out) or "(none)"
@@ -688,7 +689,7 @@ def suggest(root: Path, cfg: dict, day: str, llm=None, log=print) -> dict:
                       .replace("{{queue}}", "\n".join(waiting) or "(none)")
                       .replace("{{themes}}", "; ".join(dcfg(cfg)["technical_themes"]))
                       .replace("{{not_relevant}}", suggestion_block(root, 20)), 2500)   # Steven's marks (12-14)
-    cands = [c for c in out.get("candidates") or [] if isinstance(c, dict)][:5]
+    cands = [c for c in out.get("candidates") or [] if isinstance(c, dict)][:int(dcfg(cfg)["candidates"])]
     added = add_suggestions(root, day, cands, stories)
     best_i = out.get("best", -1)
     best = None
@@ -730,6 +731,7 @@ def ensure_next(root: Path, log=print, cfg: dict | None = None, day: str = "") -
     """Keep Up next non-empty (Steven, 2026-10-19: "the queue should never be empty"): if nothing is queued, the
     strongest recent suggestion goes to the top (4+ first, else the best rated 3; a 2 is too thin to air), so the next deep dive is always
     known in advance and can be changed on the dashboard or from the note."""
+    top_up_explainers(root, log, cfg)
     if queued(root):
         return queued(root)[0]
     cands = [x for x in load_queue(root) if x["status"] == "suggested" and (x.get("strength") or 0) >= 4] \
@@ -742,6 +744,23 @@ def ensure_next(root: Path, log=print, cfg: dict | None = None, day: str = "") -
     it = set_status(root, best["id"], "queued", auto=True)
     log(f"Deep dive up next: {it['topic']} (Claude's pick; change it on the dashboard)")
     return it
+
+
+def top_up_explainers(root: Path, log=print, cfg: dict | None = None) -> list:
+    """Keep deepdive.explainers_ahead explainers in Up next, always (Steven, 12-20: "yes and do this always"): the
+    newest strong (4+) explainer suggestions join the end of the queue. -> the topics added."""
+    want = int(dcfg(cfg or {})["explainers_ahead"])
+    have = sum(1 for x in queued(root) if str(x.get("kind") or "") in EXPLAIN_KINDS)
+    pool = sorted([x for x in load_queue(root) if x["status"] == "suggested" and (x.get("strength") or 0) >= 4
+                   and str(x.get("kind") or "") in EXPLAIN_KINDS],
+                  key=lambda x: (x.get("source_day", ""), x.get("created", "")), reverse=True)
+    added = []
+    for x in pool[:max(0, want - have)]:
+        set_status(root, x["id"], "queued", auto=True)
+        added.append(x["topic"])
+    if added:
+        log(f"Deep dive up next: {len(added)} explainer(s) added to keep {want} ahead: " + "; ".join(a[:50] for a in added))
+    return added
 
 
 def requeue_stranded(root: Path, before: str, log=print) -> list:

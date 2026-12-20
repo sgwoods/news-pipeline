@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from pipeline import deepdive, editor_note, mailer
+from tests import gs as gsr
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -91,8 +92,8 @@ class EveningEmail(unittest.TestCase):
 class Script(unittest.TestCase):
     def test_queue_page_take_and_queue_ops(self):
         gs = (ROOT / "scripts" / "apps-script" / "Code.gs").read_text("utf-8")
-        self.assertIn("'queue', 'take'].indexOf(op)", gs)
-        self.assertIn("QHEAD = ['id', 'topic', 'status', 'why', 'take', 'by']", gs)
+        self.assertTrue({"queue", "take"} <= set(gsr.ops(gs)))
+        self.assertEqual(gsr.strings(gsr.const(gs, "QHEAD")), ["id", "topic", "status", "why", "take", "by"])
         self.assertIn("ask[0].split('%').join(esc_(it.topic))", gs)             # topic text is escaped, never a pattern
         page = gs[gs.index("function queuePage_"):gs.index("function stars_")]
         self.assertIn("esc_(r.take || '')", page)

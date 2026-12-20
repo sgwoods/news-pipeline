@@ -3978,7 +3978,7 @@ def cmd_daily(cfg: dict, rebuild: str = "") -> int:
                 print(f"{st['count']} sign-up(s) pending more than {st['days']} days")
         except Exception as e:  # noqa: BLE001
             print(f"reminders skipped: {e}"[:160])
-        try:                                     # pending sign-ups 14 days after their reminder -> expired
+        try:                                     # pending 14 days after sign-up, quiet a week -> expired (kept)
             from pipeline import mailer as _m
             gone = _m.expire(cfg).get("expired") or []
             if gone:

@@ -71,6 +71,7 @@ function senderLine_() {
   return 'from ' + fromName_() + (who ? ' (' + who + ')' : '');
 }
 var REMIND_AFTER_DAYS = 2;     // first reminder two days after sign-up (12-16; was up to a week)
+var SECOND_REMIND_DAYS = 7;    // the second and last reminder, a week after sign-up (12-19)
 
 function sheet_() {
   // SHEET_ID: a standalone script (owned by the briefing account) using a Sheet shared with it.
@@ -820,23 +821,30 @@ function doPost_(e) {
     return json_({ ok: true, readers: readers, days: days });
   }
   if (p.action === 'add') return json_(subscribe_(p.email, p.source === 'terminal' ? 'terminal' : 'dashboard', p.confirmed || ''));
-  if (p.action === 'remind') {                      // reminder to pending sign-ups (key only): first one REMIND_AFTER_DAYS after sign-up, then at most once a week
+  if (p.action === 'remind') {                      // reminders to pending sign-ups (key only), at most two (Steven, 12-19):
+    // REMIND_AFTER_DAYS after sign-up, then once at SECOND_REMIND_DAYS; never more than once a week. Named addresses
+    // (p.emails) are sent to by hand, also at most once a week.
     var only = String(p.emails || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(String);
     var week = Date.now() - 7 * 86400000, sentTo = [], shd = sheet_();
     var due = Date.now() - (Number(p.days) >= 0 && p.days !== '' ? Number(p.days) : REMIND_AFTER_DAYS) * 86400000;
     if (!shd.getRange(1, HEAD.length).getValue()) shd.getRange(1, HEAD.length).setValue('reminded');   // new column
     rows_().forEach(function (r) {
       if (r.status !== 'pending' || (only.length && only.indexOf(String(r.email).toLowerCase()) < 0)) return;
-      if (r.reminded && new Date(r.reminded).getTime() > week) return;
-      if (!only.length && r.created && new Date(r.created).getTime() > due) return;     // too new: the first email may still be on its way
+      var made = r.created ? new Date(r.created).getTime() : 0, last = r.reminded ? new Date(r.reminded).getTime() : 0;
+      if (only.length) { if (last > week) return; }  // by hand: at most once a week
+      else if (!last) { if (made > due) return; }    // the first: too new and the first email may still be on its way
+      else if (!(made && last - made < (SECOND_REMIND_DAYS - 1) * 86400000 &&     // the second: only after an early first,
+                 Date.now() - made >= SECOND_REMIND_DAYS * 86400000)) return;    // a week after sign-up; then no more
       remindEmail_(r); r.reminded = now_(); r.updated = now_(); put_(r); sentTo.push(r.email);
     });
     return json_({ ok: true, reminded: sentTo });
   }
-  if (p.action === 'expire') {                      // pending 14 days after the reminder -> expired (they can sign up again)
-    var cut = Date.now() - 14 * 86400000, gone = [];
+  if (p.action === 'expire') {                      // pending 14 days after sign-up, reminded, nothing sent for a week ->
+    // 'expired': the row is kept (Steven, 12-19: "dont delete - we want track sign up not confirmed"); they can sign up again
+    var cut = Date.now() - 14 * 86400000, quiet = Date.now() - 7 * 86400000, gone = [];
     rows_().forEach(function (r) {
-      if (r.status === 'pending' && r.reminded && new Date(r.reminded).getTime() < cut) {
+      var last = Math.max(r.reminded ? new Date(r.reminded).getTime() : 0, r.updated ? new Date(r.updated).getTime() : 0);
+      if (r.status === 'pending' && r.reminded && r.created && new Date(r.created).getTime() < cut && last < quiet) {
         r.status = 'expired'; r.updated = now_(); put_(r); gone.push(r.email);
       }
     });

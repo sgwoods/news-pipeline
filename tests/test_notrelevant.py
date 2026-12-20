@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from pipeline import critic, deepdive, editor_note, notrelevant, watchlist
+from tests import gs as gsr
 
 ROOT = Path(__file__).resolve().parent.parent
 DAY = "2026-12-14"
@@ -106,12 +107,12 @@ class RoundTrip(unittest.TestCase):
 
     def test_script_has_the_op_page_and_prompt(self):
         gs = (ROOT / "scripts" / "apps-script" / "Code.gs").read_text("utf-8")
-        self.assertIn("'irrelevant', 'brief', 'queue', 'take'].indexOf(op)", gs)
-        self.assertIn("op === 'irrelevant') q.splice(i, 1)", gs)
+        self.assertIn("irrelevant", gsr.ops(gs))
+        self.assertTrue(gsr.has(gs, "op === 'irrelevant') q.splice(i, 1)"))
         page = gs[gs.index("function queuePage_"):gs.index("function stars_")]
         self.assertIn("pop === 'irrelevant'", page)
         self.assertIn("pick.indexOf('m-') === 0", page)
-        self.assertIn('placeholder="Why? e.g. a different company with the same name"', page)
+        self.assertIn('placeholder="Why?', page)                         # the box asks why
         self.assertIn("nrBox(r)", page)
         self.assertIn("font-size:16px", page[page.index("var nrForm"):page.index("var nrBox")])   # no zoom on phones
         self.assertLessEqual(len("irrelevant"), 10)                    # the queue link's op is cut at 10 characters

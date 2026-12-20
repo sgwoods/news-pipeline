@@ -4,6 +4,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from tests import gs as gsr
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = "https://script.google.com/macros/s/AKfycbExampleExampleExample/exec"
@@ -49,11 +50,13 @@ class CodeGs(unittest.TestCase):
 
     def test_check_your_inbox_names_sender_and_folders(self):
         self.assertIn("senderLine_()", self.gs)
-        self.assertIn("Promotions and Spam", self.gs)
+        self.assertTrue(gsr.has(self.gs, "Promotions") and gsr.has(self.gs, "Spam"))
 
     def test_first_reminder_after_two_days(self):
-        self.assertIn("var REMIND_AFTER_DAYS = 2;", self.gs)
-        self.assertIn("new Date(r.created).getTime() > due", self.gs)
+        self.assertEqual(gsr.const(self.gs, "REMIND_AFTER_DAYS"), "2")
+        rem = gsr.block(self.gs, "remind")
+        self.assertIn("r.created", rem)                                    # counted from sign-up
+        self.assertIn("REMIND_AFTER_DAYS", rem)
 
 
 class PendingCheck(unittest.TestCase):

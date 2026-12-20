@@ -153,7 +153,8 @@ def remind(cfg: dict, emails: list | None = None) -> dict:
 
 
 def expire(cfg: dict) -> dict:
-    """Pending 14 days after their reminder -> expired (Steven, 2026-10-27). They can always sign up again."""
+    """Pending 14 days after sign-up, reminded and nothing sent for a week -> expired; the row is kept (Steven,
+    12-19: "dont delete - we want track sign up not confirmed"). They can always sign up again."""
     return call(cfg, "expire")
 
 

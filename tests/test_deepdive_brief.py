@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from pipeline import deepdive, editor_note, takes
+from tests import gs as gsr
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -82,14 +83,14 @@ class EmailQueuePage(unittest.TestCase):
 
     def test_script_has_the_brief_op_column_and_box(self):
         gs = (ROOT / "scripts" / "apps-script" / "Code.gs").read_text("utf-8")
-        self.assertIn("QHEAD.push('brief')", gs)
-        self.assertIn("'brief', 'queue', 'take'].indexOf(op)", gs)
-        self.assertIn("op === 'brief') q[i].brief = clean_(angle, 1000)", gs)
+        self.assertTrue(gsr.has(gs, "QHEAD.push('brief')"))
+        self.assertTrue({"brief", "queue", "take"} <= set(gsr.ops(gs)))
+        self.assertTrue(gsr.has(gs, "op === 'brief') q[i].brief = clean_(angle, 1000)"))
         page = gs[gs.index("function queuePage_"):gs.index("function stars_")]
         self.assertIn("esc_(r.brief || '')", page)
         self.assertIn("pop === 'brief'", page)
-        self.assertIn("/^s_B$/i.test(k)", gs)                                   # the one-page form's B box
-        self.assertIn("/^(\\d{1,2}|T|W|D|N|B)$/", gs)
+        self.assertTrue(gsr.has(gs, "/^s_B$/i.test(k)"))                       # the one-page form's B box
+        self.assertTrue(gsr.has(gs, "/^(\\d{1,2}|T|W|D|N|B)$/"))
 
     def test_evening_note_has_brief_button_and_reply_hint(self):
         root, a, s = fresh()

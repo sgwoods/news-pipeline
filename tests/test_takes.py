@@ -8,6 +8,7 @@ from unittest import mock
 
 from pipeline import mailer, takes
 from pipeline.textutil import item_id
+from tests import gs as gsr
 
 DAY = "2026-10-24"
 URL1, URL2 = "https://example.com/corvane-raise", "https://example.com/dunmore-chips"
@@ -386,16 +387,16 @@ class SitePageAndScript(unittest.TestCase):
 
     def test_mail_script_checks_the_takes_token(self):
         gs = (self.ROOT / "scripts" / "apps-script" / "Code.gs").read_text("utf-8")
-        self.assertIn("t: 2", gs)
+        self.assertTrue(gsr.has(gs, "t: 2"))
         self.assertIn("if (!ownerOf_(p.t, 't')) return page_('Link not recognised'", gs)
         self.assertLess(gs.index("p.action === 'takes')"), gs.index("if (!authed_(p)) return json_"))
         self.assertGreater(gs.index("p.action === 'takes_pull'"), gs.index("if (!authed_(p)) return json_"))
-        self.assertIn(".split('{{OWNERT}}').join(ownt)", gs)
+        self.assertTrue(gsr.has(gs, ".split('{{OWNERT}}').join(ownt)"))
         pull = gs[gs.index("p.action === 'takes_pull'"):gs.index("p.action === 'takes_pull'") + 700]
         self.assertIn("getValues()", pull)                     # raw cells: a date-converted day still matches
         self.assertIn("dayStr_(tv[ti][1])", pull)
         self.assertNotIn("tabRows_(TSHEET", pull)
-        self.assertIn("setNumberFormat('@')", gs[gs.index("p.action === 'takes')"):gs.index("p.action === 'takes_pull'")])
+        self.assertTrue(gsr.has(gsr.block(gs, "takes"), "setNumberFormat('@')"))
 
     def test_takes_script_only_with_the_token_and_a_script_url(self):
         from pipeline import site
