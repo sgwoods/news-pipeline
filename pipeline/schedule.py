@@ -31,6 +31,9 @@ def times(cfg: dict, kind: str) -> list:
     if kind == "morning":                                # the check during the hold: rebuild if news broke (11-14)
         v = s.get("morning", ["08:00"])
         return [str(t) for t in (v if isinstance(v, list) else [v])]
+    if kind == "xread":                                  # Steven's X lists in the reading Chrome (12-21, xbrowser.py)
+        xb = cfg.get("x_browser") or {}
+        return [str(xb.get("time", "04:00"))] if xb.get("enabled") else []
     if kind == "advance":                                # tomorrow's deep dive, drafted for the commute home (10-29)
         return [str(s.get("advance", "15:30"))]
     return []

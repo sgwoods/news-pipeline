@@ -83,6 +83,20 @@ KINDS = {
                  'once it is back, nothing else to do: the publish and email retry on the next scheduled run; '
                  'or tell Claude in the chat "rebuild today\'s edition" for a fresh fetch and rebuild',
                  'source health leaves outage runs out, so no source is marked failing because of it']),
+    "x": ("X is not being read: no new posts from X today",
+          "The X reader did not answer with fresh posts (details below). Until 12-21 it served cached posts and every "
+          "account looked fine; now that counts as a failure. The edition goes out without new X posts; other "
+          "sources are read as usual.",
+          ['Tell Claude in the chat "X is down": it checks the morning list read and the reader, and switches to '
+           'the fallback (docs/OPERATIONS.md, "X")',
+           'or save a list by hand with the capture bookmarklet; the next run imports it']),
+    "x-browser": ("The morning X list read stopped",
+                  "The reading Chrome stopped at a guardrail (details below) and read nothing more today. It never "
+                  "retries the same day; two stops in 7 days turn it off for a week (data/state/x-browser.json).",
+                  ['Tell Claude in the chat "the X list read stopped"; if it left the list page, Claude opens the '
+                   'reading Chrome on x.com for you to log in again',
+                   'If X showed a warning (unusual activity, rate limit): do nothing on X from that profile, and use '
+                   'the manual capture meanwhile (docs/OPERATIONS.md, "X")']),
     "episode": ("No podcast today: the script had no stories to read",
                 "The spoken script kept no story section (the sections were lost to model errors, details below), so "
                 "the run published the written edition without an episode rather than a 40-second shell.",

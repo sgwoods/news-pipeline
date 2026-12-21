@@ -45,7 +45,7 @@ case "$cmd" in
   sources)   run $PY run.py --sources "${@:-list}" ;;          # list | suggest [N] | find "Name" [note] | accept ID [URL..] | deny ID [why] | remove URL | restore URL | recheck ID | yield [DAYS] | decide [list | --propose | --apply-proposed] | people
   suggest)   run $PY run.py --sources suggest "${1:-10}" ;;     # refresh the suggestion queue (Claude + web search)
   preview)   run $PY run.py --preview "${1:?usage: ./np preview DAY [PROFILE]}" ${2:+--profile "$2"} ;;   # try a tuning profile on DAY
-  x)         run $PY run.py --x "${@:-status}" ;;                   # X via Nitter mirrors: status | fetch [HOURS]
+  x)         run $PY run.py --x "${@:-status}" ;;                   # X: status | fetch [HOURS] | import FILE | browser-read [--test] | login | pulls
   todo)      $PY run.py --todo "${@:-list}" ;;                       # list | seed | done ID | reopen ID | add "title" [group]
   bluesky)   run $PY run.py --bluesky "${@:-status}" ;;             # status (list members) | fetch [HOURS]
   newsletters) run $PY run.py --newsletters "${@:-status}" ;;     # status | test | fetch [DAYS] | label [DAY]  (Gmail label -> items; day labels)
@@ -56,7 +56,7 @@ case "$cmd" in
   dive)      run $PY run.py --dive "${1:?usage: ./np dive DAY STORY}" "${2:?usage: ./np dive DAY STORY (number or key)}" ;;
   tests)     NP_ENV=production NP_TESTING=1 run $PY -m unittest discover -s tests ;;   # production behaviour, never the live machine
   scheduled) # launchd ticks every half hour; run only when this Mac's local clock says a scheduled time just passed
-             kind="${1:?usage: ./np scheduled daily|preflight|advance|overnight|rehearsal|morning}"
+             kind="${1:?usage: ./np scheduled daily|preflight|advance|overnight|rehearsal|morning|xread}"
              $PY run.py --due "$kind" >/dev/null 2>&1 || exit 0
              cmd="$kind"; out="logs/cmd-${kind}-${ts}.txt"
              if [ "$kind" = daily ]; then
@@ -73,6 +73,8 @@ case "$cmd" in
                  [ "$left" -gt 0 ] && [ "$left" -lt 30000 ] && (nohup caffeinate -i -s -t "$left" >/dev/null 2>&1 &)
                fi
                run $CAF $PY run.py --overnight "$slot"
+             elif [ "$kind" = xread ]; then            # Steven's X lists in the reading Chrome, before the 05:00 run (12-21)
+               run $PY run.py --x browser-read
              elif [ "$kind" = rehearsal ]; then
                run $PY run.py --rehearse-queue
              elif [ "$kind" = morning ]; then         # its own agent (11-15): the daily agent is still holding the edition at 08:00

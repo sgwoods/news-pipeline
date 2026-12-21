@@ -137,6 +137,30 @@ routine subagents on Sonnet, at most 3 parallel threads. Each Sunday Steven past
 docs/research/claude-code-usage-DAY-HHMM.md; the weekly project review (`./np scout`, pipeline/weeklyreview.py)
 reads the latest two and reports the trend and the risk to the pipeline's runs before the reset.
 
+## X (Steven, 2026-12-21)
+X accounts are read through a local reader (xsukax X RSS Generator, launchd `com.sgwoods.xrss`, 127.0.0.1:8787,
+code and cache in ~/Developer/xrss) that scrapes the logged-out x.com profile page. Since 2026-12-18 06:01 x.com
+serves no posts to logged-out readers, so the reader answers from its cache with "Source refresh failed; serving
+cached items." From v0.2.79 that counts as a failure (`xsource.STALE`): the account is failing in source health, and
+when the first account is stale the whole X fetch fails and Steven gets one "X is not being read" alert a day.
+Check: `curl "http://127.0.0.1:8787/?x=simonw&l=3"`. A failed account means the reader failed; it says nothing about
+whether the person posts (the four `skip:` accounts had never been read once). A way to read X with Steven's own
+session without risking his account: docs/research/x-reading-2026-12-21.md; X is never paid for.
+
+What reads X now (Steven, 12-21: "B, and A plus C"):
+- **B, the morning list read** (`pipeline/xbrowser.py`, service `xread`, `x_browser` in config.yaml): at the 04:00
+  tick, after a random wait of up to 20 minutes, a dedicated Chrome profile that Steven logged in to (`./np x login`)
+  opens each of his lists in one tab, scrolls with 3-8 s pauses and 45-120 s between lists, and saves the posts on
+  screen to data/raw/x-pulls/DAY-list.json. At most 6 page loads and 400 posts a day, stop at 04:45, once a day,
+  never a click, a like or a typed key. It stops at once (and alerts, "The morning X list read stopped") if the page
+  leaves the list (logged out, an account check), X shows a warning, or two lists come back empty; two stops in 7
+  days turn it off for a week (data/state/x-browser.json). `./np x browser-read --test` reads one list now.
+- **A, the manual capture:** `./np x bookmarklet` prints a bookmarklet; on an open list page (scroll first) it saves
+  the posts on screen to ~/Downloads/x-pull-DAY-list.json. The next run (or `./np x pulls`) moves and imports it.
+- **C, the same people elsewhere:** Bluesky, Substack and blogs, and the weekly people sweep (`./np sources people`).
+The 05:00 fetch imports today's pull files once (fetch stage `x_lists`); the "X is not being read" alert only goes
+out when the reader is stale and no list pull came in.
+
 ## Moving from the MacBook to the iMac (planned once the pipeline is stable)
 1. MacBook: `./np backup` (push everything), then `./np service remove`.
 2. iMac: the one-time setup above (clone from the private backup repo).

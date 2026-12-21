@@ -208,11 +208,66 @@ def cmd_sources(cfg: dict, argv: list) -> int:
     return 2
 
 
+def cmd_x_browser(cfg: dict, sub: str, rest: list) -> int:
+    """login: open the reading Chrome on x.com/login for Steven (once; he logs in himself). browser-read: the morning
+    read (--test: now, one list, no wait; it counts as today's read). pulls: import today's pull files now."""
+    from pipeline import xbrowser
+    if sub == "login":
+        print(xbrowser.axi("open", "https://x.com/login", timeout=120)[:300])
+        print("Log in to X in the Chrome window that opened (this profile is only for the morning list read).")
+        return 0
+    if sub == "bookmarklet":
+        print(xbrowser.bookmarklet())
+        return 0
+    if sub == "pulls":
+        n = _import_x_pulls(cfg, dt.date.today(), print)
+        print(f"imported {n} new X post(s) from pull files")
+        return 0
+    if not (cfg.get("x_browser") or {}).get("enabled") and "--test" not in rest:
+        print("x_browser.enabled is false in config.yaml")
+        return 0
+    if "--test" in rest:
+        lists = xbrowser.lists_to_read(ROOT)[:1]
+        orig = xbrowser.lists_to_read
+        xbrowser.lists_to_read = lambda root: lists
+        now = dt.datetime.combine(dt.date.today(), dt.time.fromisoformat(xbrowser.WINDOW[0]))
+        try:
+            r = xbrowser.run_today(ROOT, now=now, jitter=False,
+                                   clock=lambda: dt.datetime.combine(dt.date.today(), dt.time(4, 0)))
+        finally:
+            xbrowser.lists_to_read = orig
+    else:
+        r = xbrowser.run_today(ROOT)
+    import json as _json
+    print(_json.dumps(r, indent=1))
+    if r.get("status") == "stopped":
+        _alert(cfg, "x-browser", day=dt.date.today().isoformat(), detail=r.get("why", ""))
+    return 0 if r.get("status") in ("ok", "off", "outside window") else 1
+
+
+def _import_x_pulls(cfg: dict, day: dt.date, log=print) -> int:
+    """Today's X list pulls (the morning browser read, or Steven's manual capture) into the archive."""
+    from pipeline import xbrowser, xsource
+    files = xbrowser.pending_pulls(ROOT, day)
+    if not files:
+        return 0
+    archive = Archive(ROOT, cfg["paths"])
+    added = 0
+    for f in files:
+        res = xsource.import_pull(ROOT, cfg, f, run_id="x-pull")
+        added += archive.add_items(res["items"], day.isoformat())
+        log(f"  X lists: {f.name}: {res['read']} read, {len(res['items'])} usable")
+    xbrowser.mark_imported(ROOT, [f.name for f in files])
+    return added
+
+
 def cmd_x(cfg: dict, argv: list) -> int:
     """./np x [status | fetch [HOURS] | digest [DAYS] [@handle ...] | import FILE]: mirrors, Claude's weekly digest, or a browser pull"""
     import logging
     from pipeline import xdigest, xsource
     sub = argv[0] if argv else "status"
+    if sub in ("browser-read", "login", "pulls", "bookmarklet"):  # 12-21: Steven's X lists in the reading Chrome (pipeline/xbrowser.py)
+        return cmd_x_browser(cfg, sub, argv[1:])
     if sub == "digest":
         rest = argv[1:]
         days = int(rest[0]) if rest and rest[0].isdigit() else None
@@ -3192,6 +3247,26 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                                        lambda: xsource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours, budget=budget))
                     if xres is not None:
                         st["x"] = {"new": len(xres["items"]), "mirror": xres["instance"]}
+                        if xres.get("down"):            # 12-21: a stale reader is an alert, not three silent days
+                            st["x"]["down"] = xres["down"]
+                    pulled = 0
+                    try:                                # 12-21: Steven's X lists, read at 04:00 in the reading Chrome
+                        from pipeline import xbrowser   # (or saved by hand): data/raw/x-pulls/, imported once
+                        pulls = xbrowser.pending_pulls(ROOT, dt.date.today())
+                        for f in pulls:
+                            got = xsource.import_pull(ROOT, cfg, f, run.run_id)["items"]
+                            res["items"] += got
+                            pulled += len(got)
+                        if pulls:
+                            res["sources"].append({"person": "X lists (browser)", "kind": "x", "url": "https://x.com/i/lists",
+                                                   "status": "ok", "new": pulled, "entries": pulled})
+                            st["x_lists"] = {"files": len(pulls), "posts": pulled}
+                            xbrowser.mark_imported(ROOT, [f.name for f in pulls])
+                            run.log.info("  X lists (browser): %d file(s), %d post(s)", len(pulls), pulled)
+                    except Exception as e:  # noqa: BLE001 - never blocks the briefing
+                        run.log.warning("X list pulls not imported: %s", e)
+                    if xres is not None and xres.get("down") and not pulled and not analyze_only:
+                        _alert(cfg, "x", day=run.day, detail=xres["down"])
                 if res.get("cadence_skipped"):          # not due today: never a failure, never "partial"
                     st["cadence"] = {"skipped": len(res["cadence_skipped"]), "sources": res["cadence_skipped"][:200]}
                     run.log.info("not due today (source_decisions.yaml): %d source(s)", len(res["cadence_skipped"]))

@@ -88,6 +88,14 @@ def _x_url(link: str, handle: str) -> str:
     return f"https://x.com/{m.group(1)}/status/{m.group(2)}" if m else f"https://x.com/{handle}"
 
 
+# The local reader (xsukax X RSS Generator) keeps answering from its cache when x.com stops serving posts, with this
+# line in the channel description. 12-18 to 12-21 every account came back "ok" that way and no new X post reached
+# an edition for three days: a cached reply is a failure of the reader, not a quiet account (Steven, 12-21: "one is a
+# problem to solve, the other is source to look for").
+STALE = "Source refresh failed; serving cached items"
+STALE_WHY = "stale: the X reader could not refresh from x.com and served cached posts"
+
+
 def probe(client, instance: str, handle: str) -> tuple:
     """(ok, entries or reason) for one instance."""
     import feedparser
@@ -98,6 +106,8 @@ def probe(client, instance: str, handle: str) -> tuple:
     if r.status_code != 200:
         return False, f"HTTP {r.status_code}"
     parsed = feedparser.parse(r.content)
+    if STALE in str((parsed.get("feed") or {}).get("description") or (parsed.get("feed") or {}).get("subtitle") or ""):
+        return False, STALE_WHY                  # 12-21: cached posts are not an answer (x.com dead since 12-18)
     if not parsed.entries:
         return False, "no entries" if parsed.get("version") else "not a feed"
     return True, parsed.entries
@@ -147,9 +157,11 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
         if not used:
             health["last_fail"] = iso(now)
             _save_health(root, health)
-            log.warning("  FAIL X: no mirror answered (%s)", ", ".join(x["instances"]))
+            why = health["instances"].get(order[-1], {}).get("note") or "no mirror answered"
+            log.warning("  FAIL X: no mirror answered (%s): %s", ", ".join(x["instances"]), why)
             return {"items": [], "sources": [{"person": "X", "kind": "x", "url": x["instances"][0],
-                                              "status": "error", "error": "no mirror answered"}], "instance": ""}
+                                              "status": "error", "error": f"no mirror answered: {why}"}],
+                    "instance": "", "down": why}
         health["last_good"] = used
         import time
         for k, a in enumerate(x["accounts"]):

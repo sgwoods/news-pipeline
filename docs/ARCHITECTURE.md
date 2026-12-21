@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.78-beta (2026-12-21)
+- **Release:** v0.2.79-beta (2026-12-21)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 126 in `pipeline/`
+- **Modules:** 127 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -254,7 +254,7 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   replies as their triage summary, star ratings, Slack reactions and replies, site views and plays, editions passing
   every check), from `weekly.py`'s numbers; the subscriber list, Slack and GoatCounter answers are kept in memory
   for 15 minutes, and the home strip never waits on them.
-- **Services** (`service.py`): launchd agents for the daily run, the evening preflight, the dashboard, the run queue,
+- **Services** (`service.py`): launchd agents for the daily run, the evening preflight, the dashboard, the run queue, The `xread` agent (12-21) runs the morning X list read.
   the advance deep dive, the overnight analysis, the nightly rehearsal and the morning check (`./np service status` lists them all).
 - **Local ports** (`localport.py`): the shared localhost agreement: dashboard ports 8770-8779 (default 8775), one copy at a time via `~/.config/news-pipeline/server.json` and `/whoami`, the `~/.config/local-ports.tsv` registry, `./np dash --status`.
 - **Craft** (`craft.py`): pace, paragraphs, long sentences, repeated phrases and filler, measured for our editions and the benchmark newsletters; the daily craft checks and the Quality page table.
@@ -316,10 +316,10 @@ Smaller pieces:
 
 | Area | Modules |
 |---|---|
-| Sources | `sources.py` (resolve and verify feeds for tracked people), `suggest.py` (source suggestions), `xsource.py` (X accounts and the members of named X lists through RSS: public mirrors or a local RSS generator, never the paid API; `./np x probe`), `xdigest.py` (a weekly X digest by web search for accounts no mirror reaches), `linkedin.py` (the owner's own posts from LinkedIn's export), `record.py` (the owner's public record) |
-| Owner touchpoints | `editor_note.py` (the owner's private editor's note, folded into the 15:30 deep-dive draft email), `notrelevant.py` (the owner's "not relevant, and why" marks on watchlist mentions and deep-dive suggestions: hides or dismisses them, and feeds the news gate, the suggestion prompt and the weekly critic email), `alerts.py` (an action-needed email when an edition can't go out), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
+| Sources | `sources.py` (resolve and verify feeds for tracked people), `suggest.py` (source suggestions), `xsource.py` (X accounts and the members of named X lists through RSS: public mirrors or a local RSS generator, never the paid API; `./np x probe`; a reply the generator serves from its cache counts as a failure, 12-21), `xbrowser.py` (12-21: Steven's X lists read once each morning in a logged-in reading Chrome within hard guardrails, plus a manual capture bookmarklet; files in data/raw/x-pulls/, imported by the 05:00 fetch; docs/OPERATIONS.md "X"), `xdigest.py` (a weekly X digest by web search for accounts no mirror reaches), `linkedin.py` (the owner's own posts from LinkedIn's export), `record.py` (the owner's public record) |
+| Owner touchpoints | `editor_note.py` (the owner's private editor's note, folded into the 15:30 deep-dive draft email), `notrelevant.py` (the owner's "not relevant, and why" marks on watchlist mentions and deep-dive suggestions: hides or dismisses them, and feeds the news gate, the suggestion prompt and the weekly critic email), `alerts.py` (an action-needed email when an edition can't go out, or a source channel goes dark: "X is not being read", "The morning X list read stopped"), `todos.py` (the shared to-do list), `report.py` (the short status report in `logs/last-report.md`) |
 | Quality | `review.py` (the weekly review, from local files only), `critic.py` (the Saturday email: the weekly critic's scores against ten benchmark shows, charts, suggestions; owner only), `weekly.py` (the same email's numbers: emails sent, subscribers, reader replies, star ratings, Slack reactions, site visits, the quality scorecard, failing sources, dashboard links; sent alone when the critic has no result), `trends.py` (running line charts on the dashboard's Quality page: every show's rubric score by week, and our daily edition metrics) |
-| Settings and time | `owner.py` (who runs this instance), `settings.py` (edit single config values without disturbing comments), `schedule.py` (when scheduled jobs actually run), `clock.py` (the zone they run in: `schedule.timezone`, Eastern wherever the Mac is; it also turns those times into the Mac's own clock for the wake schedule and the stay-awake window) |
+| Settings and time | `owner.py` (who runs this instance), `settings.py` (edit single config values without disturbing comments), `schedule.py` (when scheduled jobs actually run, including the 04:00 X list read, `x_browser`), `clock.py` (the zone they run in: `schedule.timezone`, Eastern wherever the Mac is; it also turns those times into the Mac's own clock for the wake schedule and the stay-awake window) |
 | Public surfaces | `version.py` (the running version), `docs.py` (these pages on the site), `scrub.py` (scrubbing shared by the public code export and the docs; local addresses become plain words on public pages) |
 | Run queue | `runner.py` (jobs from the chat, run on the Mac), `presence.py` (is a person here to approve) |
 | Owner's voice | `takes.py` (the owner's takes: private email, Slack words, privacy hold, wait, audio) |
@@ -699,6 +699,7 @@ _Generated from each module's own description at build time._
 | `weekly.py` | The weekly numbers for the Saturday email (Steven, 12-14 |
 | `weeklyreview.py` | The weekly project review (Steven, 12-20 |
 | `written.py` | The written edition's last deterministic pass (quality push 12-15, items 11 and 12) |
+| `xbrowser.py` | Reading Steven's X lists in a real, logged-in Chrome (Steven, 12-21 |
 | `xdigest.py` | Weekly X digest by Claude web search, for the accounts in x.yaml no mirror can reach. |
 | `xsource.py` | X / Twitter accounts via Nitter-style mirrors (public RSS), never via X's paid API. |
 | `yieldreport.py` | Source yield report (ingestion plan part 3, Steven 12-15) |

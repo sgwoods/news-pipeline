@@ -7,6 +7,17 @@ together as a release (docs/plans/release-process.md).
 
 ## Unreleased
 
+## v0.2.79-beta · 2026-12-21
+- **X read again, from Steven's own lists** (Steven, 12-21: "shall we do B, and A plus C as you suggest"). A
+  dedicated, logged-in Chrome profile reads his X lists once each morning before the 05:00 run, at a person's pace,
+  inside hard limits (6 page loads, 400 posts, stop at any warning; two stops in a week turn it off), and a
+  bookmarklet saves a list by hand. The 05:00 fetch imports both. `./np x login | browser-read [--test] | bookmarklet
+  | pulls`; service `xread`; docs/OPERATIONS.md "X", docs/research/x-reading-2026-12-21.md.
+- **A stale X reader is a failure, with an alert** (12-21: x.com stopped serving posts to the logged-out reader on
+  12-18; it kept answering from its cache, every account looked "ok", and no new X post reached an edition for
+  three days). A reply marked "serving cached items" now fails the account; when the first account is stale the X
+  fetch fails and an "X is not being read" alert goes out. docs/OPERATIONS.md "X".
+
 ## v0.2.78-beta · 2026-12-21
 - **Dead accounts checked weekly, not daily and not never** (Steven, 12-21: "skip them on a daily basis but check
   in on these weekly"). A failed fetch of a weekly / monthly / occasional source now counts as its check, so it is
