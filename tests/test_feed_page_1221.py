@@ -64,10 +64,15 @@ class FeedPage(unittest.TestCase):
             self.assertIn("This is a podcast feed", html)
             self.assertIn("<audio", html)
 
-    def test_index_buttons_keep_the_same_feed_urls(self):
+    def test_index_buttons_open_the_subscribe_page(self):
+        # 12-21: changed (with Steven told): Chrome dropped XSLT, so the buttons open subscribe.html, which shows the
+        # same feed URLs; the feeds themselves stay at deepdive.xml and podcast.xml.
         idx = (self.out / "index.html").read_text()
-        self.assertIn('href="deepdive.xml">🎧 Subscribe to the deep dives', idx)
-        self.assertIn('class="button" href="podcast.xml">The daily show', idx)
+        self.assertIn('href="subscribe.html#deep-dives">🎧 Subscribe to the deep dives', idx)
+        self.assertIn('class="button" href="subscribe.html#daily-show">The daily show', idx)
+        sub = (self.out / "subscribe.html").read_text()
+        self.assertIn("/deepdive.xml", sub)
+        self.assertIn("/podcast.xml", sub)
 
     def test_pi_constant(self):
         self.assertEqual(feedpage.STYLESHEET_PI, '<?xml-stylesheet type="text/xsl" href="feed.xsl"?>')

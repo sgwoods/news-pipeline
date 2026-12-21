@@ -3,7 +3,11 @@
 Opening podcast.xml or deepdive.xml in a browser showed raw XML. Both feeds now carry an xml-stylesheet processing
 instruction pointing at feed.xsl, which browsers apply to render a plain page: the show, the feed address with a copy
 button, one-click links for Apple Podcasts, Overcast and Pocket Casts, and the latest episodes with a player.
-Podcast apps ignore the instruction and read the same RSS as before, at the same URLs."""
+Podcast apps ignore the instruction and read the same RSS as before, at the same URLs.
+
+Chrome dropped XSLT (12-21: the live deepdive.xml showed "This document cannot be formatted as intended. It uses
+XSLT, which the browser does not support"), so the site's buttons and links now go to subscribe.html, a plain HTML
+page built here with both shows; feed.xsl stays for Safari and Firefox users who open a feed directly."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -91,3 +95,39 @@ def build_xsl(root: Path | None = None) -> str:
 </xsl:template>
 </xsl:stylesheet>
 '''
+
+
+SUBSCRIBE = "subscribe.html"
+
+
+def subscribe_html(root: Path | None, base_url: str, shows: list) -> str:
+    """subscribe.html: one panel per show (id, title, description, feed file, cover file), each with the feed address,
+    a copy button and one-click links for Apple Podcasts, Overcast and Pocket Casts. Static HTML, any browser."""
+    import html
+    from urllib.parse import quote
+    e = html.escape
+    base = (base_url or "").rstrip("/")
+    panels = []
+    for sid, title, desc, feed, cover in shows:
+        url = f"{base}/{feed}" if base else feed
+        bare = url.split("://", 1)[-1]
+        panels.append(
+            f'<div class="panel" id="{e(sid)}"><div style="display:flex;gap:14px;align-items:center">'
+            + (f'<img src="{e(cover)}" alt="" width="72" height="72" style="border-radius:12px;flex:none">' if cover else "")
+            + f'<h2 style="margin:0">{e(title)}</h2></div><p>{e(desc)}</p>'
+            f'<div class="actions"><a class="button primary" href="podcast://{e(bare)}">Apple Podcasts</a>'
+            f'<a class="button" href="overcast://x-callback-url/add?url={e(quote(url, safe=""))}">Overcast</a>'
+            f'<a class="button" href="pktc://subscribe/{e(bare)}">Pocket Casts</a></div>'
+            f'<p class="small muted" style="margin-bottom:4px">Any other app: "Add by URL" or "Add RSS feed", then paste:</p>'
+            f'<div class="feedrow"><code>{e(url)}</code><button type="button" data-copy="{e(url)}">Copy feed URL</button></div></div>')
+    script = ("document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){"
+              "if(navigator.clipboard){navigator.clipboard.writeText(b.dataset.copy).then(function(){b.textContent='Copied';});}"
+              "});});")
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Subscribe to the podcast · AI Briefing</title>'
+            f'<style>{brand.css_tokens(root)}{_PAGE_CSS}</style></head><body>'
+            '<div class="mast"><div class="in"><div><h1>Subscribe to the podcast</h1>'
+            '<a href="index.html">Back to the site</a></div></div></div><div class="shell">'
+            + "".join(panels)
+            + '<p class="small muted">Prefer email? <a href="index.html#email">Get the briefing by email</a>.</p>'
+            f'</div><script>{script}</script></body></html>\n')

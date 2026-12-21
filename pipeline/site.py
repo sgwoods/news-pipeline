@@ -513,8 +513,8 @@ def _page(title: str, body: str, rel: str = "", cfg: dict | None = None, bare: b
             f'from public sources (every claim links to its source); "Steven\'s take" is personal opinion. '
             + (f'<a href="{rel}index.html#email">Subscribe by email</a> · ' if _script_url(cfg or {}) else "")
             + f'<a href="{rel}index.html#listen">Add the podcast</a> · '
-            f'<a href="{rel}feed.xml">RSS</a> · <a href="{rel}podcast.xml">Podcast feed</a> · '
-            f'<a href="{rel}{DD_FEED}">Deep-dive feed</a>'
+            f'<a href="{rel}feed.xml">RSS</a> · <a href="{rel}{feedpage.SUBSCRIBE}#daily-show">Podcast feed</a> · '
+            f'<a href="{rel}{feedpage.SUBSCRIBE}#deep-dives">Deep-dive feed</a>'
             + _version_links(rel, cfg or {}, sc) + '</footer>' + _analytics(cfg or {}) + '</body></html>')
 
 
@@ -812,7 +812,7 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
             (out / e["day"] / "deep-dive" / "index.html").write_text(
                 _page(e["title"], body +
                       f'<p><a href="../index.html">That day\'s briefing</a> · <a href="../../index.html#deep-dives">All deep dives</a>'
-                      f' · <a href="../../{DD_FEED}">🎧 Subscribe to the deep dives</a></p>', "../../", cfg,
+                      f' · <a href="../../{feedpage.SUBSCRIBE}#deep-dives">🎧 Subscribe to the deep dives</a></p>', "../../", cfg,
                       kind="deepdive", image=_card_image(root, out, e["day"], "-deepdive", base_url)), "utf-8")
             day_page = out / e["day"] / "index.html"
             if day_page.exists():
@@ -852,6 +852,15 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
     if dd_eps and not _is_staging():                 # the deep dives as their own podcast (v0.2.17)
         build_podcast(root, cfg, out, dd_eps, base_url, feed=DD_FEED, title=DD_TITLE, desc=DD_DESC,
                       cover="deepdive-cover.png")
+    if not _is_staging():                            # 12-21: the subscribe buttons open a page, not raw XML
+        pc = cfg.get("podcast") or {}
+        shows = [("deep-dives", DD_TITLE, DD_DESC, DD_FEED, _cover_name(out, "deepdive-cover.png"))] if dd_eps else []
+        if episodes:
+            shows.append(("daily-show", pc.get("title", "AI Briefing") + " (briefing + deep dive)",
+                          pc.get("description", DAILY_DESC), "podcast.xml",
+                          _cover_name(out, "podcast-cover.png")))
+        if shows:
+            (out / feedpage.SUBSCRIBE).write_text(feedpage.subscribe_html(root, base_url, shows), "utf-8")
     (out / "index.html").write_text(_page(cfg.get("podcast", {}).get("title", "AI Briefing"),
                                           landing(cfg, latest, rows, podcast_url, bool(episodes), base_url, dives_and_specials),
                                           cfg=cfg, bare=True), "utf-8")
@@ -941,8 +950,8 @@ def landing(cfg: dict, latest, rows: list, podcast_url: str, has_podcast: bool, 
                  '<p>About ten minutes on the one thing worth understanding properly that day: a breakthrough, a '
                  'controversy, a shift in the trajectory. Each one follows that morning\'s briefing in the podcast feed, '
                  'and they also have a podcast of their own.</p>'
-                 f'<div class="actions" style="margin:0 0 12px"><a class="button primary" href="{DD_FEED}">'
-                 '🎧 Subscribe to the deep dives</a><a class="button" href="podcast.xml">The daily show (briefing + deep dive)</a></div>'
+                 f'<div class="actions" style="margin:0 0 12px"><a class="button primary" href="{feedpage.SUBSCRIBE}#deep-dives">'
+                 f'🎧 Subscribe to the deep dives</a><a class="button" href="{feedpage.SUBSCRIBE}#daily-show">The daily show (briefing + deep dive)</a></div>'
                  f'<div class="grid">{"".join(cards)}</div></section>')
     links = "".join(f'<a class="button" href="{e(u)}" rel="noopener">{e(t)}</a>' for t, u in sc["links"])
     H.append('<section class="grid" style="margin-top:22px">'
@@ -977,7 +986,9 @@ def landing(cfg: dict, latest, rows: list, podcast_url: str, has_podcast: bool, 
                  '<div class="card"><b>Other apps</b><span>look for “Add by URL” or “Add RSS feed”</span></div></div>'
                  '<div class="actions" style="margin-top:14px">'
                  + (f'<a class="button primary" href="{e(apple)}">{apple_label}</a>' if apple else "")
-                 + f'<a class="button" href="{e(feed)}">Open the feed</a><a class="button ghost" href="feed.xml">Text-only RSS</a></div>'
+                 + f'<a class="button" href="{feedpage.SUBSCRIBE}#daily-show">One-click subscribe</a><a class="button ghost" href="feed.xml">Text-only RSS</a></div>'
+                 + f'<p class="small">The deep dives on their own: <code>{e((base_url.rstrip("/") + "/") if base_url else "")}{DD_FEED}</code> '
+                 f'(<a href="{feedpage.SUBSCRIBE}#deep-dives">subscribe</a>)</p>'
                  '<p class="small muted">Episodes are written and read by AI from public sources; every claim links to its source in the written briefing.</p></section>')
     H.append('<section class="panel"><h2>Archive</h2>' + ("".join(rows) or '<p class="muted">No briefings yet.</p>') + '</section>')
     H.append("</div>")
@@ -1013,6 +1024,9 @@ def _show_notes(md: str) -> str:
 
 
 DD_FEED = "deepdive.xml"
+DAILY_DESC = ("Slowly, then fast. Every morning. A daily AI briefing for early-stage investors: what happened, a critical "
+              "read of the claims, and what it means for diligence. Written and read by AI from public sources, curated "
+              "by Steven Woods; every claim links to its source in the written briefing.")
 DD_TITLE = "AI Briefing: Deep Dive"
 DD_DESC = ("One story, slowly. Down to the details. The AI Briefing's deep dive on its own: about ten minutes on the one thing worth understanding properly "
            "that day (a breakthrough, a controversy, a shift in the trajectory), for early-stage investors. Written "
@@ -1040,9 +1054,7 @@ def build_podcast(root: Path, cfg: dict, out: Path, episodes: list, base_url: st
         cover = versioned
     title = title or pc.get("title", "AI Briefing")
     author = brand.author().get("name") or pc.get("author", "Steven Woods")   # brand/brand.yaml: one author name
-    desc = desc or pc.get("description", "Slowly, then fast. Every morning. A daily AI briefing for early-stage investors: what happened, a critical read "
-                                 "of the claims, and what it means for diligence. Written and read by AI from public "
-                                 "sources, curated by Steven Woods; every claim links to its source in the written briefing.")
+    desc = desc or pc.get("description", DAILY_DESC)
     ai_note = "This episode is AI-generated: written and voiced by AI from public sources."
     items = []
     for e in episodes:

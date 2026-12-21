@@ -109,7 +109,7 @@ at inference time), a change in the trajectory of the field, or a story that has
     that fails its checks leaves the draft standing. The edition never waits on any of this.
 - **Voices:** briefing am_michael ("Michael", ~131 words a minute), deep dive af_bella ("Bella", ~157), changeable on
   the Tuning page. Script length is set from each voice's measured speed (`audio.voice_wpm`).
-- **Opens as a page in a browser (12-21):** both feeds (`deepdive.xml`, `podcast.xml`) start with an `xml-stylesheet` instruction pointing at `feed.xsl`, which `pipeline/feedpage.py` writes next to them. A browser shows the show, the feed address with a copy button, Apple Podcasts / Overcast / Pocket Casts links and the latest episodes with a player; podcast apps ignore the instruction and read the same RSS at the same URLs.
+- **Opens as a page in a browser (12-21):** both feeds (`deepdive.xml`, `podcast.xml`) start with an `xml-stylesheet` instruction pointing at `feed.xsl`, which `pipeline/feedpage.py` writes next to them. A browser shows the show, the feed address with a copy button, Apple Podcasts / Overcast / Pocket Casts links and the latest episodes with a player; podcast apps ignore the instruction and read the same RSS at the same URLs. Chrome no longer runs XSLT (12-21, the live feed showed "This document cannot be formatted as intended"), so every subscribe button and footer link on the site opens `subscribe.html` instead: plain HTML with both shows, the one-click app links and the feed addresses with copy buttons. feed.xsl stays for Safari and Firefox.
 
 ## Since v0.2.29: drafts, takes, suggestions and the thread (2026-10-28 to 10-30)
 - **The advance draft** (v0.2.31): at 15:30 tomorrow's deep dive is written and checked, and saved to Drive as

@@ -5,7 +5,10 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
-## Unreleased
+## v0.2.80-beta · 2026-12-21
+- **Subscribe buttons open a page in every browser** (12-21: Chrome no longer runs XSLT, so v0.2.78's feed page
+  showed raw XML there). The site's subscribe buttons and footer links open `subscribe.html`: both shows, one-click
+  Apple Podcasts / Overcast / Pocket Casts links and the feed addresses with copy buttons. The feeds keep their URLs.
 
 ## v0.2.79-beta · 2026-12-21
 - **X read again, from Steven's own lists** (Steven, 12-21: "shall we do B, and A plus C as you suggest"). A
