@@ -82,12 +82,26 @@ def approval_actions(reply_topic: str, job_id: str, nonce: str) -> list:
              "clear": True}]
 
 
+def _post_strict(url: str, payload: dict, timeout: int = 20) -> bool:
+    """_post that says why: an approval that didn't go out must show its reason (12-20), never the topic."""
+    import httpx
+    r = httpx.post(url, json=payload, timeout=timeout)
+    if r.status_code >= 300:
+        raise RuntimeError(f"ntfy answered HTTP {r.status_code}" + (" (rate limited)" if r.status_code == 429 else ""))
+    return True
+
+
 def send_approval(job_id: str, nonce: str, title: str, summary: str, post=None) -> bool:
+    """The approval notification. Raises with the reason when it can't go out (the runner records it)."""
     topic, reply = topics()
     if not topic or not reply:
-        return False
-    return publish(topic, f"Approve? {title}", summary or job_id, actions=approval_actions(reply, job_id, nonce),
-                   priority=4, tags=("white_check_mark",), post=post)
+        raise RuntimeError("no ntfy topics in the Keychain (run the ntfy-setup job)")
+    try:
+        return publish(topic, f"Approve? {title}", summary or job_id, actions=approval_actions(reply, job_id, nonce),
+                       priority=4, tags=("white_check_mark",), post=post or _post_strict)
+    except Exception as e:  # noqa: BLE001 - re-raised with the topic names scrubbed (they go in the job file)
+        msg = f"{type(e).__name__}: {e}".replace(topic, "<topic>").replace(reply, "<reply>")
+        raise RuntimeError(msg[:180]) from None
 
 
 def parse_answers(lines: list) -> dict:

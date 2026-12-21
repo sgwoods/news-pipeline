@@ -5,7 +5,7 @@ Return JSON with exactly these keys:
   "headline": "An English news headline for this item: at most 12 words, specific (who did what), no clickbait, no quotation marks. Translate if the item is not in English.",
   "claim": "The specific thing said, found, released, or changed. Names and numbers. At most 45 words.",
   "so_what": "Concrete implication for companies/investors: cost structure, unit economics, headcount/burn, moats, a diligence question to ask, policy tailwinds. At most 45 words. Write 'Little direct investor relevance.' if so.",
-  "agenda_flag": "The source's incentive, conflict, or slant (lab staff on their own lab's results; a bear who reads everything downward; a company announcing its own product). At most 25 words. Empty string if there is no meaningful incentive or slant.",
+  "agenda_flag": "The source's incentive, conflict, or slant (lab staff on their own lab's results; a bear who reads everything downward; a company announcing its own product). At most 25 words. Name the specific incentive. Empty string if there is no meaningful incentive or slant: never a neutral-stance note such as 'reporting neutral but may amplify the company's narrative' or 'no clear conflict noted'.",
   "tag": "FULL READ" or "SUMMARY ONLY",
   "importance": 1-5 (5 = changes a diligence question or a portfolio company's position; 4 = specific, new and quantified; 3 = useful context; 2 = minor; 1 = repeat of a known argument with no new evidence, or too little content),
   "novelty": "new" or "repeat",

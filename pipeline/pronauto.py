@@ -266,12 +266,30 @@ def checked_table(root: Path, table: dict, log=print, label: str = "briefing", s
     return {**table, **{b["key"]: b["proposed"] for b in bad}}
 
 
+def rounded(cfg: dict, parts: list, log=print, label: str = "briefing") -> list:
+    """The parts with repeated figures said shorter after their first mention (numround.shorten; critic 12-19 6B).
+    Off with audio.round_repeats: false. Never fails the voicing: on any error the parts are returned as they are."""
+    if not ((cfg or {}).get("audio") or {}).get("round_repeats", True):
+        return parts
+    from . import numround
+    try:
+        out, changes = numround.shorten(parts)
+    except Exception as e:  # noqa: BLE001 - a shorter figure is never a reason to lose the audio
+        log(f"figures: repeat rounding skipped ({label}): {type(e).__name__}: {e}"[:240])
+        return parts
+    if changes:
+        log(f"figures: {len(changes)} repeated figure(s) said shorter ({label}): "
+            + "; ".join(f"{b} -> {a}" for _, b, a in changes[:8]))
+    return out
+
+
 def finalize(root: Path, cfg: dict, parts: list, day: str, log=print, label: str = "briefing") -> tuple:
     """The spoken parts for voicing, with step 1 applied: [(name, spoken)] and the entries auto-added. Never fails the
     voicing: on any error the parts are spoken with the table as it is."""
     from . import speech
     table = checked_table(root, speech.load_table(root), log=log, label=label)
-    said = [(n, speech.spoken(t, table)) for n, t in parts]
+    parts = rounded(cfg, parts, log=log, label=label)
+    said = [(n, speech.spoken(t, table, phonemes=True)) for n, t in parts]
     if not pcfg(cfg)["auto"]:
         return said, []
     try:
@@ -282,7 +300,7 @@ def finalize(root: Path, cfg: dict, parts: list, day: str, log=print, label: str
     if added:
         log(f"pronunciation: auto-added {len(added)} ({label}): {describe(added)}")
         table = checked_table(root, speech.load_table(root), log=lambda *_: None, label=label)
-        said = [(n, speech.spoken(t, table)) for n, t in parts]
+        said = [(n, speech.spoken(t, table, phonemes=True)) for n, t in parts]
     return said, added
 
 

@@ -25,7 +25,8 @@ fetch: it is not in the run's `per_source`, so source health and the yield repor
 is listed in the fetch stage's `cadence` record instead of `skipped` (which means the budget ran out). A weekly,
 monthly or occasional fetch looks back to the last fetch under cadence (data/state/source-cadence.json, written after
 each fetch stage from the sources that answered), so nothing is lost between fetches, as far as the feed still holds
-it. Push and shared channels: an email cannot be "not fetched", so only `paused` applies to a newsletter (its issues
+it. A failed fetch of such a source counts as its check (12-21): it is tried again one period later, not
+every day, so an account that never answers can be checked weekly (`<key>|tried` in the same state file). Push and shared channels: an email cannot be "not fetched", so only `paused` applies to a newsletter (its issues
 are dropped as they arrive, still marked read); Bluesky list members come with their list's daily feed, so only
 `paused` applies to them (their posts are dropped). Other cadences there read as daily and `list` says so.
 
@@ -41,6 +42,7 @@ from urllib.parse import urlsplit
 
 FILE = "source_decisions.yaml"
 STATE = "data/state/source-cadence.json"
+TRIED = "|tried"                                 # state key suffix: the last failed check (12-21)
 PROPOSED = "data/state/source-decisions-proposed.yaml"
 CADENCES = ("daily", "weekly", "monthly", "occasional", "annual", "paused")   # annual: a yearly report (12-15)
 PERIOD = {"daily": 1, "weekly": 7, "monthly": 30, "occasional": 90, "annual": 365}
@@ -218,15 +220,25 @@ def record(root, per_source: list, today=None, entries: list | None = None) -> i
         return 0
     st = load_state(root)
     t = _today(today).isoformat()
-    n = 0
+    n = tried = 0
     for s in per_source or []:
-        if s.get("status") != "ok":
-            continue
         e = find(decided, s.get("person") or "", channel(s.get("kind", "")), s.get("url") or "")
-        if e and st.get(key(e)) != t:
+        if not e:
+            continue
+        # A failed fetch of a weekly / monthly / occasional source counts as its check (Steven, 12-21, on three
+        # accounts that never answer: "skip them on a daily basis but check in on these weekly"): it is tried again
+        # one period later, not every day. The lookback still runs from the last fetch that answered (key(e)).
+        if s.get("status") != "ok" and e["cadence"] == "paused":
+            continue
+        if s.get("status") != "ok":
+            if st.get(key(e) + TRIED) != t:
+                st[key(e) + TRIED] = t
+                tried += 1                               # saved, but n counts fetches that answered
+            continue
+        if st.get(key(e)) != t:
             st[key(e)] = t
             n += 1
-    if n:
+    if n or tried:
         p = Path(root) / STATE
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(st, indent=1, sort_keys=True) + "\n", "utf-8")
@@ -247,7 +259,8 @@ class Plan:
         if e and (push or (chan in PUSH)) and e["cadence"] != "paused":
             e = None                                     # a push channel: only `paused` applies
         last = self.state.get(key(e)) if e else None
-        if not due(e, last, self.today):
+        tried = self.state.get(key(e) + TRIED) if e else None
+        if not due(e, max(str(last or ""), str(tried or "")) or None, self.today):   # ISO dates: the later one
             self.skipped.append(f"{name or handle or url} ({e['cadence']})")
             return False, default_hours, e
         return True, lookback_hours(e, last, self.today, default_hours), e

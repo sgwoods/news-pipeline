@@ -14,7 +14,7 @@ import shutil
 from email.utils import format_datetime
 from pathlib import Path
 
-from . import brand
+from . import brand, feedpage
 
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -1073,7 +1073,7 @@ def build_podcast(root: Path, cfg: dict, out: Path, episodes: list, base_url: st
             + (f"<itunes:duration>{dur}</itunes:duration>" if dur else "")
             + (f'<podcast:transcript url="{base}/audio/{e["vtt"]}" type="text/vtt"/>' if e.get("vtt") else "")
             + f"<itunes:episodeType>{e.get('type', 'full')}</itunes:episodeType><itunes:explicit>false</itunes:explicit></item>")
-    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>' + feedpage.STYLESHEET_PI +
            '<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" '
            'xmlns:content="http://purl.org/rss/1.0/modules/content/" '
            'xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>'
@@ -1086,4 +1086,5 @@ def build_podcast(root: Path, cfg: dict, out: Path, episodes: list, base_url: st
            "</itunes:category><itunes:explicit>false</itunes:explicit><itunes:type>episodic</itunes:type>"
            + "".join(items) + "</channel></rss>")
     (out / feed).write_text(xml, "utf-8")
+    (out / feedpage.XSL_NAME).write_text(feedpage.build_xsl(root), "utf-8")   # the browser view of both feeds (12-21)
     return f"{base}/{feed}"

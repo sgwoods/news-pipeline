@@ -26,7 +26,7 @@ Shape (in this order; each section is a short exchange of 4 to 8 turns that ends
 5. "so_what": our read, as an editorial "we": what it means for builders and investors, one question worth exploring in diligence (a suggestion, not an instruction), and where the two voices still disagree (about {{w_sowhat}} words).
 6. "watch": the two or three things that would settle it, and when we might know (about {{w_watch}} words).
 
-For the ear: each turn is one to four sentences; no sentence over 30 words; at most two numbers per sentence; name at most three companies or people in a list; no parentheses, no lists, no URLs, no markdown. Speakers address each other by name now and then, not every turn. No greeting, no opener and no sign-off: those are added separately.
+For the ear: each turn is one to four sentences; no sentence over 30 words; at most two numbers per sentence; name at most three companies or people in a list; no parentheses, no lists, no URLs, no markdown. Speakers rarely address each other by name: a few times in the episode at most, and only as the first word of a turn ("{{host}}, ..."), never in the middle or at the end of a sentence. No greeting, no opener and no sign-off: those are added separately.
 
 Return ONLY JSON:
 {"title": "episode title, at most 10 words",

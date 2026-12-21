@@ -36,7 +36,7 @@ Every step runs in the morning run, before the email and the audio.
 | Cut or flag | `factcheck.check` | If a figure is still untraced, the sentence is cut in factual sections (day in brief, Top of mind, What happened, Worth knowing, In brief, Recommended reading). A "who they are" intro (italics) is one unit, so cutting it never takes the news sentence after it, and "Rep." or "U.S." doesn't end a sentence. In headlines and analysis (Evidence check, Our read, views, Open questions) it's flagged at this stage; the fidelity gate (4g) then trims a headline's or bold lead's untraced figure. A Sources line (outlets' own titles) isn't checked. |
 | Number check | `pipeline/numbers.py` | A stated difference that doesn't add up is corrected. Changes and near-twin figures are flagged. |
 | Quotes | `fidelity.verify_quotes` (at save, and again in 4g) | Words in quotation marks (double, or single quotes that open after a space) must appear word for word in the source material: the fetched items and the articles the reader read (until 12-15 only the items' teasers, so all six December "quotes not found" were real quotes). If they don't: in a factual part, when the sentence gives them as someone's words ("says", "told", "wrote"...), that sentence, or just its clause before or after a semicolon, is cut; otherwise (headlines, analysis, one- or two-word terms, a phrase nobody is said to have spoken) the quotation marks come off and the words stay as a paraphrase. |
-| Speech | `pipeline/speech.py` | Prices, rates, ranges and model sizes are spoken correctly ("two dollars for input and ten for output"). Model and chip names are said the way people say them (GPT-4o "four-oh", GB300 "G B three hundred"), and a comma after a number is kept as a pause, not read as a thousands separator (v0.2.56). Acronyms of 3-4 letters that start with A are spelled out with "Ay" (AMD "Ay M D") so the voice doesn't read the A as the article; "AI" is left alone (v0.2.61). Since 12-15: "10^25" is "ten to the twenty-fifth", "8-GW" "eight-gigawatt", WER becomes "word error rate", VLA "V L A", 4D "four D" and R&D "R and D", "USD" after dollars is dropped, and typed takes get sentence capitals and lose a trailing "...". |
+| Speech | `pipeline/speech.py` | Prices, rates, ranges and model sizes are spoken correctly ("two dollars for input and ten for output"). Model and chip names are said the way people say them (GPT-4o "four-oh", GB300 "G B three hundred"), and a comma after a number is kept as a pause, not read as a thousands separator (v0.2.56). Acronyms of 3-4 letters that start with A are spelled out with "Ay" (AMD "Ay M D") so the voice doesn't read the A as the article; "AI" is left alone (v0.2.61). Since 12-15: "10^25" is "ten to the twenty-fifth", "8-GW" "eight-gigawatt", WER becomes "word error rate", VLA "V L A", 4D "four D" and R&D "R and D", "USD" after dollars is dropped, and typed takes get sentence capitals and lose a trailing "...". Since 12-20 (`pipeline/numround.py`, critic 12-19 6B): a figure with 3+ significant digits repeated in the same story is said rounded after its first mention ("nearly 400 repositories" for the second "385 repositories", one significant figure or two, within 5%), and a round dollar figure the episode says 3+ times drops its currency on later mentions ("45 billion", "that 1 trillion"); the script and the written edition keep every figure exact, and takes, quotations, hedged figures, ranges, prices, percentages and years are never changed. |
 | Pronunciation review | `pipeline/pronreview.py` | Weekly, in the Saturday critic email (top ten), and on demand with `./np pronounce review [DAYS]`. Offline, from the week's files: names the listen check didn't hear as written (`listen.recent_names`), the odd tokens `speech.lint` logged before voicing, prefix compounds written solid that the voice's G2P (misaki) reads with a reduced prefix ("pretraining" said "prih-training"; the hyphenated form gets "pree-training"; Whisper hears both the same, so the listen check can't catch it), and words misaki has no entry for (the voice falls back to espeak's guess). Each candidate comes with an example and, where one can be derived, a proposed `pronunciations.yaml` entry checked to change what the voice says. Entries are applied by hand. |
 | Pronunciation auto and research | `pipeline/pronauto.py` | Daily. Before voicing (edition and deep dive): prefix compounds misaki reads with a reduced prefix are added to `pronunciations.yaml` (hyphenated, verified by misaki), and the same voicing uses them. Unknown words that split into two known words (hyphenated form fully known, same consonants as espeak's guess, more than a stress change) are only proposals for research, since misaki can't tell a wrong espeak guess from a right one. After the email: up to 8 remaining unknown names and split proposals a day are researched by Claude with web search; an answer is added only with a source page that loads (`# source: <url>, <date>`), "fine" is recorded, and unsourced words become numbered questions in the Saturday critic email. Decisions in `data/pronunciation/decisions.jsonl`; nothing is researched twice. `./np pronounce auto [DAY] [--dry]`. |
 | Acronym check | `pipeline/pronreview.py`, `pipeline/pronauto.py` | Before each voicing, and on demand with `./np pronounce check [DAYS]`. Acronym entries in `pronunciations.yaml` spelled letter by letter ("API: [Ay](/ˈA/) P I") are run through misaki and its espeak fallback; one that does not come out as the acronym's letter names (12-19: bare "Ay" was read "eye", so API was said "I P I") is voiced as letters that day, in memory only, and listed with a proposed fix in `data/pronunciation/lint.json` and the Saturday critic email. Researched entries are checked the same way before they are added. The listen check turns respellings back into the real spelling first, so a respelled acronym is checked as itself. |
@@ -224,17 +224,35 @@ check (4h), before the audio and the send:
 
 - **Record.** Every sent edition (a non-test send in the email log; 12-08 was built and never sent) is parsed into
   its factual sentences (top lines, Must read headlines, What happened, Who they are, Worth knowing, In brief,
-  Money, the deep dive and its source notes; never Evidence check, Our read or the views). Each claim keeps its
+  Money, the deep dive and its source notes; The case for / The case against are recorded but never count as
+  presented-as-new (12-20); never Evidence check, Our read or the views). Each claim keeps its
   entity, predicate, value, source URLs and outlet, the source's own date (raw archive or byline), the day and the
   sentence, in `data/ledger/claims.jsonl`. "Over $1T", "nearly 30%" and "if ... would" figures are kept but never
   held to.
 - **Restated as news**: a sentence presented as new (a headline, a top line, a first sentence) whose every claim an
   edition of the last 10 days already carried, in a story not labelled developing. When the whole story is restated
   from the same source, it gets the "Developing story" label; otherwise it is listed. A developing Must read whose
-  What happened has no new claim is listed too.
+  What happened has no new claim is listed too. Since 12-20, a headline whose figures (two or more) all repeat one
+  earlier story is listed too, even when it adds something else ("Databricks raises $4B at $236B, open-sources Unity
+  Ontology." on 12-19 after 12-17's Money item); it is never labelled, since the story does carry news.
 - **Contradiction**: the same entity and predicate (a revenue, a valuation, a round, a rating, a date...) with a
   different value, from the same source, or from a source not dated after the earlier one, in the last 30 days.
   Listed for Steven ("ledger: for Steven: ...") and never rewritten.
+- **Drift** (since 12-20; weekly critic 12-19, suggestion 2): the same fact retold as a different fact, which the
+  contradiction check (same predicate, different value) can't see. Listed for Steven, never rewritten, counted in the
+  scorecard flags.
+  - *Reframed figure*: a percentage with the same entity and value as one of the last 10 days under a different
+    predicate, which no edition gave it before. A miss against a target keeps its scope: 12-13's "enterprise sales
+    fell 42% short of target" retold on 12-18 as "Q4 revenue is reportedly 42% behind target". Limited to target
+    misses and values that aren't multiples of 5 (money anchors and round percentages are too loose; on the 45-day
+    replay they only produced the anchor's own mistakes).
+  - *Lawsuit grounds*: a suit by the same plaintiff (state attorneys general are one plaintiff) said to be over
+    something sharing no word with what an edition of the last 30 days said: 12-16 "over 'ultrahazardous activity'",
+    12-19 "State AGs are suing over SB 27 compute caps."
+  - Not caught: 12-16's "eight AI developers" (the defendants) against 12-17's "four state attorneys general" (the
+    plaintiffs) are two different counts, not one count changed, so neither check can hold them to each other.
+  Replay of the last 14 editions (12-06..12-20): 3 flags before, 6 after (the three cases above); 45 editions: 6
+  before, 9 after, no new false positive.
 - **Legitimate update**: a newer source, or the sentence says so ("again", "revised", "now", "up from"...): recorded
   as superseding the old value; not flagged.
 - **Counters**: each "day N · first in the briefing <date>" is recomputed from the archive's thread and fixed in
@@ -258,6 +276,18 @@ independently validated" against "independently checked" (and the reverse), and 
 the item gives. Deterministic, flag only (never a cut or a block), like `cross_day`: logged as "consistency: review:
 inside the edition", in `./np consistency`, in the pre-send audit's contradictions and the scorecard's
 "Contradictions inside the edition" (target 0). Over the 11-01 to 12-20 archive it flags 12-14 (one) and 12-19 (three).
+
+## 4k. Source links readers can use (since 12-20, on dev)
+The critic of 12-19 found links no reader can use: a template page ("current-november-19-2026-template-duplicate-
+dont-replace", 12-19; "ainews-template-substack-style", 12-15), the AI Daily Brief homepage as a story's source
+(12-18), an `email:010201a2…` id (12-17), and an MIT Technology Review piece whose URL dates it 2026/08/18 run as
+news on 12-14. `linkhygiene.py` checks every citation of the selected stories before the editorial writes: a junk
+link is replaced by the record's next good link, or dropped with its label kept; a lead whose URL date is more than
+21 days old (`link_hygiene.stale_days`) keeps its place but shows its date, since a URL date is a fact while
+demoting would hide a story the selection chose. `save_briefing` unlinks any junk link left. Rule-based, no network.
+Logged as "link hygiene:", saved in `data/audit/DAY-links.json`; scorecard "Junk or stale-dated source links shown
+to readers" (target 0). Over the 12-07 to 12-20 editions it finds 9 junk links and 2 stale-dated items, all real;
+the one false positive found on the wider archive (`qwen.ai/blog?id=…`, 11-16) is excluded by rule.
 
 ## 5. Privacy gate: the one check that blocks
 `links.py`, `mailer.privacy_gate`, `publish.scan_site`, `stages.scrub_private`: private names, the owner's

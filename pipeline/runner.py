@@ -47,6 +47,7 @@ REPROMPT = dt.timedelta(minutes=20)
 DIALOG_SECONDS = 600                  # for the end-of-day check (no dialog if an answer would land after DAY_END, 23:30)
 DIALOG_SHOWN = 1140                   # the dialog stays up 19 min; REPROMPT (20 min) asks again right after
 PHONE_DIALOG = 90                     # with phone approvals on, the Mac dialog is short: the runner keeps ticking
+PHONE_NOT_SENT = "phone link not sent: "  # phone_check result prefix when the send failed (dashboard, Needs you)
 PHONE_ITERATIONS = 300_000            # PBKDF2 rounds on the phone page (pipeline/runner.py phone_proof)
 EARLIEST = dt.time(5, 0)              # production jobs run once the morning edition is out (no fixed hour after that)
 APPROVED = "data/queue/approved"      # early approvals, signed with a key in this Mac's Keychain (see below)
@@ -716,21 +717,38 @@ class Runner:
         return self._sign(job, self.now().date().isoformat() + "|phone")[:40]
 
     def _phone_send(self, job: dict, raw: dict, src: Path) -> None:
-        """Email the approval link once per job and day (it is good for today only)."""
+        """Send the approval link once per job and day (it is good for today only). A send that fails is retried
+        on the next tick, and why it failed goes in the job file (phone_check: "phone link not sent: ...") so the
+        dashboard shows it; until a link is out, the Mac dialog is the long one (12-20: a failed ntfy send left
+        Steven with a 90 s dialog every 20 minutes for 6 hours, and he never saw it). Always returns None."""
         if not self.phone:
             return
         day = self.now().date().isoformat()
-        if raw.get("phone_sent") == day:
+        if raw.get("phone_sent") == day or job.get("phone_sent") == day:
+            job["phone_sent"] = day
             return
         title = f"{job['recipe']} {' '.join(v for v in job['args'].values() if v)}"[:160]
+        why = ""
         try:
             ok = self.phone.send(job["id"], self._nonce(job), title, self.summary(job)[:1400])
-        except Exception:  # noqa: BLE001 - the Mac dialog still works
-            ok = False
+            if not ok:
+                why = "the phone service refused the message"
+        except Exception as e:  # noqa: BLE001 - the Mac dialog still works
+            ok, why = False, f"{type(e).__name__}: {e}"
         if ok:
             raw["phone_sent"] = day
             job["phone_sent"] = day
             _write(src, {**raw, **{k: job[k] for k in ("phone_sent",)}})
+            return
+        job["phone_check"] = {"at": self.now().isoformat(timespec="seconds"),
+                              "result": f"{PHONE_NOT_SENT}{why}"[:200], "answered": ""}
+        raw["phone_check"] = job["phone_check"]
+        with contextlib.suppress(OSError, ValueError):
+            _write(src, {**_load(src), "phone_check": job["phone_check"]})
+
+    def _phone_out(self, job: dict) -> bool:
+        """The approval link reached the phone service for this job today."""
+        return bool(self.phone) and job.get("phone_sent") == self.now().date().isoformat()
 
     def _phone_answer(self, job: dict, src: Path | None = None) -> str:
         """'approve' or 'reject' when the phone page sent a valid proof for this job today; else ''. Why not is kept
@@ -778,7 +796,7 @@ class Runner:
         return a
 
     def _dialog(self, job: dict, summary: str) -> str:
-        if self.phone:
+        if self._phone_out(job):                   # the short dialog only when the phone link really went out
             try:
                 return self.ask(job, summary, PHONE_DIALOG)
             except TypeError:

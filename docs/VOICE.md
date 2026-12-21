@@ -96,6 +96,15 @@ other readings appear only where the facts allow more than one, and an advocate'
   (target 0). A view is still taken, as "we think" or "it looks like".
 - **The cold open is a teaser**, a fact or a question in one or two sentences, never the verdict; a verdict is
   rejected and the older opening line used (`scriptcraft.py`).
+  A cold open whose figures come back in the intro's first two sentences (12-19: $2T and $1T in both) is dropped
+  after the script is written, with no new model call (`audio.cold_open_repeats`).
+- **Fixed lines rotate.** The AI disclosure after "I'm Michael", the sign-off and the hand-off to the deep dive each
+  come from a pool of 8 (`audio.DISCLOSURES`, `OUTROS`, `HANDOFFS`), picked by date, so none repeats within 7 days.
+  Every disclosure still says the show is written and read by AI, from public sources; every hand-off keeps "takes
+  you through today's deep dive" (the combined episode looks for it). "On today's AI Briefing." stays fixed.
+- **Spoken story order.** Each main story in the episode: what happened, one sentence on why investors or builders
+  should care, how well it holds up, our view, then the early-stage detail. Only the spoken script; the written
+  edition keeps its own order.
 - **Stock-phrase rotation.** Formula lines the critic heard day after day, and any five-word run repeated on four of
   the last seven scripts, are named to the script writer as phrases to avoid; the scorecard counts any still
   repeated. Craft numbers (repeats, filler, sentence and paragraph length) are measured against the newsletters we

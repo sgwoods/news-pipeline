@@ -118,19 +118,50 @@ def _adjectival(after: str) -> bool:
     return w[0].islower() or w in ("Series",)
 
 
+def _under_a_dollar(a: str) -> bool:
+    """'0.105', '.6', '0.60': a dollar amount written with a fraction and nothing before the point but zero."""
+    whole, _, frac = a.replace(",", "").partition(".")
+    return bool(frac) and frac.isdigit() and whole in ("", "0") and int(frac) > 0
+
+
+def _cents(a: str) -> str:
+    """'0.105' -> 'ten point five', '0.60' -> 'sixty', '0.005' -> 'zero point five': the amount in cents, in words.
+    12-18: "$0.105 per million tokens" was read "zero point one zero five dollars", four times."""
+    frac = a.replace(",", "").partition(".")[2].ljust(2, "0")
+    whole, rest = frac[:2], frac[2:].rstrip("0")
+    return num_words(str(int(whole)) + ("." + rest if rest else ""))
+
+
+# 12-17: "$600M ARR" was read "six hundred million dollars Ay R R": a recurring-revenue figure after an amount is
+# said in words. ARR on its own ("the ARR figures") is left to pronunciations.yaml, said as letters.
+_RECURRING = {"ARR": "annual recurring revenue", "MRR": "monthly recurring revenue"}
+_AMOUNT_RR = re.compile(r"((?:US\$|C\$|CA\$|\$|€|£|¥)\s?" + NUM + r"(?:\s?" + _SUF + r")?)\s+(?:in\s+)?(ARR|MRR)(?![\w'’-])")
+
+
+def recurring(text: str) -> str:
+    """'$600M ARR' -> '$600M in annual recurring revenue' (also '$50M in ARR', MRR); the amount is expanded later."""
+    return _AMOUNT_RR.sub(lambda m: f"{m.group(1)} in {_RECURRING[m.group(3)]}", text)
+
+
 def _money(m: re.Match) -> str:
     cur, a, sa, b, sb = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
     unit = CURRENCY.get(cur, "dollars")
     sa = SUFFIX.get(sa or "", "")
     sb = SUFFIX.get(sb or "", "") or sa
+    if b and not sa and unit == "dollars" and _under_a_dollar(a) and _under_a_dollar(b):
+        return f"{_cents(a)} to {_cents(b)} cents"                       # "$0.105 to $0.60" (12-18)
     if b:
         left = num_words(a) + (" " + sa if sa and sa != sb else "")
         return f"{left} to {num_words(b)}{' ' + sb if sb else ''} {unit}"
+    if not sa and unit == "dollars" and _under_a_dollar(a) and len(a.split(".")[1]) != 2:
+        c = _cents(a)                                                  # $0.105 -> ten point five cents (12-18)
+        return f"{c} cent" if c == "one" else f"{c} cents"
     if not sa and "." in a and len(a.split(".")[1]) == 2:              # $0.72, $3.26 -> dollars and cents
         d, c = a.replace(",", "").split(".")
         dollars = int(d or 0)
         if dollars == 0:
-            return f"{int_words(int(c))} cents"
+            return f"{int_words(int(c))} cent{'' if int(c) == 1 else 's'}"
+        unit = unit.rstrip("s") if dollars == 1 else unit                 # "one dollar twenty", not "one dollars"
         return f"{int_words(dollars)} {unit} {int_words(int(c))}" if int(c) else f"{int_words(dollars)} {unit}"
     if not sa and a.replace(",", "") == "1":
         unit = unit.rstrip("s")
@@ -179,6 +210,7 @@ def expand(text: str) -> str:
     t = re.sub(r"([$€£]" + NUM + r"(?:\s?[kKmMbB])?)\s?/\s?([$€£]" + NUM + r"(?:\s?[kKmMbB])?)(?=\s+(?:per|a|/)\s*(?:1M|M|million|1,000,000|thousand|1K|K)?\s*(?:input\s+|output\s+)?tokens)",
                lambda m: f"{m.group(1)} for input and {m.group(2)} for output", t)
     t = gaps(t)
+    t = recurring(t)
     t = _MONEY.sub(_money, t)
     t = _PCT.sub(lambda m: (num_words(m.group(1)) + " to " + num_words(m.group(2)) if m.group(2)
                             else num_words(m.group(1))) + " percent", t)
@@ -298,13 +330,22 @@ _GLUED = re.compile(r"\b([A-Z][a-z]{2,})(\d+(?:\.\d+)?)\b")      # 'Qwen3.8' -> 
 # Acronyms that start with A: the voice reads a lone "A" as the article ("a, M-D" for AMD; Steven, 2026-11-12), so
 # 3-4 letter all-caps words beginning with A are spelled out with "Ay" unless the table or this list says otherwise.
 # Never "AI": the voice reads it right, and "Ay-I" came out as "I.I." on 2026-11-16.
+# 12-20 (critic 12-19): the bare "Ay" this rule wrote is not in misaki's lexicon, and Kokoro's espeak fallback reads it
+# "eye" ("API" heard "I P I"); pronunciations.yaml moved to [Ay](/ˈA/) on 12-19, and so does this rule.
+AY = "[Ay](/ˈA/)"
+# Letter names as misaki says them (pronreview.letter_names), for a plural's last letter ("APIs" -> P [Is](/ˈIz/)).
+LETTER_PH = {"A": "A", "B": "bi", "C": "si", "D": "di", "E": "i", "F": "ɛf", "G": "ʤi", "H": "Aʧ", "I": "I", "J": "ʤA",
+             "K": "kA", "L": "ɛl", "M": "ɛm", "N": "ɛn", "O": "O", "P": "pi", "Q": "kju", "R": "ɑɹ", "S": "ɛs", "T": "ti",
+             "U": "ju", "V": "vi", "W": "dʌbᵊlju", "X": "ɛks", "Y": "wI", "Z": "zi"}
 _A_WORDS = {"ARM", "ASIC", "AWS", "ATM", "AMA", "APAC", "ANSI", "ARPA", "ASAP", "AAPL", "ACE", "ADA", "AIM", "ALL", "AND",
             "ANY", "APP", "ART", "ASK", "AXE", "AGM", "AOL", "AIR", "AREA"}
 _A_ACRONYM = re.compile(r"(?<![\w'’-])A[A-Z0-9]{2,3}(?:s)?(?![\w'’])")   # 3-4 letters: "AI" itself reads fine (11-16: "Ay-I" came out as "I.I.")
 
 
-def spell_a_acronyms(text: str, table: dict | None = None) -> str:
-    """AMD -> Ay M D, AGI -> Ay G I, APIs -> Ay P Is: letters said one by one, the A as "Ay"; words with a table entry
+def spell_a_acronyms(text: str, table: dict | None = None, phonemes: bool = False) -> str:
+    """AMD -> [Ay](/ˈA/) M D, APIs -> [Ay](/ˈA/) P [Is](/ˈIz/): letters said one by one, the A as inline phonemes
+    (a bare "Ay" is read "eye", 12-19) when `phonemes` is set, as every voicing path does; without it the plain
+    "Ay M D" form (tests/test_listen.py pins it); words with a table entry
     (any case) and pronounceable ones in _A_WORDS are left to the table or the voice."""
     known = {k.upper() for k in (table or {})}
 
@@ -313,15 +354,30 @@ def spell_a_acronyms(text: str, table: dict | None = None) -> str:
         base = w[:-1] if w.endswith("s") else w
         if base in known or base in _A_WORDS or w in known:
             return w
-        return "Ay " + " ".join(base[1:]) + ("s" if w.endswith("s") else "")   # spaces, like the table's "Ay G I": hyphens were misread
+        if not phonemes:                                     # the old plain form ("Ay M D"), kept for callers that ask for it
+            return "Ay " + " ".join(base[1:]) + ("s" if w.endswith("s") else "")
+        toks = [AY] + list(base[1:])
+        if w.endswith("s"):                                  # "APIs": the last letter's name plus its plural ending
+            last = LETTER_PH.get(toks[-1]) if len(toks) > 1 else None
+            toks[-1] = f"[{toks[-1]}s](/ˈ{last}{_plural(last)}/)" if last else toks[-1] + "s"
+        return " ".join(toks)                                # spaces, like the table's entries: hyphens were misread
     return _A_ACRONYM.sub(sub, text)
 
 
-def spoken(text: str, table: dict) -> str:
+def _plural(ps: str) -> str:
+    """The same rule as pronreview.plural_ending: "Fs" -> s, "Xs"/"Ss"/"Hs" -> ɪz, otherwise z."""
+    if ps.endswith(("s", "ʧ", "ks")):
+        return "ɪz"
+    return "s" if ps.endswith(("f", "t", "k", "p")) else "z"
+
+
+def spoken(text: str, table: dict, phonemes: bool = False) -> str:
     """Pronounce first (so names like 'GPT-6.1 Sol' can have entries), then spell acronyms that start with A, then
     expand figures. A name glued to its version number is split first, so the table's entry for the name applies and
-    the number is read as a number."""
-    return tidy(expand(spell_a_acronyms(pronounce(_GLUED.sub(r"\1 \2", text), table)[0], table)))
+    the number is read as a number; a recurring-revenue figure ("$600M ARR") is put in words before the table's ARR
+    entry can apply. `phonemes`: A-acronyms the table lacks get the letter A as [Ay](/ˈA/) (the voicing paths)."""
+    return tidy(expand(spell_a_acronyms(pronounce(recurring(_GLUED.sub(r"\1 \2", text)), table)[0], table,
+                                        phonemes)))
 
 
 _ODD = re.compile(r"\b(?:[A-Za-z]+\d+[A-Za-z\d.]*|[A-Z]{4,}|[a-z]+[A-Z][A-Za-z]+)\b")

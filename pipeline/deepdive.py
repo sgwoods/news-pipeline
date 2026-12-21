@@ -12,7 +12,7 @@
            feed lists it as a bonus episode "Deep dive: <title>" right after that day's briefing.
 
     ./np deepdive [DAY] [--topic "..."] [--force]
-config.yaml deepdive: {enabled, max_per_week, minutes, avoid_repeat_days, web, timeout_seconds}
+config.yaml deepdive: {enabled, max_per_week, minutes, avoid_repeat_days, web, timeout_seconds, max_spoken_words}
 """
 from __future__ import annotations
 
@@ -37,7 +37,8 @@ OUTRO = ("That's the deep dive, and today's AI Briefing. Every source is linked 
 def dcfg(cfg: dict) -> dict:
     return {"enabled": True, "max_per_week": 7, "minutes": 10, "max_minutes": 13, "avoid_repeat_days": 21, "web": True,
             "timeout_seconds": 1800, "technical_themes": list(TECH_THEMES), "hook_days": 7, "prefer_fresh_hook": True, "news_per_week": 2,
-            "fallback": True, "drop_broken": True, "explainers_ahead": 3, "candidates": 8, **(cfg.get("deepdive") or {})}
+            "fallback": True, "drop_broken": True, "explainers_ahead": 3, "candidates": 8, "advance_retries": 1,
+            "max_spoken_words": 1700, **(cfg.get("deepdive") or {})}
 
 
 # Technical explainers for investors and business people (Steven, 2026-10-31): the pick prompt keeps one such
@@ -117,7 +118,8 @@ def stale_opening(text: str, day: str, days: int = 7) -> str:
 # ---------- the weekly flagship (Steven, 2026-10-27): Saturday's deep dive as a two-voice, ~22-minute episode ----------
 def fcfg(cfg: dict) -> dict:
     return {"enabled": True, "weekday": 5, "minutes": 22, "max_minutes": 26, "host_name": "Bella",
-            "sceptic_name": "Michael", "sceptic_voice": "am_michael", **(dcfg(cfg).get("flagship") or {})}
+            "sceptic_name": "Michael", "sceptic_voice": "am_michael", "max_spoken_words": 3300,   # 22 min at ~150 wpm
+            **(dcfg(cfg).get("flagship") or {})}
 
 
 def icfg(cfg: dict) -> dict:
@@ -133,7 +135,9 @@ INTERJECTIONS = (
     "briefing's host, breaks in {turns} times with the question a careful listener would ask: he asks for the evidence, "
     "names what is self-reported, presses on the weakest step; {host} answers and carries the section. He is fair, "
     "not contrarian for its own sake, and concedes when the evidence holds. One to four sentences per turn; "
-    "speakers may use each other's names now and then. Return those sections as \"turns\" "
+    "names are rare: at most twice in the whole exchange, only as the first word of a turn (\"{host}, ...\"), never "
+    "in the middle or at the end of a sentence (12-21: \"That establishes identity, Michael, not an off switch\" "
+    "sounded wrong read aloud). Return those sections as \"turns\" "
     "([{{\"section\": \"evidence\", \"speaker\": \"host\", \"text\": \"...\"}}, {{\"section\": \"evidence\", "
     "\"speaker\": \"sceptic\", \"text\": \"...\"}}, ...]) and leave them out of \"sections\"; every other section "
     "stays a single passage by {host}.\n")
@@ -187,6 +191,19 @@ def flagship_opener(day: str, title: str, cfg: dict) -> str:
             "Like the briefing, it is written and read by AI, from public sources.")
 
 
+def dive_opener(day: str, title: str, cfg: dict, flag: bool, parts: list) -> str:
+    """The dive's opening line: the flagship's two-voice opener on the weekly flagship only; any other dive (daily,
+    with or without the sceptic's interjections) says "deep dive" and, with interjections, who stays on. Used when the
+    dive is written and when it is revoiced (critic 12-19: daily dives revoiced after a fact-check choice opened with
+    "This is the AI Briefing weekly deep dive")."""
+    if flag:
+        return flagship_opener(day, title, cfg)
+    first = opener(day, title, cfg.get("audio") or {})
+    if any(n.endswith("~sceptic") for n, _ in parts):
+        first = first.rstrip() + f" {fcfg(cfg)['sceptic_name']} stays on to test the evidence."
+    return first
+
+
 class _TwoVoices:
     """An engine that voices each part with the host or the sceptic, by the part's name ('...~sceptic')."""
     def __init__(self, host, sceptic, names):
@@ -228,6 +245,150 @@ def opener(day: str, title: str, acfg: dict | None = None) -> str:
     me = f" I'm {host}." if host else ""
     return (f"{thanks}This is the AI Briefing deep dive for {d.strftime('%A, %B')} {d.day}: {title.rstrip('.')}.{me} "
             "Like the briefing, it is written and read by AI, from public sources.")
+
+
+# ---------- length budget (weekly critic 12-19, suggestion 4) ----------
+# The daily dive aims at ~10 minutes. Over deepdive.max_spoken_words (default 1700, Opener and Outro included,
+# Steven's take never counted or cut) the script is trimmed before recording by dropping whole spoken paragraphs of
+# the lowest value. Deterministic; never fails the dive: on any error the untrimmed script goes ahead.
+_RECAP = re.compile(r"\b(?:to recap|in short|in sum|to sum up|put simply|in other words|the bottom line|"
+                    r"so again|once more|as we said|as I said|to be clear|to repeat|that is to say)\b", re.I)
+_EXAMPLE = re.compile(r"\b(?:another example|a second example|for another|for instance|similarly|likewise|"
+                      r"the same goes for|a similar|another case|think of it (?:like|as))\b", re.I)
+_EVIDENCE = re.compile(r"\d|\"|\u201c|\b(?:according to|reported|said|says|wrote|published|filed|found|measured|"
+                       r"paper|study|filing|benchmark)\b", re.I)
+_ANAPHOR = re.compile(r"^(?:That|This|These|Those|It|Its|So|Which|Then|Here|There|Both|Each|The (?:first|second|"
+                      r"same|other))\b")
+_SECTION_WEIGHT = {"why_today": 1.0, "plainly": 0.0, "evidence": 2.0, "readings": -0.5, "so_what": 0.0, "watch": 1.0}
+_STOP = set("the a an and or but of to in on for with that this is are was were be it its as at by from not "
+            "what which who they their there than then so we you i he she has have had can will would could".split())
+
+
+def _content_words(t: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9']+", t.lower()) if w not in _STOP and len(w) > 2}
+
+
+def trim_to_budget(sections: list, budget: int, fixed_words: int = 0) -> tuple:
+    """(sections, dropped): sections [(name, text)] cut to `budget` spoken words (with `fixed_words` for the Opener
+    and Outro) by leaving out whole paragraphs, lowest value first. Never cut: the first paragraph of any part (so
+    every turn and section keeps its point, and the opening stays), the sceptic's turns, the last paragraph of the
+    closing section, anything when the budget is 0. Value: figures, quotes and named sources up; a recap, a second
+    example or a paragraph repeating another down; a paragraph the next one refers back to ("That ...") is kept.
+    dropped: [(part, words, first words)]. Best effort: it stops when nothing more can go."""
+    from .scriptcraft import split_paragraphs
+    if not budget or not sections:
+        return sections, []
+    paras = [[p.strip() for p in re.split(r"\n\s*\n", split_paragraphs(t)) if p.strip()] for _, t in sections]
+    total = fixed_words + sum(len(p.split()) for ps in paras for p in ps)
+    if total <= budget:
+        return sections, []
+    last = max(i for i, (n, _) in enumerate(sections) if not n.endswith("~sceptic"))
+    words = [_content_words(p) for ps in paras for p in ps]
+    cands = []
+    k = -1
+    for i, ((name, _), ps) in enumerate(zip(sections, paras)):
+        for j, p in enumerate(ps):
+            k += 1
+            if j == 0 or name.endswith("~sceptic") or (i == last and j == len(ps) - 1):
+                continue
+            mine = words[k]
+            overlap = max((len(mine & o) / max(1, min(len(mine), len(o))) for x, o in enumerate(words) if x != k and o),
+                          default=0.0)
+            v = _SECTION_WEIGHT.get(base_section(name), 0.0)
+            v += min(3, len(_EVIDENCE.findall(p))) * 0.7
+            v -= 2.0 if _RECAP.search(p) else 0.0
+            v -= 1.5 if _EXAMPLE.search(p) else 0.0
+            v -= 3.0 * overlap
+            v -= 0.1 * j                                        # later in its part, a little less central
+            if j + 1 < len(ps) and _ANAPHOR.match(ps[j + 1]):
+                v += 3.0                                        # the next paragraph leans on this one
+            cands.append((round(v, 3), -i, -j, i, j))
+    cands.sort()
+    gone = set()
+    dropped = []
+    for _, _, _, i, j in cands:
+        if total <= budget:
+            break
+        p = paras[i][j]
+        gone.add((i, j))
+        total -= len(p.split())
+        dropped.append((sections[i][0], len(p.split()), " ".join(p.split()[:8])))
+    out = [(n, "\n\n".join(p for j, p in enumerate(ps) if (i, j) not in gone))
+           for i, ((n, _), ps) in enumerate(zip(sections, paras))]
+    if total > budget:                                          # still over: whole exchanges in the two-voice parts
+        out, more = _drop_exchanges(out, budget, total)
+        dropped += more
+    return out, dropped
+
+
+_CHALLENGE = re.compile(r"\?|\b(?:who (?:measured|checked|tested|says)|evidence|self-reported|independent|verified|"
+                        r"audited|proof|shown|weakest|sell|conflict|cherry|caveat|but)\b", re.I)
+_CONCEDE = re.compile(r"^(?:Fair enough|That's fair|Fair|Okay|OK|Right|Agreed|Good|Got it)\b", re.I)
+
+
+def _drop_exchanges(sections: list, budget: int, total: int) -> tuple:
+    """Two-voice sections (parts named 'section~speaker'): drop whole exchanges, a turn and the reply after it, so
+    the voices still alternate. Never the section's first turn (its point, and the dive's opening), never the
+    last exchange of the closing section, and every section keeps at least one exchange (the sceptic stays in
+    it). Lowest value first: a concession ("Fair enough") or a reply restating the other turns goes before a turn
+    that asks for the evidence."""
+    runs = {}                                                   # section -> indices of its turns, in order
+    for i, (n, _) in enumerate(sections):
+        if "~" in n:
+            runs.setdefault(base_section(n), []).append(i)
+    if not runs:
+        return sections, []
+    last_sec = base_section(sections[max(i for i, (n, _) in enumerate(sections) if n not in ("Outro",))][0])
+    words = {i: _content_words(t) for i, (_, t) in enumerate(sections)}
+    pairs = []
+    for sec, idx in runs.items():
+        cand = [(idx[k], idx[k + 1]) for k in range(1, len(idx) - 1, 2)]
+        if sec == last_sec and cand and idx[-1] == cand[-1][1]:
+            cand = cand[:-1]
+        if sec == last_sec and cand and len(idx) % 2 == 0:
+            cand = cand[:-1]                                    # the closing exchange stays
+        for a, b in cand:
+            ta, tb = sections[a][1], sections[b][1]
+            mine = words[a] | words[b]
+            others = set().union(*(w for x, w in words.items() if x not in (a, b)))
+            new = len(mine - others) / max(1, len(mine))       # share of words heard nowhere else
+            v = _SECTION_WEIGHT.get(sec, 0.0) + 2.0 * new
+            v += 2.5 if sections[a][0].endswith("~sceptic") and _CHALLENGE.search(ta) else 0.0   # his substance
+            v += min(3, len(_EVIDENCE.findall(ta + " " + tb))) * 0.5
+            v -= 1.5 if _CONCEDE.match(ta) or _CONCEDE.match(tb) else 0.0
+            v -= 2.0 if _RECAP.search(ta + " " + tb) else 0.0
+            v -= 1.0 if _EXAMPLE.search(ta + " " + tb) else 0.0
+            pairs.append((round(v, 3), -a, sec, a, b))
+    pairs.sort()
+    left = {sec: (len(idx) - 1) // 2 for sec, idx in runs.items()}
+    gone, dropped = set(), []
+    for _, _, sec, a, b in pairs:
+        if total <= budget:
+            break
+        if left[sec] <= 1:
+            continue
+        left[sec] -= 1
+        gone |= {a, b}
+        w = len(sections[a][1].split()) + len(sections[b][1].split())
+        total -= w
+        dropped.append((sections[a][0] + " + reply", w, " ".join(sections[a][1].split()[:8])))
+    return [x for i, x in enumerate(sections) if i not in gone], dropped
+
+
+def budget_trim(sections: list, budget: int, fixed_words: int = 0, log=print) -> tuple:
+    """trim_to_budget that can never stop a dive: any error leaves the script as written. (sections, note)."""
+    try:
+        before = fixed_words + sum(len(t.split()) for _, t in sections)
+        out, dropped = trim_to_budget(sections, int(budget or 0), fixed_words)
+    except Exception as e:                                       # noqa: BLE001 (trim, don't fail)
+        log(f"Deep dive: length trim skipped ({type(e).__name__}: {e}); recording as written")
+        return sections, ""
+    if not dropped:
+        return sections, ""
+    after = fixed_words + sum(len(t.split()) for _, t in out)
+    note = (f"length: {before} -> {after} spoken words (budget {budget}), left out {len(dropped)} paragraph(s) or exchange(s): "
+            + " | ".join(f"{base_section(n)} ({w}w) {s}..." for n, w, s in dropped))
+    return out, note
 
 
 # ---------- context ----------
@@ -835,7 +996,7 @@ def draft_tomorrow(root: Path, cfg: dict, log=print) -> dict:
     """The afternoon draft (Steven, 2026-10-29): write and check tomorrow's deep dive now, save it to Drive with
     empty "Steven's take" and "Notes for the editor" sections, and nudge the phone. Voiced in the morning."""
     target = (dt.date.today() + dt.timedelta(days=1)).isoformat()
-    if latest(root, target):
+    if (latest(root, target) or {}).get("status") in ("written", "published"):   # a failed one may be redrafted (12-16)
         return {"skipped": f"{target} already has a deep dive record"}
     item = plan_ahead(root, cfg, target, log=log)
     if not item:
@@ -990,21 +1151,65 @@ def host_names(cfg: dict) -> tuple:
     return tuple(dict.fromkeys(n.split()[0] for n in names if n.strip()))
 
 
+# Failures of the line or the subscription, not of the topic (12-16: "Can't reach the API server (ENOTFOUND)" at
+# 15:30 lost the 12-17 dive). They keep the topic, skip the second topic (it would fail the same way) and leave the
+# advance draft to one retry at the evening check (retry_advance).
+TRANSIENT = {"network": ("enotfound", "can't reach", "cannot reach", "connecterror", "connection refused",
+                         "connection reset", "nodename nor servname", "gaierror", "name resolution", "eai_again",
+                         "network is unreachable", "no route to host", "temporary failure"),
+             "usage": ("usage limit", "limit reached", "hit your limit", "rate limit", "rate_limit", "overloaded"),
+             "timeout": ("timed out", "timeout", "timeoutexpired")}
+
+
+def transient(err) -> str:
+    """'network', 'usage' or 'timeout' when ERR (an exception or its text) is the line or the subscription failing,
+    not the topic; '' otherwise."""
+    t = f"{type(err).__name__}: {err}".lower() if isinstance(err, BaseException) else str(err or "").lower()
+    return next((k for k, words in TRANSIENT.items() if any(w in t for w in words)), "")
+
+
+def _failed_rec(root: Path, day: str, e: Exception, item: dict | None, kw: dict) -> dict:
+    """The record of a dive that raised: in the log, so the dashboard, the morning and the evening retry see why."""
+    rec = {"day": day, "at": dt.datetime.now().isoformat(timespec="seconds"), "status": "failed",
+           "reason": f"{type(e).__name__}: {e}"[:200], "transient": transient(e)}
+    if item:
+        rec["pick"] = {"topic": item.get("topic", ""), "kind": item.get("kind"), "queue_id": item.get("id")}
+    if kw.get("draft"):
+        rec["advance"] = True                    # the afternoon draft (never "draft": that means a draft was written)
+    append_jsonl(root / LOG, [rec])
+    return rec
+
+
+def fallback_topic(root: Path, cfg: dict, day: str, log=print) -> dict | None:
+    """The topic tried when the day's first one fails: the top banked explainer in Up next (explainers_ahead keeps
+    three waiting; they need no news hook, so they hold up best on a bad day), else the top of Up next."""
+    top_up_explainers(root, log, cfg)
+    return next((x for x in queued(root) if str(x.get("kind") or "") in EXPLAIN_KINDS), None) \
+        or ensure_next(root, log, cfg, day)
+
+
 def run_or_next(root: Path, cfg: dict, day: str, log=print, **kw) -> dict:
-    """run(), and when it fails (no live sources, a failed check, the writer down) the next topic in Up next once,
-    so a day is not lost to one bad topic (12-17: one topic, no sources, no deep dive). The failed topic stays
-    marked failed with its reason; Steven sees both in the log and the draft email."""
+    """run(), and when it fails (no live sources, a failed check) the top banked explainer in Up next once, so a day
+    is not lost to one bad topic (12-17: one topic, no sources, no deep dive). The failed topic stays marked failed
+    with its reason; Steven sees both in the log and the draft email. A transient failure (the network, the usage
+    limit, a timeout: 12-16) keeps the topic scheduled for DAY and tries nothing else: the evening retry or the
+    morning run writes it once the line is back."""
     try:
         rec = run(root, cfg, day, log=log, **kw)
     except Exception as e:  # noqa: BLE001 - the writer or the network: try the next topic, then give up
         log(f"Deep dive: first topic failed ({type(e).__name__}: {e})"[:240])
         item = scheduled_for(root, day)
-        if item:
+        kind = transient(e)
+        if item and not kind:
             set_status(root, item["id"], "failed", note=f"{type(e).__name__}: {e}"[:200])
-        rec = {"status": "failed", "reason": f"{type(e).__name__}"}
+        rec = _failed_rec(root, day, e, item, kw)
+        if kind:
+            log(f"Deep dive: {kind} failure, not the topic's: it stays scheduled for {day}"
+                + (f" ({item['topic'][:60]})" if item else "") + "; no second topic now")
+            return rec
     if rec.get("status") != "failed" or not dcfg(cfg).get("fallback", True) or kw.get("topic"):
         return rec
-    nxt = ensure_next(root, log, cfg, day)
+    nxt = fallback_topic(root, cfg, day, log)
     if not nxt:
         log("Deep dive: no second topic in Up next")
         return rec
@@ -1015,9 +1220,33 @@ def run_or_next(root: Path, cfg: dict, day: str, log=print, **kw) -> dict:
     except Exception as e:  # noqa: BLE001
         log(f"Deep dive: second topic failed too ({type(e).__name__}: {e})"[:240])
         set_status(root, nxt["id"], "queued")
+        _failed_rec(root, day, e, nxt, kw)
         return rec
     rec2["fallback_from"] = rec.get("reason", "")
     return rec2
+
+
+def retry_advance(root: Path, cfg: dict, log=print) -> dict:
+    """The evening check (schedule.preflight, 21:00 / 23:00) redrafts tomorrow's dive when the 15:30 draft failed on
+    the line or the subscription (12-16), deepdive.advance_retries times (default once). Nothing when tomorrow is
+    drafted already, when the failure was the topic's (the morning run writes a fresh one), or when the retries are
+    used up. -> draft_tomorrow's result, or {"skipped": why}."""
+    target = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    recs = [r for r in records(root) if r.get("day") == target]
+    if not recs:
+        return {"skipped": f"no advance run for {target}"}
+    last = recs[-1]
+    if last.get("status") != "failed":
+        return {"skipped": f"{target} is {last.get('status')}"}
+    if not last.get("transient"):
+        return {"skipped": f"the draft failed on its topic ({str(last.get('reason', ''))[:80]}); the morning writes one"}
+    tries = sum(1 for r in recs if r.get("status") == "failed" and r.get("transient") and r.get("advance"))
+    allowed = int(dcfg(cfg).get("advance_retries", 1))
+    if tries > allowed:
+        return {"skipped": f"retried {tries - 1} time(s) already; the morning run writes it"}
+    log(f"Deep dive: the {target} draft failed at {str(last.get('at', ''))[11:16]} ({last.get('transient')}: "
+        f"{str(last.get('reason', ''))[:100]}); trying again now")
+    return draft_tomorrow(root, cfg, log)
 
 
 def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool = False,
@@ -1167,6 +1396,14 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         drop = "readings" if any(base_section(s) == "readings" for s, _ in sections) else base_section(sections[-2][0])
         sections = [(s, t) for s, t in sections if base_section(s) != drop]
         notes.append(f"over {cap} words: left out {drop}")
+    budget = int((fc.get("max_spoken_words") if flag else c.get("max_spoken_words")) or 0)   # ~10 min (critic 12-19 #4)
+    if budget and EDITION != "special":          # a special edition keeps its own length
+        t0 = re.sub(r"\s+", " ", str(out.get("title") or pick["topic"])).strip()[:90]
+        fixed = len(dive_opener(day, t0, cfg, flag, sections).split()) + len(outro().split())
+        sections, tnote = budget_trim(sections, budget, fixed, log)
+        if tnote:
+            notes.append(tnote)
+            rec["trimmed"] = tnote.split(",")[0]
 
     # 3b the lines readers see first (email, site) come from the CHECKED body, never from the suggestion text
     from .consistency import check_header
@@ -1193,9 +1430,8 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
             tk = None
     if tk:
         rec["take"] = True
-    first = flagship_opener(day, title, cfg) if flag else opener(day, title, cfg.get("audio") or {})
+    first = dive_opener(day, title, cfg, flag, sections)
     if not flag and any(n.endswith("~sceptic") for n, _ in sections):   # the listener is told who breaks in
-        first = first.rstrip() + f" {fc['sceptic_name']} stays on to test the evidence."
         rec["interjections"] = sum(1 for n, _ in sections if n.endswith("~sceptic"))
     parts = [("Opener", first)] + sections + ([tk] if tk else []) + [("Outro", outro())]
     from .scriptcraft import split_parts
@@ -1452,8 +1688,8 @@ def revoice(root: Path, cfg: dict, day: str, log=print) -> dict | None:
         return None
     data = json.loads(p.read_text("utf-8"))
     parts = [tuple(x) for x in data["parts"]]
-    two = any(n.endswith("~sceptic") for n, _ in parts)
-    parts = [("Opener", flagship_opener(day, data["title"], cfg) if two else opener(day, data["title"], cfg.get("audio") or {}))
+    flag = rec.get("format") == "flagship"      # 12-20: a daily dive with interjections was revoiced as the "weekly" one
+    parts = [("Opener", dive_opener(day, data["title"], cfg, flag, parts))
              if n == "Opener" else
              ("Outro", outro()) if n == "Outro" else (n, t) for n, t in parts]
     data["parts"] = parts

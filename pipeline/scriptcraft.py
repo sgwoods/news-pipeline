@@ -149,8 +149,8 @@ STOCK = [
 SIGNPOSTS = ("main stories", "last of the", "and last of")   # audio._plan_spec asks for "the last of the main stories"
 FIXED_SECTIONS = ("Opener", "Outro")             # fixed text (audio.opener, audio.outro_for): not the model's choice
 _FIXED_TEXT = re.compile(r"This is the AI Briefing(?: deep dive)? for [^.]*\.\s*(?:I'm [^.]*\.\s*)?"
-                         r"(?:Like everything here, this briefing is written and read by AI, from public sources\.|"
-                         r"It is written and read by AI, from public sources\.)|^On today's AI Briefing\.\s*")
+                         r"(?:[^.]*\bwritten and read by AI\b[^.]*\.)|"      # every audio.DISCLOSURES variant
+                         r"^On today's AI Briefing\.\s*")
 
 
 def script_sections(md: str) -> list:

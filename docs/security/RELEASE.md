@@ -51,7 +51,10 @@ what to look at, then queues a mac-tier job. Steven answers it one of three ways
 by a key only the Mac's Keychain holds (pipeline/runner.py):
 - **a tap on the phone** (ntfy, v0.2.24, the usual way): Approve or Reject on the notification sends a one-time
   token over a private topic; the runner checks it on its next tick;
-- **the Mac dialog** (shown for 90 seconds when phone approvals are on);
+- **the Mac dialog** (shown for 90 seconds when the phone link for that job went out today; otherwise the long
+  19-minute dialog. A failed phone send is retried each tick and its reason kept in the job file's `phone_check`
+  ("phone link not sent: ..."), shown on the home page's Needs you line. 12-20: a silent ntfy failure left only
+  the 90 s dialog for 6 hours);
 - **the approval page with a passphrase** (v0.2.22, fallback): the page sends a proof made on the phone from the
   passphrase, checked against the Keychain.
 None of the email, the mail script's records or the job files can stand in for these, so Claude, which can read all

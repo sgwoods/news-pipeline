@@ -98,6 +98,18 @@ settings, so it moves to the iMac unchanged (same folders `~/Developer/news-pipe
 - **Usage**: the daily pipeline calls `claude -p` on the same subscription at 05:00–~05:15, 06:00, 15:30, 21:00,
   23:30 and 00:30. Keep long autonomous runs out of those windows. If `claude -p` ever reports a usage limit, stop
   the background threads first.
+- **Session hygiene** (Steven, 12-20: "1 yes", from the 12-15 /usage snapshot, docs/research/claude-code-usage-*.md:
+  88% of usage from sessions active over many hours, 58% "start fresh when you switch tasks", 49% general-purpose
+  subagents, up to 22 sessions at once). The pipeline's `claude -p` shares this allowance, so this protects the daily
+  launch:
+  1. Start a fresh terminal session each day (and `/clear` when switching to an unrelated task); STATE.md carries
+     the hand-off, so end every session with it updated.
+  2. One session per major task; don't let one thread span ships, research and incidents for days.
+  3. Subagents for routine work (tests, docs, contained fixes) run on Sonnet (`model: "sonnet"`); Opus only for
+     judgement-heavy work (fact checking, selection, reviews).
+  4. At most 3 parallel worktree threads at a time.
+  Steven pastes a `/usage` snapshot each Sunday (Steven, 12-20: "2 yes") as docs/research/claude-code-usage-DAY-HHMM.md;
+  the weekly project review reads the latest two and flags the trend.
 
 **Migration readiness**
 - Anything installed or configured for this agreement goes through the repo: CLAUDE.md, docs/STATE.md, `./np`

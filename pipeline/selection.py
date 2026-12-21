@@ -52,7 +52,7 @@ def is_beat(s: dict, cfg: dict) -> str:
 
 def flags_for(s: dict, cfg: dict) -> list:
     out = []
-    if len(s.get("ids") or []) == 1:
+    if editorial.one_source(s):
         out.append("single-source")
     if post_only(s):
         out.append("post-only lead")
@@ -178,14 +178,17 @@ def apply(picks: dict, cands: list, stories: list, cfg: dict, log) -> dict:
     used, total, taken = Counter(), Counter(), set()
 
     def source_ok(s):
-        single = len(s["ids"]) == 1
+        single = editorial.one_source(s)
         primary = s["names"][0]
         return not (single and (used[primary] >= per_source or total[primary] >= per_edition))
+
+    def edition_ok(s):                                  # the per-edition cap holds in Money and In brief too (12-20)
+        return not (editorial.one_source(s) and total[s["names"][0]] >= per_edition)
 
     def take(s, where, why):
         s["pick_reason"], s["fate"] = why, where
         taken.add(id(s))
-        if len(s["ids"]) == 1:
+        if editorial.one_source(s):
             used[s["names"][0]] += 1
             total[s["names"][0]] += 1
         {"must": must, "worth": worth, "money": money, "brief": brief}[where].append(s)
@@ -220,7 +223,7 @@ def apply(picks: dict, cands: list, stories: list, cfg: dict, log) -> dict:
         take(s, "worth", x["why"])
     for x in picks["money"]:
         s = cands[x["n"] - 1]
-        if id(s) in taken or len(money) >= max_money:
+        if id(s) in taken or len(money) >= max_money or not edition_ok(s):
             continue
         take(s, "money", x["why"])
     for x in picks.get("left_out", []):
@@ -232,7 +235,9 @@ def apply(picks: dict, cands: list, stories: list, cfg: dict, log) -> dict:
         if id(s) in taken:
             continue
         imp = s["lead"].get("importance") or 0
-        if len(money) < max_money and imp >= 2 and editorial.is_money(s):
+        if not edition_ok(s):                           # over the per-edition cap: dashboard only
+            more += 1
+        elif len(money) < max_money and imp >= 2 and editorial.is_money(s):
             take(s, "money", "deal (by rule)")
         elif len(brief) < max_brief and imp >= 2:
             take(s, "brief", "")

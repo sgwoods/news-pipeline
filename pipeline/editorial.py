@@ -21,6 +21,35 @@ VERDICT_ORDER = {"unsupported": 0, "overstated": 1, "unverified": 2, "mixed": 2,
 # Aggregator / mass-market tiers (newsletters.yaml): their items can never lead a story on their own.
 WIRE_TIERS = {"wire", "coverage-check", "own"}
 _NO_AGENDA = re.compile(r"^(none|n/?a|no (clear |apparent |direct |obvious )?(conflict|agenda|slant))", re.I)
+# A boilerplate Agenda line names no incentive: "TechCrunch reporting neutral but may amplify Oracle's narrative without
+# deeper scrutiny" (12-15), "WSJ report cited by TechCrunch, neutral stance" (weekly critic 12-19, suggestion 8).
+# It is dropped when it says the outlet is neutral, cites sources, or "may amplify", or that no conflict or stake is
+# stated, and names no specific interest (its own product, a stake, a sponsor, an incentive, a rival...).
+_AGENDA_UNSTATED = re.compile(
+    r"\b(?:no (?:clear |apparent |direct |obvious |known )?(?:conflict|agenda|slant|stake|incentive)s?"
+    r"(?: or (?:slant|agenda|conflict|incentive)s?)?(?: noted| stated)?"
+    r"|(?:aren't|are not|isn't|is not|not) (?:stated|disclosed|given))\b", re.I)
+_AGENDA_NEUTRAL = re.compile(
+    r"\b(?:neutral|may amplify|could amplify|citing sources|cited sources|citation standards"
+    r"|straight(?:forward)? (?:news|reporting)|standard (?:news|tech|business) (?:reporting|coverage)"
+    r"|^[\w .,'’&()-]{0,60}\breport(?:ing|s)? on\b)", re.I)
+_AGENDA_SPECIFIC = re.compile(
+    r"\b(?:own|promot\w*|stakes?|sponsor\w*|incentive\w*|vested|interest in|invest(?:or|ors|ed|s|ment)|backed"
+    r"|funded by|partner\w*|competitor\w*|rival\w*|sell\w*|paid|downplay\w*|overemphasi\w*|overstat\w*|emphasi[sz]\w*"
+    r"|likely|engagement|perspective|position(?:s|ing)? itself|su(?:es|ing|ed)|lobby\w*|advoca\w*|hype\w*|bear|bull)\b",
+    re.I)
+
+
+def boilerplate_agenda(text: str) -> bool:
+    """True when an Agenda line names no specific incentive, conflict or slant (only a neutral-stance note)."""
+    a = _one_line(text or "").strip()
+    if not a or _NO_AGENDA.match(a):
+        return True
+    if _AGENDA_UNSTATED.search(a):              # "any stake aren't stated": the stake named is the one not stated
+        rest = re.sub(r"\b(?:stake|incentive)s?\b", "", _AGENDA_UNSTATED.sub("", a))
+        if not _AGENDA_SPECIFIC.search(rest):
+            return True
+    return bool(_AGENDA_NEUTRAL.search(a)) and not _AGENDA_SPECIFIC.search(a)
 
 
 def _words(s: str, n: int) -> str:
@@ -154,6 +183,12 @@ def weak_lead(s: dict) -> str:
     return ""
 
 
+def one_source(s: dict) -> bool:
+    """The story comes from one source, however many posts it groups (12-20: four In brief lines from one Bluesky
+    account, each a cluster of that account's posts, slipped the per-source caps that counted records, not sources)."""
+    return len(s.get("names") or [None]) == 1 or len(s.get("ids") or []) <= 1
+
+
 def select(stories: list, cfg: dict) -> dict:
     max_must, max_worth = cfg.get("max_must_read", 6), cfg.get("max_worth_knowing", 8)
     max_brief, per_source = cfg.get("max_in_brief", 8), cfg.get("max_stories_per_source", 2)
@@ -163,7 +198,7 @@ def select(stories: list, cfg: dict) -> dict:
     used, total = Counter(), Counter()
     for s in stories:
         primary = s["names"][0]
-        single = len(s["ids"]) == 1
+        single = one_source(s)
         if single and total[primary] >= per_edition:       # no more than N items a day from one source
             more += 1
             continue
@@ -663,6 +698,8 @@ def money_style(text: str) -> str:
 def _cite_url(r: dict) -> str:
     """The article behind a wire post: a Bluesky post that links out is cited by the article it points to."""
     from .links import is_tracker
+    if "hygiene_url" in r:                                   # junk link replaced or dropped (linkhygiene.py)
+        return r["hygiene_url"]
     if str(r.get("primary_url") or "").startswith("http"):   # the original behind an aggregator (diversity.py)
         return r["primary_url"]
     link = r.get("linked_url") or ""
@@ -677,7 +714,7 @@ def _cite_url(r: dict) -> str:
 
 def _cite_label(r: dict) -> str:
     link = _cite_url(r)
-    if link != r["url"]:
+    if link and link != r["url"]:
         from .stages import _host
         return f"{_host(link)} via {display_name(r)}"
     return display_name(r)
@@ -722,7 +759,8 @@ def _age(published: str, day: str) -> str:
         d = dt.date.fromisoformat(day)
     except ValueError:
         return ""
-    return f"from {p.strftime('%a %b')} {p.day}" if (d - p).days > 2 else ""
+    yr = f", {p.year}" if p.year != d.year else ""
+    return f"from {p.strftime('%a %b')} {p.day}{yr}" if (d - p).days > 2 else ""
 
 
 VERDICT_LABEL = {"holds": "Holds", "overstated": "Overstated", "unsupported": "Unsupported", "mixed": "Mixed",
@@ -781,7 +819,7 @@ def critical_line(s: dict, r: dict) -> str:
 
 def _agenda(r: dict) -> str:
     a = _one_line(r.get("agenda_flag", ""))
-    return "" if not a or _NO_AGENDA.match(a) else a
+    return "" if boilerplate_agenda(a) else a
 
 
 def _developing(s: dict) -> str:
@@ -818,7 +856,7 @@ def render(day: str, sel: dict, ed: dict, meta: dict) -> tuple:
             r = s["lead"]
             multi = len(s["records"]) > 1
             scr = ""                                  # tier tags stay internal (format spec)
-            age = _age(s.get("published") or r.get("published", ""), day)
+            age = _age(s.get("stale_from") or s.get("published") or r.get("published", ""), day)
             when = f" · {age}" if age else (f" · {r['published'][:10]}" if r.get("published") and not multi else "")
             count = evidence_byline(s)
             L += [f"### {n}. {_md(s['headline'])}",
@@ -862,7 +900,7 @@ def render(day: str, sel: dict, ed: dict, meta: dict) -> tuple:
             h = _md(s["headline"])
             h = h if h[-1:] in ".?!" else h + "."
             dev = f" *{_developing(s)}.*" if s.get("thread_day", 1) > 1 else ""
-            age = _age(s.get("published") or r.get("published", ""), day)
+            age = _age(s.get("stale_from") or s.get("published") or r.get("published", ""), day)
             dev += f" *({age[5:]})*" if age else ""
             L.append(f"- **{n}. {h}** {_md(_sentences(what, 40))}{flag}{dev} ({links})")
         L.append("")
@@ -878,13 +916,15 @@ def render(day: str, sel: dict, ed: dict, meta: dict) -> tuple:
             r = s["lead"]
             h = _md(s.get("headline") or headline_of(r))
             h = h if h[-1:] in ".?!" else h + "."
-            L.append(f"- **{h}** {_md(_sentences(s.get('what_happened') or claim_of(r), 25))} "
+            old = f" *({_age(s['stale_from'], day)})*" if s.get("stale_from") else ""
+            L.append(f"- **{h}** {_md(_sentences(s.get('what_happened') or claim_of(r), 25))}{old} "
                      f"({', '.join(_link(x) for x in s['records'])})")
         L.append("")
     if sel["brief"]:
         L += ["## In brief", ""]
         for s in sel["brief"]:
-            L.append(f"- {_md(s['headline'])} ({', '.join(_link(x) for x in s['records'])})")
+            old = f" *({_age(s['stale_from'], day)})*" if s.get("stale_from") else ""
+            L.append(f"- {_md(s['headline'])}{old} ({', '.join(_link(x) for x in s['records'])})")
         L.append("")
     if ed.get("open_questions"):
         L += ["## Open questions", ""]

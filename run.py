@@ -82,11 +82,16 @@ def _sources_commit(cfg: dict, msg: str) -> None:
 def cmd_sources(cfg: dict, argv: list) -> int:
     """./np sources list | suggest [N] | find NAME [NOTE] | add NAME URL [URL] [NOTE] | accept ID | deny ID [REASON] |
     reconsider ID | recheck ID | remove URL [REASON] | restore URL | yield [DAYS] [--md FILE] |
-    decide [list | --propose [DAYS] | --apply-proposed [--by Steven]]"""
+    decide [list | --propose [DAYS] | --apply-proposed [--by Steven]]
+    people   tracked people we don't read: Bluesky / Substack candidates, verified live (data/state/people-sources.json)"""
     sub, rest = (argv[0] if argv else "list"), argv[1:]
     if sub == "yield":                           # read-only: what each source gave the editions (ingestion part 3)
         from pipeline import yieldreport
         return yieldreport.main(rest, ROOT)
+    if sub == "people":                          # 12-21: tracked people we don't read, and where else they write
+        from pipeline import peoplesources
+        print(peoplesources.render(peoplesources.sweep(ROOT)))
+        return 0
     if sub == "decide":                          # the source decisions register (source_decisions.yaml, 12-15)
         from pipeline import sourcedecisions
         rc = sourcedecisions.main(rest, ROOT)
@@ -698,6 +703,12 @@ def save_briefing(run, cfg, day, md, order, entries, models, prompt_versions, br
     md, gone = scrub_output(md, cfg)
     if gone:
         run.log.warning("briefing: removed %d personal link(s)/address(es) (trackers, account pages)", len(gone))
+    from pipeline import linkhygiene                  # the safety net: no junk link reaches readers (critic 12-19)
+    md, junk = linkhygiene.scrub_md(md)
+    hyg = {**{"replaced": [], "dropped": [], "stale": []}, **((extra or {}).pop("link_hygiene", None) or {}), "unlinked": junk}
+    linkhygiene.save(ROOT, day, hyg)
+    for x_ in hyg["replaced"] + hyg["dropped"] + hyg["stale"] + junk:
+        run.log.info("link hygiene: %s: %s%s", x_["why"], x_["url"][:90], f" -> {x_['now'][:90]}" if x_.get("now") else "")
     bdir = ROOT / paths["briefings"]
     (bdir / "versions").mkdir(parents=True, exist_ok=True)
     version_file = bdir / "versions" / f"{day}-{run.run_id}.md"
@@ -708,7 +719,7 @@ def save_briefing(run, cfg, day, md, order, entries, models, prompt_versions, br
         "version_file": str(version_file.relative_to(ROOT)), "item_ids": order,
         "considered_ids": [r["id"] for r in entries], "models": models,
         "prompt_versions": prompt_versions, "quotes_removed": len(unq), "private_removed": len(hits),
-        "personal_links_removed": len(gone), **(extra or {})}])
+        "personal_links_removed": len(gone), "link_hygiene": {k: len(v) for k, v in hyg.items()}, **(extra or {})}])
     return {"items": len(order), "file": f"{paths['briefings']}/{day}.md",
             "version_file": str(version_file.relative_to(ROOT)), "words": len(md.split())}
 
@@ -792,6 +803,11 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                        "verdicts": {x: sum(1 for c in crit.values() if c["verdict"] == x) for x in stages.VERDICTS}})
             if verrs:
                 st["status"] = "partial"
+    try:                                         # junk citations replaced or dropped, stale-dated leads flagged (12-19)
+        from pipeline import linkhygiene
+        sel["link_hygiene"] = linkhygiene.clean_selection(sel, day, cfg)
+    except Exception as e:  # noqa: BLE001 - never stops the edition
+        run.log.warning("link hygiene skipped: %s", e)
     with run.stage("editorial") as st:
         from pipeline import houseviews
         views = houseviews.load(ROOT) if (cfg.get("editorial") or {}).get("house_views", True) else []
@@ -926,7 +942,8 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
             run.log.warning("consistency check skipped: %s", e)
         try:                                     # links linted, then the word cap held on the text that is saved
             from pipeline import written         # (12-15, items 11-12: over 1,500 words on 13 of 14 days)
-            md, st["cap"] = written.finish(md, int(acfg.get("max_words", 1500)), run.log.info)
+            md, st["cap"] = written.finish(md, int(acfg.get("max_words", 1500)), run.log.info,
+                                           int(acfg.get("must_words", written.MUST_WORDS)))
             order = written.prune(order, srec, sel, st["cap"]["trimmed"])
         except Exception as e:  # noqa: BLE001 - never stops the edition
             run.log.warning("word cap skipped: %s", e)
@@ -950,6 +967,7 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
             stages.append_jsonl(stories_dir / f"{day}.jsonl", [srec])
             st.update(save_briefing(run, cfg, day, md, order, entries, models, pv, briefings_log,
                                     {"format": "v2", "stories_file": f"data/stories/{day}.jsonl", "balance": balance,
+                                     "link_hygiene": sel.get("link_hygiene"),
                                      "profile": tp.get("name", ""), "profile_fingerprint": tp.get("fingerprint", "")}))
         st["topline_bullets"] = len(ed.get("top_of_mind", []))
         st["model"] = "code"
@@ -1043,6 +1061,10 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
                 run.log.warning("script: removed private name(s): %s", ", ".join(sorted(set(scrubbed))))
             if acfg.get("cold_open", True) and not experiment:
                 cold = audio.cold_open(md)
+                rep = audio.cold_open_repeats(cold, parts) if cold else []
+                if rep:                                  # critic 12-19 #7: the intro opens on the same figures
+                    run.log.info("script: cold open dropped, the intro repeats %s", ", ".join(rep))
+                    cold = ""
                 if cold:                                 # the show is named in the first seconds (Steven, 10-27)
                     parts.insert(0, ("Cold open", f"On today's AI Briefing. {cold}"))
             title = audio.parse_briefing(md)["title"]
@@ -1052,7 +1074,8 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
             from pipeline import pronauto, speech
             if experiment:
                 table = speech.load_table(ROOT)
-                said, auto = [(name, speech.spoken(text, table)) for name, text in parts], []
+                said, auto = [(name, speech.spoken(text, table))
+                              for name, text in pronauto.rounded(cfg, parts, log=run.log.info)], []
             else:                                # words the voice would say wrong, fixed and verified before voicing
                 said, auto = pronauto.finalize(ROOT, cfg, parts, day, log=run.log.info)
             table = speech.load_table(ROOT)
@@ -1307,7 +1330,8 @@ def cmd_script_preview(cfg: dict, argv: list) -> int:
     (out / "script-preview.script.md").write_text(
         audio.script_markdown(title, parts, {"script_model": backend.label, "voice": "preview"}), "utf-8")
     table = speech.load_table(ROOT)
-    said = [(n, speech.spoken(t, table)) for n, t in parts]
+    from pipeline import pronauto
+    said = [(n, speech.spoken(t, table)) for n, t in pronauto.rounded(cfg, parts)]
     (out / "script-preview.spoken.txt").write_text("\n\n".join(f"[{n}]\n{t}" for n, t in said) + "\n", "utf-8")
     words = sum(len(t.split()) for _, t in parts)
     print(f"script: {len(parts)} sections, {words} words (~{words / audio.WPM:.1f} min), prompt {version}")
@@ -3215,12 +3239,17 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                 if not (experiment or rebrief_day or reprocess_day) and (cfg.get("deepdive") or {}).get("enabled"):
                     try:                         # write and check today's deep dive now: the briefing hands off
                         from pipeline import deepdive   # to it only if its script passed the checks
-                        if (deepdive.latest(ROOT, run.day) or {}).get("draft"):   # drafted yesterday afternoon
+                        prev = deepdive.latest(ROOT, run.day) or {}
+                        if prev.get("draft"):    # drafted yesterday afternoon (a failed draft is "advance", not "draft")
                             fb = deepdive.apply_draft_feedback(ROOT, cfg, run.day, log=run.log.info)
                             run.log.info("deep dive: yesterday's draft%s%s", " + your take" if fb.get("take") else "",
                                          " · revised from your notes" if fb.get("revised") else "")
-                        elif deepdive.plan_today(ROOT, cfg, run.day, log=run.log.info):
-                            deepdive.run_or_next(ROOT, cfg, run.day, log=run.log.info, tts=False)
+                        else:                    # no usable draft (12-16: the 15:30 draft failed): write one now
+                            run.record["deepdive_no_draft"] = str(prev.get("reason") or "no draft from yesterday")[:200]
+                            run.log.info("deep dive: no draft for today (%s); writing it now",
+                                         run.record["deepdive_no_draft"][:160])
+                            if deepdive.plan_today(ROOT, cfg, run.day, log=run.log.info):
+                                deepdive.run_or_next(ROOT, cfg, run.day, log=run.log.info, tts=False)
                     except Exception as e:  # noqa: BLE001
                         run.log.warning("deep dive skipped: %s", e)
                     _align_with_deepdive(run, cfg, run.day)
@@ -3910,9 +3939,29 @@ def _claude_probe(cfg: dict) -> bool:
     return False
 
 
+def _advance_retry(cfg: dict) -> dict:
+    """The evening check redrafts tomorrow's deep dive once when the 15:30 draft failed on the network, the usage
+    limit or a timeout (deepdive.retry_advance; 12-16 → 12-17 lost a dive to one ENOTFOUND). Never fails the check."""
+    if not (cfg.get("deepdive") or {}).get("enabled"):
+        return {}
+    try:
+        from pipeline import deepdive
+        r = deepdive.retry_advance(ROOT, cfg, log=print)
+    except Exception as e:  # noqa: BLE001 - a retry, never a failure of the evening check
+        print(f"advance retry skipped: {type(e).__name__}: {e}"[:200])
+        return {}
+    print("Advance retry:", r.get("status") or r.get("skipped"), "·", r.get("title", ""))
+    if cfg.get("archive", {}).get("git_commit", True) and r.get("status") == "drafted":
+        print("git:", Archive(ROOT, cfg["paths"]).git_commit(f"deep dive draft {r['day']} (evening retry)",
+                                                             paths=(deepdive.DIR, deepdive.LOG, "data/deepdive_queue.json")))
+    return r
+
+
 def cmd_preflight(cfg: dict) -> int:
-    """./np preflight: the evening check: would tomorrow's run be allowed to publish and email? (notifies if not)"""
-    _claude_probe(cfg)
+    """./np preflight: the evening check: would tomorrow's run be allowed to publish and email? (notifies if not)
+    First, when Claude answers, a 15:30 deep-dive draft that failed on the line is tried once more (_advance_retry)."""
+    if _claude_probe(cfg):
+        _advance_retry(cfg)
     from pipeline import release
     ok, why = release.check_approval(ROOT)
     if ok:

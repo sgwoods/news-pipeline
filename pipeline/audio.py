@@ -128,20 +128,90 @@ def cold_open(md: str) -> str:
     return ""
 
 
+# Rotating fixed lines (critic 12-19 #5, #7: the same disclosure, sign-off and hand-off 7/7 days). Each pool
+# is chosen by day (date ordinal mod pool size), so with 8 variants no line repeats within 7 days; without a day
+# the first variant (the original wording) is used. Every disclosure keeps its meaning: written and read by AI,
+# from public sources. Every hand-off keeps "takes you through today's deep dive" (deepdive.make_podcast looks
+# for it to join the two files into one episode).
+DISCLOSURES = (
+    "Like everything here, this briefing is written and read by AI, from public sources.",
+    "As always, this show is written and read by AI, working only from public sources.",
+    "Everything you'll hear is written and read by AI, from public sources.",
+    "A reminder: this episode is written and read by AI, using public sources.",
+    "What follows is written and read by AI, from public sources.",
+    "The whole show is written and read by AI, and built from public sources.",
+    "This briefing, like every one, is written and read by AI, from public sources.",
+    "Today's episode is written and read by AI, drawing on public sources.",
+)
+OUTROS = (
+    "That's the briefing. The written edition, with every source linked, is on the AI Briefing web page, along "
+    "with all past episodes and deep dives; the link is in the show notes. Until tomorrow.",
+    "And that's the briefing. Every source is linked in the written edition on the AI Briefing web page, with all "
+    "past episodes and deep dives; the link is in the show notes. See you tomorrow.",
+    "That's today's briefing. The written edition and every past episode and deep dive are on the AI Briefing web "
+    "page, with each source linked; you'll find the link in the show notes. Until tomorrow.",
+    "That's all for today's briefing. For the sources behind each story, the written edition is on the AI Briefing "
+    "web page, along with past episodes and deep dives; the link is in the show notes. Talk tomorrow.",
+    "That wraps up the briefing. The AI Briefing web page has the written edition, every source linked, and all past "
+    "episodes and deep dives; the link is in the show notes. Until tomorrow.",
+    "That's the briefing for today. Every story's sources are linked in the written edition on the AI Briefing web "
+    "page, where past episodes and deep dives live too; the link is in the show notes. See you tomorrow.",
+    "And that's today's briefing. Read it, with every source linked, on the AI Briefing web page, along with all past "
+    "episodes and deep dives; the link is in the show notes. Until tomorrow.",
+    "That's it for the briefing. The written edition, sources linked, plus every past episode and deep dive, is on "
+    "the AI Briefing web page; the link is in the show notes. Back tomorrow.",
+)
+HANDOFFS = (
+    "That's the briefing. Stay with me: right after this, {host} takes you through today's deep dive, on {topic}. "
+    "You can also read it or listen to it on its own on the AI Briefing web page, where you'll find the written "
+    "edition and every past episode; the link is in the show notes.",
+    "And that's the briefing. Don't go anywhere: next, {host} takes you through today's deep dive, on {topic}. It's "
+    "also on the AI Briefing web page to read or hear on its own, with the written edition and every past episode; "
+    "the link is in the show notes.",
+    "That's today's briefing. Up next, {host} takes you through today's deep dive, on {topic}. If you'd rather read "
+    "it, it's on the AI Briefing web page with the written edition and every past episode; the link is in the show notes.",
+    "That's the briefing for today. There's more: {host} takes you through today's deep dive, on {topic}, starting "
+    "now. The AI Briefing web page has it too, alongside the written edition and every past episode; the link is in "
+    "the show notes.",
+    "That wraps up the briefing. Keep listening: {host} takes you through today's deep dive, on {topic}. You can read "
+    "it or play it on its own on the AI Briefing web page, with the written edition and every past episode; the link "
+    "is in the show notes.",
+    "And that's today's briefing. In a moment, {host} takes you through today's deep dive, on {topic}. It's on the "
+    "AI Briefing web page as well, with the written edition and every past episode; the link is in the show notes.",
+    "That's it for the briefing. Stick around: {host} takes you through today's deep dive, on {topic}, right after "
+    "this. The written version is on the AI Briefing web page, along with every past episode; the link is in the "
+    "show notes.",
+    "That's the briefing. Now {host} takes you through today's deep dive, on {topic}. It's also on the AI Briefing "
+    "web page, to read or play on its own, with the written edition and every past episode; the link is in the show "
+    "notes.",
+)
+
+
+def rotate(pool: tuple, day: str = "") -> str:
+    """The pool's line for DAY ('YYYY-MM-DD'): consecutive days get consecutive variants, so a pool of 8 never
+    repeats within 7 days. No (or a bad) day: the first variant."""
+    import datetime as _dt
+    try:
+        k = _dt.date.fromisoformat(str(day or "")).toordinal()
+    except ValueError:
+        return pool[0]
+    return pool[k % len(pool)]
+
+
 def opener(title: str, acfg: dict | None = None) -> str:
     """The fixed first line: which episode, who is speaking (Steven, 2026-10-19: the host introduces themselves by
-    name), and the AI disclosure. Never left to a model."""
+    name), and the AI disclosure. Never left to a model. With a host, the disclosure's wording rotates by day
+    (DISCLOSURES, critic 12-19 #5); its meaning never changes."""
     day = title.split("·", 1)[1].strip() if "·" in title else ""
     day = re.sub(r",\s*\d{4}$", "", day)
     host = ((acfg or {}).get("host_name") or "").strip()
     first = f"This is the AI Briefing for {day}. " if day else "This is the AI Briefing. "
     if host:
-        return first + f"I'm {host}. Like everything here, this briefing is written and read by AI, from public sources."
+        return first + f"I'm {host}. " + rotate(DISCLOSURES, _briefing_day(title))
     return first + "It is written and read by AI, from public sources."
 
 
-OUTRO = ("That's the briefing. The written edition, with every source linked, is on the AI Briefing web page, along "
-         "with all past episodes and deep dives; the link is in the show notes. Until tomorrow.")
+OUTRO = OUTROS[0]
 
 
 def diligence_question(day_in_brief: str) -> str:
@@ -201,9 +271,11 @@ def _plan_spec(b: dict, cfg: dict) -> list:
             continue
         plan.append((f"Story {i}", body, f"About {per} words, never more than {per + 30}.",
                      f"Main story {i}. Open with a spoken signpost ({ordinal[i - 1].lower()} story, without the "
-                     f"word 'next'), then: setup with at most two outlets named and a relative date, what is new, how "
-                     f"well it holds up, and what we would look at or want to know, as a suggestion. Weave the evidence "
-                     f"check, our read and the early-stage point in; do not read their labels.{last}"))
+                     f"word 'next'), then, in this order: what happened (setup with at most two outlets named and a "
+                     f"relative date, and what is new); one sentence on why investors or builders should care; how "
+                     f"well it holds up; our view, with what we would look at or want to know, as a suggestion; and "
+                     f"last the early-stage detail, if the section has one. Weave them together; do not read their "
+                     f"labels.{last}"))
     if hits:
         plan.append(("Quick hits", "\n".join(hits), f"At most {hit_words * h + 15} words.",
                      f"{words.get(h, h).capitalize()} quick hits. Introduce them once in a few words, then each in at "
@@ -235,15 +307,44 @@ def _trim_to_cap(out: list, cap_words: int, log) -> tuple:
     return out, dropped
 
 
-def outro_for(acfg: dict) -> str:
-    """The fixed sign-off; on a deep-dive day it hands over to the deep-dive host by name."""
+def outro_for(acfg: dict, day: str = "") -> str:
+    """The fixed sign-off, its wording rotating by DAY (OUTROS); on a deep-dive day it hands over to the deep-dive
+    host by name (HANDOFFS)."""
     topic = (acfg.get("_handoff") or "").strip().rstrip(".")
     if not topic:
-        return OUTRO
+        return rotate(OUTROS, day)
     host = acfg.get("deepdive_host") or "my colleague"
-    return (f"That's the briefing. Stay with me: right after this, {host} takes you through today's deep dive, on "
-            f"{topic}. You can also read it or listen to it on its own on the AI Briefing web page, where you'll find "
-            f"the written edition and every past episode; the link is in the show notes.")
+    return rotate(HANDOFFS, day).format(host=host, topic=topic)
+
+
+_COLD_FIG = re.compile(r"[$€£]?\d[\d,]*(?:\.\d+)?\s?(?:%|[KMBT]\b|(?:thousand|million|billion|trillion)\b)?", re.I)
+
+
+def _figures(text: str) -> set:
+    """The figures in TEXT, normalised ('$2T', '12.78%'); bare years and one-digit counts are not figures."""
+    out = set()
+    for m in _COLD_FIG.finditer(text or ""):
+        f = re.sub(r"[\s,]", "", m.group(0)).upper()
+        bare = re.fullmatch(r"\d+", f)
+        if bare and (len(f) == 1 or (len(f) == 4 and 1900 <= int(f) <= 2100)):
+            continue
+        out.add(f)
+    return out
+
+
+def intro_lead(parts: list) -> str:
+    """The intro's first two sentences after the fixed opener (episode, host, AI disclosure)."""
+    text = " ".join(t for n, t in parts if n == "Intro")
+    sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
+    sents = [x for x in sents if not (x.startswith("This is the AI Briefing") or re.match(r"I'm \w+\.$", x)
+                                      or "written and read by AI" in x)]
+    return " ".join(sents[:2])
+
+
+def cold_open_repeats(cold: str, parts: list) -> list:
+    """The cold open's figures that come back in the intro's first two sentences (critic 12-19 #7: the 12-19 teaser
+    and intro both led with $2T and $1T). Non-empty -> drop the cold open; no new model call."""
+    return sorted(_figures(cold) & _figures(intro_lead(parts)))
 
 
 def _plan(b: dict, cfg: dict) -> list:
@@ -392,7 +493,7 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
     out = []
     for i, (name, source, length, role) in enumerate(plan):
         if source is None:
-            out.append((name, outro_for(acfg)))
+            out.append((name, outro_for(acfg, _briefing_day(b["title"]))))
             continue
         check = source + "\n" + heads                    # a transition may name another of today's stories
         if name == "Intro":                               # the intro previews the stories: their figures count
@@ -590,6 +691,19 @@ def _write_wav(path: Path, samples, rate: int) -> None:
 
 
 PARA_PAUSE = 0.6   # seconds of silence at a paragraph break (a sentence end inside Kokoro gets 0.25, a section 0.9)
+TURN_PAUSE = 0.2   # 12-21: between two speakers' turns in one exchange (+ the 0.25 after a sentence): ~0.5 s heard
+EDGE_KEEP = 0.05   # 12-21: Kokoro pads each clip with ~0.4 s of silence at both ends; trimmed to this before the
+EDGE_LEVEL = 0.003 # pauses above are added, so a turn change was ~2.1 s of dead air (Steven: "inappropriate breaks")
+
+
+def trim_edges(a, rate: int = 24000):
+    """A clip without the TTS engine's own leading and trailing silence (EDGE_KEEP left at each end)."""
+    import numpy as np
+    loud = np.flatnonzero(np.abs(a) > EDGE_LEVEL)
+    if not len(loud):
+        return a
+    keep = int(rate * EDGE_KEEP)
+    return a[max(0, loud[0] - keep):min(len(a), loud[-1] + 1 + keep)]
 
 
 class Kokoro:
@@ -616,7 +730,7 @@ class Kokoro:
         for k, para in enumerate(paras):
             for _, _, audio in self._pipe(para, voice=self.voice, speed=self.speed, split_pattern=r"\n+"):
                 a = audio.numpy() if hasattr(audio, "numpy") else np.asarray(audio)
-                chunks += [a, np.zeros(int(self.rate * 0.25), dtype="float32")]
+                chunks += [trim_edges(a, self.rate), np.zeros(int(self.rate * 0.25), dtype="float32")]
             if k < len(paras) - 1 and chunks:       # a paragraph break is heard (12-15): longer than a sentence end
                 chunks.append(np.zeros(int(self.rate * (PARA_PAUSE - 0.25)), dtype="float32"))
         _write_wav(out_wav, np.concatenate(chunks) if chunks else np.zeros(1, dtype="float32"), self.rate)
@@ -695,6 +809,14 @@ def _join_wavs(files: list, out: Path) -> None:
                 o.writeframes(w.readframes(w.getnframes()))
 
 
+def is_turn_change(parts: list, i: int) -> bool:
+    """Part i and the next are two turns of one exchange ("evidence~host" then "evidence~sceptic"): a short pause."""
+    if i + 1 >= len(parts):
+        return False
+    a, b = str(parts[i][0]), str(parts[i + 1][0])
+    return "~" in a and "~" in b and a.split("~")[0] == b.split("~")[0]
+
+
 def render_mp3(engine, parts: list, out_mp3: Path, title: str = "", bitrate: str = "64k", brand: dict | None = None) -> float:
     """TTS each section, join with short pauses, encode MP3. Returns duration in minutes. brand (pipeline/sonic.py
     sounds) adds the sound logo before the first section, a sting before each story and the close at the end."""
@@ -705,6 +827,8 @@ def render_mp3(engine, parts: list, out_mp3: Path, title: str = "", bitrate: str
         files = []
         pause = td / "pause.wav"
         _silence(pause, 0.9)
+        turn = td / "turn.wav"
+        _silence(turn, TURN_PAUSE)
         marks = []
         if brand:
             from .sonic import placement
@@ -730,7 +854,7 @@ def render_mp3(engine, parts: list, out_mp3: Path, title: str = "", bitrate: str
             m = marks[i] if marks else None
             if m and brand.get(m):
                 files += [Path(brand[m]), short]
-            files += [w, pause]
+            files += [w, turn if is_turn_change(parts, i) else pause]
         if brand and brand.get("close"):
             files += [Path(brand["close"])]
         lst = td / "list.txt"

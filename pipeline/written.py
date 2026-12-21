@@ -9,8 +9,11 @@
                             (len(md.split())): In brief, then Worth knowing (lowest ranked first, never one the top
                             section cites), then Money and Open questions down to one each. Must read, the top
                             section and Recommended reading are never trimmed; whatever is still over is logged.
-    finish(md, cap)         lint, then the cap: run.py calls it on the final text, after the fact and consistency
-                            checks, so the cap holds on what is saved.
+    must_diet(md, budget)   each Must read item: a boilerplate Agenda line goes, then optional fields (another lens,
+                            Who they are, Our lean, the deciding question) while its analysis runs past
+                            analysis.must_words (130) words (weekly critic 12-19, suggestion 8)
+    finish(md, cap)         lint, the Must read diet, then the cap: run.py calls it on the final text, after the
+                            fact and consistency checks, so the cap holds on what is saved.
     long_sentences(md)      (long, total) counted line by line, for the scorecard (pipeline/quality.py)
     link_problems(md)       what lint_links would fix, for the scorecard
 """
@@ -336,6 +339,90 @@ def trim_must(md: str, cap: int, budget: int = MUST_BUDGET) -> tuple:
     return "\n".join(lines) + ("\n" if md.endswith("\n") else ""), trimmed
 
 
+MUST_WORDS = 130           # words of analysis per Must read item, What happened and Sources aside (weekly critic 12-19, #8)
+MUST_KEEP = ("What happened", "So what", "Agenda", "Evidence check", "Our read", "For early-stage", "Sources",
+             "The case for", "The case against", "Steven's take")     # never cut by the diet
+LEAD_UNCOUNTED = ("The case for", "The case against")   # the lead's position block (12-15) stays and is not counted
+_FIELD = re.compile(r"^- \*\*([^*]+?):\*\*\s*(.*)$")
+_STOP = {"that", "this", "with", "from", "than", "they", "their", "what", "which", "would", "could", "about", "into",
+         "under", "over", "view", "our", "lean", "the", "and", "for", "not", "but", "are", "its", "has", "have", "will"}
+
+
+def _stems(s: str) -> set:
+    return {w.lower()[:5] for w in re.findall(r"[A-Za-z][A-Za-z'’-]+", _LINK.sub(r"\1", s))
+            if len(w) > 3 and w.lower() not in _STOP}
+
+
+def repeats(line: str, other: str, share: float = 0.3) -> bool:
+    """True when most of LINE's content words are already in OTHER (Our lean restating Our read)."""
+    a = _stems(line)
+    return bool(a) and len(a & _stems(other)) / len(a) >= share
+
+
+def _diet_rank(label: str, body: str, fields: dict) -> int | None:
+    """Cut order for an optional Must read field, lowest priority first; None = never cut."""
+    if label in MUST_KEEP or label.startswith("Steven"):
+        return None
+    if re.fullmatch(r"The .+ view", label):        # another lens: The AGI-forward view, The market view...
+        return 0
+    if label == "Who they are":
+        return 1
+    if label == "Our lean":
+        return 2 if repeats(body, fields.get("Our read", "")) else 4
+    if label == "The deciding question":
+        return 3
+    return None
+
+
+def must_diet(md: str, budget: int = MUST_WORDS) -> tuple:
+    """(md, cut): each Must read item loses a boilerplate Agenda line, then, while its analysis (every labelled field
+    but What happened and Sources; the lead's case for and against aside) runs past BUDGET words, its optional fields,
+    lowest priority first: another lens, "Who they are", Our lean when it restates Our read, the deciding question, Our
+    lean. What happened, a specific Agenda, the Evidence check, Our read, For early-stage, the case for and against,
+    Steven's take and the Sources line always stay. budget 0 = only the Agenda filter."""
+    from .editorial import boilerplate_agenda
+    lines = md.splitlines()
+    secs = _sections(lines)
+    items, cur = [], None                        # [[line indexes]] of each "### " item in Must read
+    for i, (ln, sec) in enumerate(zip(lines, secs)):
+        if sec != "Must read":
+            cur = None
+            continue
+        if ln.startswith("### "):
+            cur = []
+            items.append(cur)
+        elif cur is not None and _FIELD.match(ln):
+            cur.append(i)
+    drop, cut = set(), []
+    for k, idx in enumerate(items):
+        fields = {}
+        for i in idx:
+            m = _FIELD.match(lines[i])
+            fields.setdefault(m.group(1), m.group(2))
+        live = []
+        for i in idx:
+            label, body = _FIELD.match(lines[i]).groups()
+            if label == "Agenda" and boilerplate_agenda(re.sub(r"[*_\\]", "", body)):
+                drop.add(i)
+                cut.append({"n": k + 1, "label": label, "why": "boilerplate", "text": body[:90]})
+                continue
+            live.append((i, label, body))
+        uncounted = ("What happened", "Sources") + (LEAD_UNCOUNTED if k == 0 else ())
+        total = sum(words(b) for _, lab, b in live if lab not in uncounted)
+        if not budget or total <= budget:
+            continue
+        opt = sorted((r, -n, i, lab, b) for n, (i, lab, b) in enumerate(live)
+                     if (r := _diet_rank(lab, b, fields)) is not None)
+        for _r, _n, i, lab, b in opt:            # within a rank, the later field goes first
+            if total <= budget:
+                break
+            drop.add(i)
+            total -= words(b)
+            cut.append({"n": k + 1, "label": lab, "why": f"over {budget} words", "text": b[:90]})
+    out = [ln for i, ln in enumerate(lines) if i not in drop]
+    return "\n".join(out) + ("\n" if md.endswith("\n") else ""), cut
+
+
 def _trim(md: str, cap: int, order) -> tuple:
     before = len(md.split())
     stats = {"words_before": before, "words": before, "trimmed": [], "over_by": 0}
@@ -369,12 +456,17 @@ def _trim(md: str, cap: int, order) -> tuple:
     return out, stats
 
 
-def finish(md: str, cap: int, log=print) -> tuple:
-    """Lint the links, then hold the cap. -> (md, stats). Never raises on odd input: returns what it could do."""
+def finish(md: str, cap: int, log=print, must_words: int = MUST_WORDS) -> tuple:
+    """Lint the links, put the Must reads on their diet (must_diet), then hold the cap. -> (md, stats). Never raises on
+    odd input: returns what it could do."""
     md, notes = lint_links(md)
     for n in notes:
         log(f"links: {n}")
+    md, diet = must_diet(md, must_words)
+    for d in diet:
+        log(f"must read diet: #{d['n']} left out {d['label']} ({d['why']}): {d['text'][:60]}")
     md, st = enforce_cap(md, cap)
+    st["diet"] = diet
     for t in st["trimmed"]:
         log(f"word cap: left out {t['section']}" + (f" #{t['n']}" if t.get("n") else "") + f": {t['text'][:70]}")
     if st["trimmed"] or st["over_by"]:

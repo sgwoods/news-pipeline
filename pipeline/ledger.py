@@ -13,7 +13,8 @@ value, never flagged.
 
 1. **Record.** Each published edition (briefings/DAY.md, its stories record data/stories/DAY.jsonl and the day's
    deep dive) is parsed into factual sentences (Today in 30 seconds, Must read headlines, What happened and Who they
-   are, Worth knowing, In brief, Money, the deep dive's body and source notes; never the analysis fields). Each
+   are, Worth knowing, In brief, Money, the deep dive's body and source notes; The case for / against recorded but
+   never presented-as-new; never the analysis fields). Each
    checkable claim is one row of data/ledger/claims.jsonl (append-only): entity, a normalised predicate and value
    (money, percentages, multiples, counts, ratings, dates, status, "first"/"largest"), the source URLs and outlet,
    the source's own date where the raw archive has it, the day and the sentence as published. A re-sent edition is
@@ -25,6 +26,9 @@ value, never flagged.
      cut); otherwise it is flagged. A developing Must read whose What happened carries no new claim is flagged too.
    - *Contradiction*: the same entity and predicate with a different value from the same source, or from a source
      not newer than the earlier one, within `contradict_days` (30). Flagged for Steven; never rewritten.
+   - *Drift* (12-20, critic 12-19): a percentage retold under a different predicate (an enterprise-target miss as a
+     total-revenue miss), or a lawsuit retold as over different grounds; and a headline whose figures all repeat one
+     earlier story is listed as restated even when it adds news. Flagged, never rewritten (`_drift`).
    - *Developing-story counters*: "day N · first in the briefing <date>" checked against the archive's thread and
      fixed in place: N counts calendar days since the first appearance (`day_counter: calendar`, the way a reader
      reads it), or editions that carried the thread (`day_counter: editions`, the old count).
@@ -52,6 +56,7 @@ DEFAULTS = {"enabled": True, "restate_days": 10, "contradict_days": 30, "day_cou
             "label_restated": True}
 
 FACTUAL_FIELDS = ("what happened", "who they are")
+CASE_FIELDS = ("the case for", "the case against")   # 12-20: factual counterpoints; recorded, never a lead
 STOP = {"The", "A", "An", "On", "In", "At", "Of", "And", "But", "Or", "It", "Its", "This", "That", "These", "Those",
         "We", "Our", "Their", "They", "He", "She", "His", "Her", "Today", "Why", "What", "How", "Then", "So", "If",
         "AI", "Here", "There", "When", "With", "For", "From", "Also", "Both", "Each", "One", "Two", "Three", "Next",
@@ -115,6 +120,20 @@ SUPER = re.compile(r"\b(first|largest|biggest|record)\s+((?:[\w'’-]+\s*){1,4})
 FILLER = {"the", "a", "an", "its", "their", "of", "for", "to", "in", "on", "and", "with", "at", "by", "new", "all",
           "that", "this", "his", "her", "our", "from"}
 CONTRA_KINDS = ("money", "pct", "mult", "count", "rating", "date")
+FIGURE_KINDS = ("money", "pct", "mult")
+# 12-20 (critic 12-19): a figure measured against a target. "missed the company's revenue target by 42%", "fell 42%
+# short of target", "42% behind target", "42% enterprise miss". Its scope (what missed) is part of the predicate, so
+# an enterprise-product miss retold as a total-revenue miss is a different claim with the same number.
+TARGET_BEFORE = re.compile(r"\b(?:target|goal|plan|forecast)s?\s+by\s+$", re.I)
+TARGET_AFTER = re.compile(r"^\s*(?:(?:short of|behind|below|shy of)\s+(?:\S+\s+){0,3}?(?:target|goal|plan|forecast|"
+                          r"expectation)s?\b|short\b(?!\s+of)|(?:\w+\s+)?miss(?:ed)?\b|is\s+a\s+miss\b)", re.I)
+TARGET_SCOPE = [(r"\b(?:enterprise|business|corporate|B2B)\b", "enterprise"),
+                (r"\b(?:consumer|subscri\w*)\b", "consumer"), (r"\b(?:revenue|sales)\b", "revenue")]
+# 12-20: what a lawsuit is over ("sued OpenAI, ... for engaging in 'ultrahazardous activity'", "suing over SB 27
+# compute caps"); the plaintiff is the entity when the sentence names state attorneys general.
+SUIT = re.compile(r"\b(?:su(?:e|es|ed|ing)|lawsuits?)\b(?:[\s,]+[\w'’.&-]+){0,12}?\s+(?:over|for)\s+(?:engaging in\s+)?"
+                  r"(?P<obj>[^.;,()]{3,60})", re.I)
+AGS = re.compile(r"\b(?:state\s+)?(?:AGs|attorneys[- ]general)\b", re.I)
 DATED_KINDS = ("money", "rating", "date")        # compared across different sources by their dates
 
 
@@ -186,6 +205,13 @@ def units(md: str, stories: list | None = None, dive: str = "") -> list:
                     st = by_n.get(int(m.group(1))) or {}
                     su = list(dict.fromkeys(_urls(blk) + ([st["lead_url"]] if st.get("lead_url") else [])))
                     must_heads[int(m.group(1))] = (m.group(2).strip(), su, entity_of(m.group(2), None))
+        elif name.lower() in ("worth knowing", "in brief", "money", "quick hits"):   # 12-20: a top line can cite these
+            for ln in body.split("\n"):
+                m = re.match(r"- \*\*(\d+)\.\s+(.+?)\*\*", ln)
+                if m and int(m.group(1)) not in must_heads:
+                    st = by_n.get(int(m.group(1))) or {}
+                    su = list(dict.fromkeys(_urls(ln) + ([st["lead_url"]] if st.get("lead_url") else [])))
+                    must_heads[int(m.group(1))] = (m.group(2).strip(), su, entity_of(m.group(2), None))
     for name, body in _section_blocks(md):
         low = name.lower()
         if low == "must read":
@@ -205,7 +231,7 @@ def units(md: str, stories: list | None = None, dive: str = "") -> list:
                 add("must", n, head, True, True, dev, surls, surls, e0, bdate, lines[0], "head")
                 for ln in lines[2:]:
                     f = re.match(r"- \*\*(.+?):\*\* (.+)", ln)
-                    if f and f.group(1).lower() in FACTUAL_FIELDS:
+                    if f and f.group(1).lower() in FACTUAL_FIELDS + CASE_FIELDS:
                         own = _urls(f.group(2))
                         add("must", n, f.group(2), False, f.group(1).lower() == "what happened", dev,
                             own or surls, surls, e0, bdate, ln, f.group(1).lower())
@@ -236,6 +262,7 @@ def units(md: str, stories: list | None = None, dive: str = "") -> list:
                 k = re.search(r"\[(\d+)\]\(https?://", ln)
                 n = int(k.group(1)) if k else None
                 head, surls, e0 = must_heads.get(n, ("", _urls(ln), None))
+                e0 = e0 or entity_of(_plain(m.group(1)), None)    # "OpenAI eyes a spring IPO." (12-18, no Must read 5)
                 st = by_n.get(n) or {}
                 add("top", n, m.group(1) + " " + m.group(2), False, True, (st.get("thread_day") or 1) > 1,
                     _urls(ln) or surls, surls or _urls(ln), e0, "", ln, "top")
@@ -347,6 +374,10 @@ def extract(text: str, default_entity: str | None = None) -> list:
         approx = bool(APPROX.search(t[max(prev_end, a - 14):a]) or HYPO.search(t))
         if kind == "money":
             anc = _anchor(clause_after, MONEY_ANCHORS) or _anchor(before, MONEY_ANCHORS, first=False)
+        elif kind == "pct" and (TARGET_BEFORE.search(before) or TARGET_AFTER.search(clause_after)):
+            tm = TARGET_AFTER.search(clause_after)
+            scope_txt = re.split(r"[;:]|\s—\s", before)[-1] + " " + (clause_after[:tm.end()] if tm else "")
+            anc = "target" + next(("-" + nm for rx, nm in TARGET_SCOPE if re.search(rx, scope_txt, re.I)), "")
         elif kind in ("pct", "mult"):
             anc = _anchor(clause_after, PCT_ANCHORS) or _anchor(before, PCT_ANCHORS, first=False)
         else:
@@ -384,6 +415,11 @@ def extract(text: str, default_entity: str | None = None) -> list:
         if ent and obj:
             verb = re.sub(r"(?:es|ed|s|ing)$", "", m.group(1).lower().split()[0])
             out.append({"entity": ent, "pred": f"status:{verb}", "kind": "status", "value": obj, "raw": m.group(0)})
+    for m in SUIT.finditer(t):
+        obj = _words(re.sub(r"['‘’\"“”]", "", m.group("obj")), 4)
+        ent = "state attorneys general" if AGS.search(t) else entity_of(t, default_entity, m.start())
+        if ent and obj and not any(c["kind"] == "suit" for c in out):
+            out.append({"entity": ent, "pred": "suit:over", "kind": "suit", "value": obj, "raw": m.group(0).strip()})
     for m in SUPER.finditer(t):
         obj = _words(m.group(2), 3)
         ent = entity_of(t, default_entity, m.start())
@@ -573,6 +609,30 @@ def _matches(c: dict, prior: list, days: int) -> list:
     return [p for p in prior if p["entity"] == c["entity"] and p["pred"] == c["pred"] and lo <= p["day"] < c["day"]]
 
 
+def _base(pred: str) -> str:
+    """The predicate without its period: "pct:target-revenue@q4" -> "target-revenue"."""
+    return pred.split(":", 1)[-1].split("@", 1)[0]
+
+
+def _reframed(a: str, b: str) -> bool:
+    """Two known predicates of one figure that say different things: "target-enterprise" vs "target-revenue", or
+    "valuation" vs "revenue". A target miss whose scope isn't given ("target") fits either scope."""
+    x, y = _base(a), _base(b)
+    if x == y or x.startswith("?") or y.startswith("?"):
+        return False
+    if x.startswith("target") and y.startswith("target"):
+        return x != "target" and y != "target"
+    return True
+
+
+def _figure_matches(c: dict, prior: list, days: int) -> list:
+    """Earlier claims of the same entity with the same figure, whatever their predicate (money only when today's
+    anchor is unknown: "raises $4B at $236B" carries the $236B valuation without saying so)."""
+    lo = (dt.date.fromisoformat(c["day"]) - dt.timedelta(days=days)).isoformat()
+    return [p for p in prior if p["entity"] == c["entity"] and p["kind"] == c["kind"] and lo <= p["day"] < c["day"]
+            and not p.get("approx") and _same_value(c, p)]
+
+
 def _verdict(c: dict, p: dict) -> str:
     """Two different values of one fact: 'update' (the world changed), 'contradiction', or '' (can't tell)."""
     if UPDATE_CUE.search(c["sentence"]):
@@ -594,7 +654,7 @@ def check(today: list, prior: list, cfg: dict | None = None) -> dict:
     """Today's claims against the ledger -> {restated, nothing_new, contradictions, updates}."""
     c_ = {**DEFAULTS, **((cfg or {}).get("ledger") or {})}
     rdays, cdays = int(c_["restate_days"]), int(c_["contradict_days"])
-    res = {"restated": [], "nothing_new": [], "contradictions": [], "updates": []}
+    res = {"restated": [], "nothing_new": [], "contradictions": [], "updates": [], "drift": []}
     by_sent: dict = {}
     for c in today:
         if not c.get("approx"):                  # "over $1T", "nearly 30%": not a value to hold anyone to
@@ -602,12 +662,16 @@ def check(today: list, prior: list, cfg: dict | None = None) -> dict:
     stories_restated: dict = {}
     for (sec, n, sent), cs in by_sent.items():
         lead = cs[0]["lead"] and sec != "deepdive"
-        hits = []
+        hits, fig_hits = [], []
         for c in cs:
             m = [p for p in _matches(c, prior, rdays) if _same_value(c, p) and not p.get("approx")
                  and (not c["pred"].split(":", 1)[1].startswith("?") or set(c["urls"]) & set(p["urls"]))]
             if m:
                 hits.append((c, sorted(m, key=lambda p: p["day"])[0]))
+            if not m and c["kind"] == "money" and _base(c["pred"]).startswith("?"):
+                m = _figure_matches(c, prior, rdays)     # for the figures-only rule below, never the whole-claim one
+            if m and c["kind"] in FIGURE_KINDS:
+                fig_hits.append((c, sorted(m, key=lambda p: p["day"])[0]))
         if lead and not cs[0]["developing"] and hits and len(hits) == len(cs):
             first = min(p["day"] for _, p in hits)
             same_src = all(set(c["urls"]) & set(p["urls"]) for c, p in hits)
@@ -616,6 +680,19 @@ def check(today: list, prior: list, cfg: dict | None = None) -> dict:
                    "claims": [f"{c['entity']} {c['pred']} {c['value']}" for c, _ in hits]}
             res["restated"].append(row)
             stories_restated.setdefault((sec, n), []).append(row)
+        elif cs[0]["head"] and lead and not cs[0]["developing"] and len(fig_hits) >= 2 \
+                and len(fig_hits) == sum(c["kind"] in FIGURE_KINDS for c in cs) \
+                and len({(p["day"], p["section"], p["n"]) for _, p in fig_hits}) == 1:
+            # 12-20 (critic 12-19): a headline whose figures all repeat one earlier story ("Databricks raises $4B at
+            # $236B" on 12-19 after 12-17's Money item) with no developing-story label. Flagged, never labelled:
+            # the story also carries something new.
+            hits, p0 = fig_hits, fig_hits[0][1]
+            res["restated"].append({"section": sec, "n": n, "sentence": sent, "first_day": p0["day"],
+                                    "same_source": False, "figures_only": True,
+                                    "earlier": [{"day": p0["day"], "sentence": p0["sentence"], "url": p0["url"]}],
+                                    "claims": [f"{c['entity']} {c['pred']} {c['value']}" for c, _ in hits],
+                                    "new": [f"{c['entity']} {c['pred']} {c['value']}" for c in cs
+                                            if c["kind"] not in FIGURE_KINDS]})
     for (sec, n), rows in stories_restated.items():  # a whole story restated from the same source: label, not cut
         leads = {s for (s_, n_, s) in by_sent if s_ == sec and n_ == n and by_sent[(s_, n_, s)][0]["lead"]}
         heads = any(by_sent[(sec, n, r["sentence"])][0]["head"] for r in rows)    # the headline itself is old
@@ -662,7 +739,55 @@ def check(today: list, prior: list, cfg: dict | None = None) -> dict:
                 row["earlier"] = f"{p.get('from')} -> {p['value']} ({p.get('change')})"
             res["contradictions" if v == "contradiction" else "updates"].append(row)
             break
+    res["drift"] = _drift(today, prior, rdays, cdays)
     return res
+
+
+def _drift(today: list, prior: list, rdays: int, cdays: int) -> list:
+    """12-20 (critic 12-19): the same figure or the same lawsuit retold as a different fact across days, which the
+    contradiction check (same predicate, different value) can't see. Flagged for Steven, never rewritten.
+    - *Reframed figure*: today's percentage has the same entity and value as one published within `restate_days`,
+      under a different known predicate ("enterprise sales fell 42% short of target" on 12-13, "Q4 revenue is
+      reportedly 42% behind target" on 12-18), and no edition gave it today's predicate before. Only a target miss
+      or a value that isn't a multiple of 5: money anchors and round percentages are too loose to hold (the 45-day
+      replay found $1.6B "commitment" vs "valuation" and a 10% "drop" vs "margin", both the anchor's mistake).
+    - *Lawsuit grounds*: the same plaintiff's suit said to be over something sharing no word with what any edition
+      within `contradict_days` said it was over ("ultrahazardous activity" on 12-16, "SB 27 compute caps" on 12-19).
+    An update cue ("now", "revised", "up from") in today's sentence keeps it unflagged, as for contradictions."""
+    out, seen = [], set()
+    for c in today:
+        if c.get("approx") or UPDATE_CUE.search(c["sentence"]):
+            continue
+        if c["kind"] == "pct" and not _base(c["pred"]).startswith("?"):
+            earlier = _figure_matches(c, prior, rdays)
+            same = [p for p in _figure_matches(c, prior, cdays) if _base(p["pred"]) == _base(c["pred"])]
+            other = [p for p in earlier if _reframed(c["pred"], p["pred"])
+                     and (_base(c["pred"]).startswith("target") or float(c["value"]) % 5)]
+            twins = [x for x in today if x["entity"] == c["entity"] and _same_value(x, c) and x["kind"] == c["kind"]
+                     and any(not _reframed(x["pred"], p["pred"]) and not _base(x["pred"]).startswith("?")
+                             for p in other)]
+            if not other or same or twins:
+                continue
+            p = sorted(other, key=lambda p: p["day"], reverse=True)[0]
+            why = "reframed figure"
+        elif c["kind"] == "suit":
+            earlier = [p for p in _matches(c, prior, cdays)]
+            words = set(str(c["value"]).split())
+            if not earlier or any(words & set(str(p["value"]).split()) for p in earlier):
+                continue
+            p = sorted(earlier, key=lambda p: p["day"], reverse=True)[0]
+            why = "lawsuit grounds"
+        else:
+            continue
+        key = (why, c["entity"], str(c["value"]), c["pred"])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"kind": why, "entity": c["entity"], "pred": c["pred"], "earlier_pred": p["pred"],
+                    "today": c.get("raw", c["value"]), "earlier": p.get("raw", p["value"]),
+                    "sentence": c["sentence"], "earlier_sentence": p["sentence"], "earlier_day": p["day"],
+                    "url": c["url"], "earlier_url": p["url"], "section": c["section"], "n": c["n"]})
+    return out
 
 
 # ---------- developing-story counters ----------
@@ -775,7 +900,8 @@ def run(root: Path, cfg: dict, day: str, store=None, log=print, stamp=None, writ
     open_restated = [r for r in res["restated"] if not r.get("label")]
     rec = {"day": day, "at": (stamp or dt.datetime.now)().isoformat(timespec="seconds"), "synced": synced,
            "prior_claims": len(prior), **res, "counters_fixed": counters, "labelled": labelled,
-           "flags": len(res["contradictions"]) + len(open_restated) + len(res["nothing_new"]), "changed": md != md0}
+           "flags": len(res["contradictions"]) + len(open_restated) + len(res["nothing_new"]) + len(res["drift"]),
+           "changed": md != md0}
     if write:
         out = root / AUDIT / f"{day}-ledger.json"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -791,10 +917,14 @@ def report_lines(rec: dict) -> list:
     out = [f"Ledger: {len(rec.get('contradictions', []))} contradiction(s) for Steven, "
            f"{len(rec.get('restated', []))} restatement(s) ({len(rec.get('labelled', []))} labelled developing), "
            f"{len(rec.get('nothing_new', []))} developing with nothing new, "
-           f"{len(rec.get('counters_fixed', []))} day counter(s) fixed, {len(rec.get('updates', []))} update(s)"]
+           f"{len(rec.get('counters_fixed', []))} day counter(s) fixed, {len(rec.get('updates', []))} update(s), "
+           f"{len(rec.get('drift', []))} drift"]
     for c in rec.get("contradictions", []):
         out.append(f"ledger: for Steven: {c['entity']} {c['pred']}: today {c['today']} vs {c['earlier']} on "
                    f"{c['earlier_day']} ({outlet(c['earlier_url'])}): \"{c['sentence'][:140]}\""[:400])
+    for d in rec.get("drift", []):
+        out.append(f"ledger: for Steven: drift ({d['kind']}): {d['entity']} {d['today']} was {d['earlier_pred']} on "
+                   f"{d['earlier_day']}, now {d['pred']}: \"{d['sentence'][:140]}\""[:400])
     for r in rec.get("restated", []):
         out.append(f"ledger: restated as news (first {r['first_day']}"
                    + (", labelled developing" if r.get("label") else "") + f"): \"{r['sentence'][:160]}\"")
@@ -838,7 +968,8 @@ def replay(root: Path, store: Path, days: int = 30, end: str = "", log=print) ->
                                    _thread_days(root, d))
         out.append({"day": d, **res, "counters_fixed": counters})
         log(f"{d}: {len(res['contradictions'])} contradiction(s), {len(res['restated'])} restated, "
-            f"{len(res['nothing_new'])} nothing new, {len(res['updates'])} update(s), {len(counters)} counter(s)")
+            f"{len(res['nothing_new'])} nothing new, {len(res['updates'])} update(s), {len(counters)} counter(s), "
+            f"{len(res['drift'])} drift")
     return out
 
 

@@ -18,7 +18,7 @@ In run order. Details and history: [Fact checking](FACT-CHECKING.md).
 |---|---|---|---|
 | Evidence check | every Must read gets a verdict from the article text (holds, mixed, overstated, unsupported, unverified, or a refined label) | `stages.py`, `editorial.py` | — |
 | Selection guards | Claude picks the stories; code demotes a pick that is ungrounded, sponsored, a homepage or over a source's cap | `selection.py` | `analysis.claude_selects` |
-| Written pass | sentences over 35 words split at a safe boundary; links linted; the 1,500-word cap held on the saved text (In brief, then Worth knowing, then Money and Open questions; never Must read or the top section) | `written.py`, `tighten.py` | `analysis.max_words` sets the cap |
+| Written pass | sentences over 35 words split at a safe boundary; links linted; the Must read diet (boilerplate Agenda lines out; an item's analysis past 130 words loses another lens, Who they are, Our lean, the deciding question, never the Evidence check, Our read or Steven's take); the 1,500-word cap held on the saved text (In brief, then Worth knowing, then Money and Open questions; never Must read or the top section) | `written.py`, `tighten.py` | `analysis.max_words` sets the cap, `analysis.must_words` the Must read budget |
 | Figure trace and search | every figure traced to its sources, searched for before it is cut | `factcheck.py`, `factsearch.py`, `numbers.py` | `factcheck.search` |
 | First lines | the day in brief, Top of mind, deep-dive summaries and "Why today" checked against the body | `consistency.py` | — |
 | Pre-send check | up to 24 factual sentences re-checked against their sources; a fix is kept only when a second model confirms it | `audit.py` | `analysis.presend_check` |
@@ -27,7 +27,7 @@ In run order. Details and history: [Fact checking](FACT-CHECKING.md).
 | Headline check | a Must read headline or summary line that states what its own evidence check disputes is rewritten and checked again | `headcheck.py` | `analysis.headline_check` |
 | Opening check | when fewer than half the Must reads name an opening (who gains, a category, a cost that falls), the local model writes a For early-stage line for up to 2 that don't (3 calls at most); kept only if it names one and adds no figure or name; proposed in the audit only until `opportunity_apply` is set | `opportunity.py` | `analysis.opportunity_check`, `opportunity_target`, `opportunity_apply` |
 | Spoken script | paragraphs of at most ~90 words at the beats; the cold open a teaser, never a verdict; stock phrases of the last 7 scripts named to the writer as phrases to avoid | `scriptcraft.py`, `audio.py` | — |
-| Speech | prices, ranges, model names and acronyms normalised; tokens the voice may garble linted; verified pronunciations added before voicing | `speech.py`, `pronauto.py` | `pronunciation.auto` |
+| Speech | prices, ranges, model names and acronyms normalised; repeated figures said shorter after the first mention; tokens the voice may garble linted; verified pronunciations added before voicing | `speech.py`, `numround.py`, `pronauto.py` | `pronunciation.auto`, `audio.round_repeats` |
 | Episode floor | a script with no story section is not voiced; the written edition still goes, the podcast is held with an alert | `audio.py` | — |
 | Privacy gate | private names, addresses, personal links and credentials never leave; the one check that blocks | `stages.py`, `links.py`, `mailer.py`, `publish.py` | none |
 

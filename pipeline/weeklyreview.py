@@ -36,17 +36,33 @@ def last_review(root: Path, before: str) -> tuple:
     return (cands[-1].stem[-10:], _read(cands[-1], 9000)) if cands else ("", "")
 
 
+def usage_snapshots(root: Path, day: str, n: int = 2) -> str:
+    """The newest N /usage snapshots up to DAY (docs/research/claude-code-usage-DAY-HHMM.md; Steven pastes one each
+    Sunday, 12-20 "2 yes"), oldest first, so the review can compare the trend."""
+    snaps = sorted(p for p in (root / "docs" / "research").glob("claude-code-usage-????-??-??-*.md")
+                   if p.name[len("claude-code-usage-"):][:10] <= day)
+    return "\n\n".join(f"--- {p.name} ---\n{_read(p, 3000)}" for p in snaps[-n:])
+
+
+def people_sources(root: Path) -> str:
+    from . import peoplesources
+    return peoplesources.render(peoplesources.load(root))
+
+
 def readings(root: Path, day: str) -> str:
     crit = sorted((root / "data" / "critic").glob("????-??-??.md"))
     changelog = _read(root / "CHANGELOG.md", 40000)
     m = [x.start() for x in re.finditer(r"^## v", changelog, re.M)]
     recent = changelog[m[0]:m[min(4, len(m) - 1)]] if len(m) > 1 else changelog[:6000]
     lday, last = last_review(root, day)
+    use = usage_snapshots(root, day)
     parts = [("THE LATEST WEEKLY CRITIC", _read(crit[-1], 9000) if crit else "(none)"),
              ("GOALS AND ROADMAP (docs/public/quality-timeline.yaml)", _read(root / "docs" / "public" / "quality-timeline.yaml", 7000)),
              ("WHAT SHIPPED RECENTLY (CHANGELOG)", recent[:8000]),
              ("STATE (docs/STATE.md)", _read(root / "docs" / "STATE.md", 6000)),
-             (f"LAST WEEK'S REVIEW ({lday or 'none'})", last or "(none)")]
+             (f"LAST WEEK'S REVIEW ({lday or 'none'})", last or "(none)"),
+             ("CLAUDE USAGE SNAPSHOTS (Steven's /usage, newest last)", use or "(none this week)"),
+             ("PEOPLE WE TRACK BUT DON'T READ (data/state/people-sources.json, this week's sweep)", people_sources(root))]
     return "\n\n".join(f"=== {t} ===\n{x}" for t, x in parts)
 
 
@@ -68,6 +84,11 @@ def run(root: Path, cfg: dict, day: str, llm=None, send=None, log=print) -> dict
         if isinstance(llm, llmmod.ClaudeCode):
             llm.web = True
             llm.timeout = max(llm.timeout, int(rcfg(cfg)["timeout_seconds"]))
+    try:                                        # 12-21: look for the people we track but don't read, every week
+        from . import peoplesources
+        peoplesources.sweep(root, log=log)
+    except Exception as e:  # noqa: BLE001 - the sweep never stops the review
+        log(f"People sources sweep skipped: {e}"[:200])
     out = stages._ask(llm, system, tmpl.replace("{{readings}}", readings(root, day)), 8000)
     md = str((out or {}).get("markdown") or "").strip()
     if len(md) < 200:

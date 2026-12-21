@@ -7,6 +7,94 @@ together as a release (docs/plans/release-process.md).
 
 ## Unreleased
 
+## v0.2.78-beta · 2026-12-21
+- **Dead accounts checked weekly, not daily and not never** (Steven, 12-21: "skip them on a daily basis but check
+  in on these weekly"). A failed fetch of a weekly / monthly / occasional source now counts as its check, so it is
+  tried again one period later; before, a failing weekly source was due every day. The lookback still runs from the
+  last fetch that answered. The three X list members that 502 on every run move from x.yaml `skip:` to weekly.
+- **A weekly search for the people we track but don't read** (Steven, 12-21: "be proactive weekly to try to see
+  if we can find sources for these people ... Substack, BlueSky, Twitter, Company materials"). Before the Sunday
+  review, `peoplesources.py` lists skipped, failing and never-read tracked people, searches Bluesky and Substack by
+  exact name, verifies each hit live, and the review's new section 7 searches the rest. `./np sources people`.
+  First run: verified candidates for two of the four skipped X accounts.
+- **No more dead air between speakers** (Steven, 12-21: "inappropriate breaks (Bella addressing Michael in
+  one case)"). Kokoro's own ~0.4 s edge silence is trimmed from every clip, and turns of one exchange get a
+  ~0.5 s pause (was ~2.1 s); the dive prompts keep names to the start of a turn, at most twice. docs/DEEP-DIVES.md.
+- **The podcast feeds open as a page in a browser** (Steven, 12-21: the "Subscribe to the deep dives" and "The daily
+  show" buttons showed raw XML). `podcast.xml` and `deepdive.xml` now carry an `xml-stylesheet` instruction and the
+  site publishes `feed.xsl` beside them: the show, "this is a podcast feed" with the address and a copy button,
+  one-click Apple Podcasts / Overcast / Pocket Casts links, and the latest episodes with a player. Same URLs, same RSS
+  for podcast apps. New `pipeline/feedpage.py`; `tests/test_feed_page_1221.py`.
+- **An approval always reaches Steven** (12-20: release-window 122525 waited 12:25 to 19:00+; the ntfy link
+  never went out, yet the Mac dialog stayed the 90 s phone-mode one). The short dialog now needs a phone link sent
+  for that job today; otherwise the long dialog. A failed send records `phone_check: "phone link not sent: <reason>"`
+  (ntfy now says why: HTTP status, no topics; topic names scrubbed) and Needs you shows it.
+- **Claude usage in the weekly review** (Steven, 12-20: "1 yes 2 yes", from the 12-15 `/usage` snapshot). The
+  project review reads the latest two snapshots (docs/research/claude-code-usage-*.md, pasted by Steven each Sunday)
+  and reports the trend and the risk to the pipeline's `claude -p` runs; CLAUDE.md gains "Session hygiene" (fresh
+  session daily, one per task, routine subagents on Sonnet, at most 3 threads); docs/OPERATIONS.md "Claude usage".
+- **One source, one cap, In brief included** (12-20: four In brief lines from one Bluesky account, The AI Prism).
+  The per-source caps counted records, so a cluster of one account's own posts passed as multi-source and skipped
+  both caps, and Claude's selection filled In brief and Money without the per-edition cap. Now a story with one
+  source name counts as single-source (`editorial.one_source`, also its "single-source" flag), and
+  `max_items_per_source` (3) holds across the edition; the surplus stays in the dashboard. Replay of 12-14..12-20:
+  one line moves (12-20). Tests: test_source_cap_1220.
+- **Public export tests** (12-20: the v0.2.77 public push was refused): two new 12-20 tests skip when
+  `pipeline/company.py` or `config.yaml` is absent, as in the public export.
+
+## v0.2.77-beta · 2026-12-20
+- **Deep dive survives a bad afternoon** (weekly critic 12-19, suggestion 9C: 12-16 ENOTFOUND at 15:30, no 12-17
+  dive). A network, usage-limit or timeout failure keeps the topic scheduled (was: marked failed, a second topic
+  burnt), is logged, and the 21:00/23:00 evening check redrafts it once (`deepdive.retry_advance`); a topic failure
+  falls back to the top banked explainer in Up next; the 05:00 run records why it had no draft. Tests:
+  test_dive_fallback_1220.
+- **Repeated figures said shorter** (weekly critic 12-19, suggestion 6B). `numround.py`, before the figures are put in
+  words (pronauto.finalize, briefing and deep dive): within a story, a figure with 3+ significant digits is exact the
+  first time and rounded after ("385 repositories" -> "nearly 400 repositories"); a round dollar figure the episode
+  says 3+ times drops its currency later ("Oracle's 45 billion of customer hardware", "that 1 trillion"). Spoken only:
+  script.md and the edition stay exact; takes, quotes, hedged figures, ranges, prices, years untouched. On the last
+  7 scripts: 10 spans changed, exact repeats 23 -> 13. `audio.round_repeats: false` turns it off. Tests:
+  test_spoken_rounding_1220.
+- **Deep dive length budget** (weekly critic 12-19, suggestion 4). Over `deepdive.max_spoken_words` (default 1700, a ceiling
+  ~10 min) a daily dive is trimmed before recording by leaving out whole paragraphs, then whole exchanges, lowest
+  value first; the opening, each part's point, the sceptic's turns, the close and Steven's take stay. Deterministic,
+  and a failed trim records the script as written. Flagship budget 3300 (its 22 min). Tests: test_dive_length_1220.
+- **Must read diet** (weekly critic 12-19, suggestion 8, craft: focus). A boilerplate Agenda line (a neutral-stance
+  note naming no incentive: 12-15 "TechCrunch reporting neutral but may amplify Oracle's narrative without deeper
+  scrutiny") is left out at render and in `written.must_diet`, and the summarize prompt asks for the incentive or
+  nothing (23 of 72 distinct Agenda lines since October). An item's analysis past `analysis.must_words` (130; What
+  happened, Sources and the lead's case for and against aside) loses optional fields, lowest first: another lens, Who
+  they are, Our lean when it restates Our read, the deciding question, Our lean; never the Evidence check, Our read,
+  For early-stage or Steven's take. Last 7 editions (12-13 to 12-19, 25 items): analysis mean 121 -> 116 words, the
+  longest 197 -> 167; 8 lines cut (4 Agenda, 3 Our lean, 1 deciding question). The Must read count (5 on 12-15 and
+  12-16, 4 on 12-17 and 12-18) was within the profile's `max_must_read: 5`, not a bug. Tests:
+  tests/test_must_read_diet_1220.py.
+- **Source links readers can use** (weekly critic 12-19, suggestion 3). `linkhygiene.py` replaces a junk citation
+  (template or duplicate page, `email:` id, homepage or section front, redirect stub) with the item's next good link
+  or drops the link and keeps the text; an item whose URL is dated over 21 days before the edition shows that date.
+  Saved in `data/audit/DAY-links.json`; scorecard "Junk or stale-dated source links shown to readers". Over 12-07 to
+  12-20: 9 junk links and 2 stale-dated items caught, no false positives.
+- **Ledger: cross-day drift** (weekly critic 12-19, suggestion 2): `pipeline/ledger.py` now flags a figure retold as
+  a different fact (12-13 "enterprise sales fell 42% short of target" -> 12-18 "Q4 revenue is reportedly 42% behind
+  target"), a lawsuit retold over different grounds (12-16 "ultrahazardous activity" -> 12-19 "SB 27 compute caps"),
+  and a headline whose figures all repeat an earlier story with no developing label (Databricks $4B at $236B, 12-17
+  -> 12-19). Target misses carry their scope; top lines citing a Worth knowing item get its entity; The case for /
+  against are recorded. Flag only, never rewritten. Replay: 14 editions 3 -> 6 flags, 45 editions 6 -> 9, no new false
+  positive (docs/FACT-CHECKING.md 4i). Tests: tests/test_ledger_drift_1220.py.
+- **Spoken-text fixes (weekly critic 12-19, delivery):** `speech.spoken(..., phonemes=True)` on the voicing paths
+  (`pronauto.finalize`, company episodes) spells A-acronyms the table lacks with the A as `[Ay](/ˈA/)` and a plural's
+  last letter as phonemes (a bare "Ay" was read "eye": "API" heard "I P I"); "$600M ARR" -> "six hundred million
+  dollars in annual recurring revenue" (12-17 said "dollars Ay R R"); amounts under a dollar in cents ("$0.105 to
+  $0.60" -> "ten point five to sixty cents", 12-18 said "zero point one zero five dollars" four times); "one cent",
+  "one dollar twenty". Daily dives re-recorded after a fact-check choice keep the daily opener ("deep dive ... Michael
+  stays on to test the evidence"), not the flagship's "weekly deep dive" (`deepdive.dive_opener`). Over the last 7
+  briefings and dives only those 15 spans change (12-17 ARR x3, 12-18 prices). New tests/test_spoken_norm_1220.py.
+- **Podcast frame: less repetition, why it matters sooner** (weekly critic 12-19, suggestions 5 and 7). The AI
+  disclosure, the sign-off and the deep-dive hand-off rotate through 8 wordings by date (no repeat within 7 days; the
+  disclosure's meaning unchanged). A cold open whose figures reappear in the intro's first two sentences is dropped
+  after the script is written (12-19 would have lost its $2T/$1T teaser). Spoken stories now go fact, why investors
+  or builders care, how solid, our view, early-stage. Tests: tests/test_audio_frame_1220.py.
+
 ## v0.2.76-beta · 2026-12-20
 - **Claude Code pinned to 2.1.353** (weekly review 12-20, candidate 1; Steven: "on 1 yes"): 2.1.352-2.1.353 fix
   `claude -p` returning part of an answer or nothing. Rehearsed 12-20: the compare was "same shape as production",

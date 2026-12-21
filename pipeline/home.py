@@ -71,7 +71,10 @@ def needs(root: Path, cfg: dict, today: str, now: dt.datetime | None = None) -> 
         cur = runner.running(root) or {}
         for p in sorted(runner.qdir(root, "waiting").glob("*.json")):
             j = json.loads(p.read_text("utf-8"))
-            out.append({"level": "act", "href": "/control", "text": f"Approval waiting: {j.get('recipe')} ({j.get('id')})"})
+            chk = str((j.get("phone_check") or {}).get("result") or "")
+            miss = f"; {chk[:140]}" if chk.startswith(runner.PHONE_NOT_SENT) else ""   # 12-20: say the phone has nothing
+            out.append({"level": "act", "href": "/control",
+                        "text": f"Approval waiting: {j.get('recipe')} ({j.get('id')}){miss}"})
         for p in sorted(runner.qdir(root, "pending").glob("*.json")):
             j = json.loads(p.read_text("utf-8"))
             if j.get("id") == cur.get("id"):

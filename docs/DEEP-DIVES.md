@@ -24,6 +24,19 @@ at inference time), a change in the trajectory of the field, or a story that has
   the paper, the lab's post and the strongest critique. Before voicing, the script is split into spoken paragraphs
   of at most about 90 words at sentence ends (`pipeline/scriptcraft.py`, as for the briefing), which the voice reads
   with a longer pause.
+- **Length budget (weekly critic 12-19, suggestion 4):** after the checks and before recording, a daily dive over
+  `deepdive.max_spoken_words` (default 1700 in code, a ceiling above the ~1500-word, 10-minute norm: the last 14 daily dives ran 1257-1692; Opener and Outro
+  counted, Steven's take neither counted nor cut) is trimmed deterministically by `deepdive.trim_to_budget`: whole
+  spoken paragraphs go first, lowest value first (a recap, a second example, a paragraph repeating another; figures,
+  quotes and named sources count up; a paragraph the next one refers back to is kept); if still over, whole exchanges
+  (a turn and its reply) in the two-voice parts. Never cut: each part's first paragraph (so the opening stays and
+  every section keeps its point), the sceptic's turns in single-paragraph form, the closing paragraph and the closing
+  exchange; every section keeps at least one exchange. Nothing is rewritten. The summary and "Why today" lines are
+  checked against the trimmed body. A failed trim logs and records the script as written: the budget never blocks or
+  skips a dive. The run log notes `trimmed` and the check note lists each part left out. The Saturday flagship has
+  its own `deepdive.flagship.max_spoken_words` (default 3300, its 22 minutes); special editions are not trimmed.
+  `0` turns the budget off. Over 12-06 to 12-21, the daily dives ran 1,212 to 1,590 words (8.2 to 11.6 min); three
+  would have lost one paragraph each (12-09, 12-14, 12-16).
 - **Checks before it airs:** every source link is opened with a browser User-Agent (dead ones dropped; a 403 or
   429 counts as live when archive.org holds a snapshot; a known paywalled outlet — WSJ, FT, NYT, The Information,
   Reuters, Bloomberg and similar — keeps its citation labelled "(paywalled)" in Sources and its text is not read;
@@ -54,9 +67,15 @@ at inference time), a change in the trajectory of the field, or a story that has
 - **Sceptic interjections in the daily dive (2026-12-10):** on other days the flagship's format comes in small
   doses. In the evidence and readings sections Michael, the briefing's host, breaks in two or three times with the
   question a careful listener would ask, and Bella answers; the other sections stay hers. The opener says "Michael
-  stays on to test the evidence", and the written page shows the exchange with speaker labels. Same voices and
+  stays on to test the evidence" (also when the dive is re-recorded: until 12-20 a revoice after a fact-check choice
+  gave it the flagship's "weekly deep dive" opener), and the written page shows the exchange with speaker labels. Same voices and
   checks as the flagship; special editions and the flagship itself don't use it. `deepdive.interjections` in
   config.yaml (enabled, sections, turns).
+- **Pacing and names (12-21, Steven: "inappropriate breaks (Bella addressing Michael)"):** Kokoro pads every clip
+  with ~0.4 s of silence at both ends, so a change of speaker was ~2.1 s of dead air and a paragraph ~1.5 s.
+  `audio.trim_edges` cuts each clip to 0.05 s of air before the set pauses (0.25 s sentence, 0.6 s paragraph, 0.9 s
+  section), and two turns of one exchange get `TURN_PAUSE` (~0.5 s heard). On the 12-21 evidence exchange: 11 gaps
+  over a second before, 1 after; 3.1 min became 2.9. The prompts keep names rare and only as a turn's first word.
 - **Its own podcast (v0.2.17):** the deep dives also have a feed of their own, `deepdive.xml` ("AI Briefing: Deep
   Dive", with its own cover). The daily show keeps the deep dive after the briefing, through the host's hand-off.
   The site's Deep dives section, each deep-dive page and the email link to the deep-dive feed.
@@ -74,8 +93,23 @@ at inference time), a change in the trajectory of the field, or a story that has
   on the site and in the podcast), after the same privacy check as morning takes; a take that fails it is held back
   and stays private. Takes are opinion: never rewritten by a model, outside the fact check.
 - **Queue:** dashboard /deep-dives: Claude adds up to 4 suggestions each morning; queue, reorder, dismiss or add your own. Up next goes first; otherwise the day's best (strength 4+). One a day; Up next is never left empty (the best suggestion is moved up if you queued nothing), and always holds three explainers: when fewer are waiting, the newest strong (4+) explainer suggestions join the end, your order kept (`deepdive.top_up_explainers`, `explainers_ahead` 3; v0.2.73). A day that ends with no deep dive sends a notification and an email and puts its topic back at the top of Up next; topics left "scheduled" for a past day that had none are re-queued the same way (`deepdive.requeue_stranded`).
+- **When a day's dive fails** (weekly critic 12-19, 9C; 12-16 the 15:30 draft hit "Can't reach the API server
+  (ENOTFOUND)" and 12-17 had none). `deepdive.run_or_next` sorts the failure (`deepdive.transient`):
+  - *The line or the subscription* (network, usage limit, timeout): the topic stays scheduled for its day (it is not
+    marked failed), no second topic is tried, and a failed record with `transient` (and `advance` for the 15:30 run)
+    goes in data/deepdives.jsonl. The evening check (`schedule.preflight`, 21:00 then 23:00) redrafts it once when
+    `claude -p` answers (`deepdive.retry_advance`, `deepdive.advance_retries` 1); the draft email goes out then,
+    once. Still failing: the 05:00 run writes the same topic.
+  - *The topic* (no live sources, failed checks): the topic is marked failed and the top banked explainer in Up next
+    is tried once (`deepdive.fallback_topic`; else the top of Up next), through the same checks; the record says
+    `fallback_from`. No evening retry: the 05:00 run writes a fresh one.
+  - *No usable draft at 05:00*: the run says why (`deepdive_no_draft` on the run record), writes the day's scheduled
+    topic (or the top of Up next) with the same fallback, then `_deepdive_missing` alerts if there is still none. A
+    draft that exists is never re-held in the morning: it passed the checks at 15:30, and a revision from your notes
+    that fails its checks leaves the draft standing. The edition never waits on any of this.
 - **Voices:** briefing am_michael ("Michael", ~131 words a minute), deep dive af_bella ("Bella", ~157), changeable on
   the Tuning page. Script length is set from each voice's measured speed (`audio.voice_wpm`).
+- **Opens as a page in a browser (12-21):** both feeds (`deepdive.xml`, `podcast.xml`) start with an `xml-stylesheet` instruction pointing at `feed.xsl`, which `pipeline/feedpage.py` writes next to them. A browser shows the show, the feed address with a copy button, Apple Podcasts / Overcast / Pocket Casts links and the latest episodes with a player; podcast apps ignore the instruction and read the same RSS at the same URLs.
 
 ## Since v0.2.29: drafts, takes, suggestions and the thread (2026-10-28 to 10-30)
 - **The advance draft** (v0.2.31): at 15:30 tomorrow's deep dive is written and checked, and saved to Drive as

@@ -4,7 +4,7 @@
 | Piece | How it runs | Managed by |
 |---|---|---|
 | Daily run (fetch → briefing → fact check → deep dive → audio → publish → email) | launchd agent `com.sgwoods.news-pipeline`, at `schedule.times` (05:00, retries 06:30, 07:30; with takes on, also 09:30, 10:30 and 12:00 to send a held edition, `schedule.after_takes`) | `./np service … daily` |
-| Evening preflight (is the release approval current? notifies if not; the reminder comes again at 23:00) | launchd agent `com.sgwoods.news-pipeline.preflight`, at `schedule.preflight` (21:00, 23:00) | `./np service … preflight` |
+| Evening preflight (is the release approval current? notifies if not; the reminder comes again at 23:00; first, a 15:30 deep-dive draft that failed on the network, usage limit or a timeout is redrafted once, docs/DEEP-DIVES.md) | launchd agent `com.sgwoods.news-pipeline.preflight`, at `schedule.preflight` (21:00, 23:00) | `./np service … preflight` |
 | Overnight analysis (fetch and judge new items, no edition; the last slot also checks the deep-dive draft) | launchd agent `com.sgwoods.news-pipeline.overnight`, at `schedule.overnight` (23:30, 01:30, 03:30); keeps the Mac awake until 05:45 | `./np service … overnight` |
 | Nightly rehearsal (dev code rebuilds the latest edition and is compared; a pass lets the next ship of that code skip its soak) | launchd agent `com.sgwoods.news-pipeline.rehearsal` queues a `rehearse` job at `schedule.rehearsal` (00:30) | `./np service … rehearsal` |
 | Morning check (08:00: first the missing-edition watchdog — no edition, or a stuck or dead run, means an alert and a rebuild from the archived items; then, while the edition is held for takes: light fetch, Claude decides, rebuild with the cutoff extended 20 min if news broke) | launchd agent `com.sgwoods.news-pipeline.morning`, at `schedule.morning` (its own agent: the daily agent is still holding the edition at 08:00); `morning:` in config.yaml (`enabled: false` turns it off) | `./np service install morning` once (Queue page: service-install, kind morning); `./np morning`; log `data/state/morning.jsonl` |
@@ -125,6 +125,17 @@ gh auth login
 blocks launchd background jobs from those folders ("Operation not permitted", exit 126) unless you give /bin/bash
 Full Disk Access, which would apply to every bash script. Use `~/Developer/news-pipeline` (~/Developer is the standard macOS home for projects; Finder gives it its own icon). The iCloud copy of the MP3
 is optional for the same reason; the podcast feed doesn't need it.
+
+## Claude usage (Steven, 2026-12-20)
+
+The pipeline's `claude -p` runs and the Claude Code sessions that build it share one subscription, so a session that
+burns the weekly allowance can stall the 05:00 edition. The 12-15 `/usage` snapshot
+(docs/research/claude-code-usage-2026-12-15-1753.md: session 31%, week 23%, about $164 of Opus in one 4-day session)
+put 88% of usage on sessions active over many hours and 49% on general-purpose subagents. The rules (CLAUDE.md,
+"Session hygiene"): a fresh terminal session each day with STATE.md as the hand-off, one session per major task,
+routine subagents on Sonnet, at most 3 parallel threads. Each Sunday Steven pastes a `/usage` snapshot as
+docs/research/claude-code-usage-DAY-HHMM.md; the weekly project review (`./np scout`, pipeline/weeklyreview.py)
+reads the latest two and reports the trend and the risk to the pipeline's runs before the reset.
 
 ## Moving from the MacBook to the iMac (planned once the pipeline is stable)
 1. MacBook: `./np backup` (push everything), then `./np service remove`.

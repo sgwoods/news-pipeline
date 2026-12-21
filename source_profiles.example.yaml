@@ -598,6 +598,10 @@ sources:
     standards: cites
     stance: safety
     interests: Anthropic CEO
+  MIT Technology Review:
+    kind: reporting
+    standards: cites-and-corrects
+    stance: neutral
   TechCrunch:
     kind: reporting
     standards: cites-and-corrects
@@ -616,6 +620,11 @@ sources:
     kind: opinion
     standards: cites
     stance: market
+  Interconnects (Nathan Lambert):
+    kind: analysis
+    standards: cites
+    stance: neutral
+    interests: works at Ai2 (open models)
   Jack Clark:
     kind: analysis
     standards: cites

@@ -65,6 +65,8 @@ TARGETS = [
     ("chart_of_day", "Chart of the day: sourced and linked", "ok", lambda v: v in (None, "ok")),
     ("ledger_flags", "Cross-day contradictions / restatements (ledger.py)", "0", lambda v: v in (None, 0)),
     ("same_edition", "Contradictions inside the edition (consistency.same_edition)", "0", lambda v: v in (None, 0)),
+    ("junk_links", "Junk or stale-dated source links shown to readers (linkhygiene.py)", "0",
+     lambda v: v in (None, 0)),
     ("lead_diversity_7d", "Lead diversity (7 days): leads by the most frequent company (diversity.py)", "≤3 of 7",
      lambda v: v is None or v <= 3),
     ("lead_original_7d", "Leads citing a primary source or direct report (7 days)", "≥50%",
@@ -169,6 +171,19 @@ def _same_edition(md: str):
         return None
 
 
+def _link_hygiene(root: Path, cfg: dict, md: str, day: str) -> dict:
+    """Junk links and undated stale links left in the edition (critic 12-19); what the pass changed, for the record."""
+    try:
+        from . import linkhygiene as lh
+        p = lh.problems(md, day, lh.max_days(cfg))
+        a = lh.load(root, day)
+        return {"junk_links": len(p), "junk_link_list": p[:10],
+                "link_hygiene_changes": {k: len(a.get(k) or []) for k in ("replaced", "dropped", "stale", "unlinked")}
+                if a else None}
+    except Exception:  # noqa: BLE001 - a measurement never breaks the scorecard
+        return {}
+
+
 def _number_issues(md: str):
     try:
         from .numbers import check
@@ -242,6 +257,7 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
         "minutes": audio.get("minutes"), "script_problems": len(errs) if audio else None,
         "number_issues": _number_issues(md),
         "same_edition": _same_edition(md),
+        **_link_hygiene(root, cfg, md, day),
         **_fidelity(root, day, last),
         **_written(md),
         "chart_of_day": _chart_of_day(md),
