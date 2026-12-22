@@ -75,6 +75,13 @@ KINDS = {
                     'then tell Claude in the chat "remaster today" (or queue `remaster` for the day on the Queue page): '
                     'the episode is rebuilt from the written edition and the podcast published',
                     'the Home status board shows a red "Claude CLI" tile until a run succeeds']),
+    "claude-signin": ("Claude Code's sign-in ends soon: renew it before the edition loses its editor",
+                      "Claude Code's sign-in on the Mac ends in the next few days (details below). Once it ends, "
+                      "`claude -p` stops answering and the edition, podcast and deep dive go out without their editor. "
+                      "Renewing doesn't move the date: it needs a new sign-in.",
+                      ['On the Mac: open Terminal, run `claude auth login` and sign in in the browser',
+                       'then `claude auth status` shows the new end date; the Home status board\'s Claude CLI tile turns '
+                       'green on the next check']),
     "network": ("The Mac had no network this morning: today's edition was built from the archive",
                 "DNS did not answer when the 05:00 run started, nor at any check up to the wait deadline (details "
                 "below), so there was no live fetch: the edition is written from what the overnight runs had already "

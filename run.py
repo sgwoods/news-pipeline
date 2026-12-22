@@ -4007,11 +4007,29 @@ def _claude_probe(cfg: dict) -> bool:
         return True
     if r["ok"]:
         print(f"Claude CLI: answering ({r['ms']} ms)")
+        _signin_check(cfg)
         return True
     print(f"Claude CLI: NOT answering: {r['detail']}")
     _notify("News pipeline: Claude Code needs a login", f"claude -p says: {r['detail'][:120]}. Run: claude /login")
     _alert(cfg, "claude", detail=r["detail"])
     return False
+
+
+def _signin_check(cfg: dict) -> None:
+    """The sign-in's end date (12-22, Steven: "on the dashboard and on email two days ahead"): the tile reads the
+    record; within claudeauth.EMAIL_DAYS the owner gets the action-needed email (one a day)."""
+    try:
+        from pipeline import claudeauth
+        rec = claudeauth.check(ROOT)
+        n = claudeauth.days_left(rec, dt.date.today())
+        line = claudeauth.note(rec, dt.date.today())
+        if line:
+            print(line)
+        if n is not None and n <= claudeauth.EMAIL_DAYS:
+            _notify("News pipeline: Claude sign-in ends soon", line[:150])
+            _alert(cfg, "claude-signin", detail=line)
+    except Exception as e:  # noqa: BLE001 - never fails the check
+        print(f"Claude sign-in check skipped: {e}"[:160])
 
 
 def _advance_retry(cfg: dict) -> dict:

@@ -5,6 +5,12 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.83-beta · 2026-12-22
+- **Claude Code's sign-in end date is watched ahead** (Steven, 12-22: "add the signin warning well in advance").
+  The Home board's Claude CLI tile shows the earliest end date and turns amber 7 days ahead; 2 days ahead the
+  evening check sends an action-needed email with the steps (`claude auth login`). Only the dates are kept. A
+  long-lived `claude setup-token` token in the Keychain (CLAUDE_CODE_OAUTH_TOKEN) is used when set (SETUP step 14).
+
 ## v0.2.82-beta · 2026-12-22
 - **What the internal AI discussion found worth talking about now counts** (Steven, 12-22). A link shared in the
   discussion channel carries counts only (how many shared it, reactions, thread replies) as a private interest level

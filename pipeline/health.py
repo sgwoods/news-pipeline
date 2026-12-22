@@ -263,7 +263,16 @@ def board(root: Path, cfg: dict, now: dt.datetime | None = None) -> dict:
         tiles.append(tile("Claude CLI", BAD, f"claude -p failing since {str(first.get('day', ''))[5:]}: {why}", "", "/runs",
                           {"href": "/runs", "label": "Open Claude Code on the Mac and log in; check the usage limit"}))
     else:
-        tiles.append(tile("Claude CLI", OK, "answering", "", "/runs"))
+        from . import claudeauth                 # the sign-in's end date, ahead of time (12-22)
+        ends = claudeauth.note(claudeauth.load(root), dt.date.today())
+        if ends:
+            tiles.append(tile("Claude CLI", BAD if ends.startswith("Claude sign-in may have ended") else WARN,
+                              f"answering; {ends[0].lower()}{ends[1:]}", "", "/runs",
+                              {"href": "/runs", "label": "Run `claude auth login` on the Mac"}))
+        else:
+            e = claudeauth.load(root).get("earliest")
+            tiles.append(tile("Claude CLI", OK, f"answering; sign-in ends {e[5:]} at the earliest" if e else "answering",
+                              "", "/runs"))
 
     # --- Clock: the Mac's zone vs schedule.timezone (Steven travelling, 11-11)
     try:

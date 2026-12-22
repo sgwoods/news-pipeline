@@ -281,7 +281,15 @@ class ClaudeCode(Backend):
 
     @classmethod
     def safe_env(cls) -> dict:
-        return {k: v for k, v in os.environ.items() if k in cls.ENV_KEEP}
+        env = {k: v for k, v in os.environ.items() if k in cls.ENV_KEEP}
+        try:                                    # a long-lived `claude setup-token` token, if Steven stored one (12-22)
+            from .vault import _keychain
+            tok = _keychain("CLAUDE_CODE_OAUTH_TOKEN")
+        except Exception:  # noqa: BLE001
+            tok = ""
+        if tok:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+        return env
 
     def build_args(self, system: str) -> list:
         """No tools at all (web stages: WebSearch and WebFetch only); no MCP servers; deny-list as a second layer."""

@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.82-beta (2026-12-22)
+- **Release:** v0.2.83-beta (2026-12-22)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 127 in `pipeline/`
+- **Modules:** 128 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -231,7 +231,7 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   seconds" with the diligence question replaces the day in brief and Top of mind; every reader of the markdown sees
   it in the classic shape through one function.
 - **Tuning** (`tuning.py`, `profiles/`): named presets for lengths, sections and tone, edited from the dashboard.
-- **Status board** (`health.py`): what is live and what is broken, one tile per link in the chain, from the records the Mac keeps; top of Home, `./np health`, one line after the morning run. The day is read in `schedule.timezone`; record ages use the Mac's clock, which stamps them. A Claude CLI tile turns red when the last run's Claude stages failed (`claude -p`; the edition then ships without Claude's selection, editorial or deep dive) and shows the CLI's own error, usually a login or usage limit. The Podcast tile shows the episode's minutes and turns red for a held episode or one under 2 minutes on a day with stories (with a Remaster button); a Deep dive tile shows whether the day's deep dive was published.
+- **Status board** (`health.py`): what is live and what is broken, one tile per link in the chain, from the records the Mac keeps; top of Home, `./np health`, one line after the morning run. The day is read in `schedule.timezone`; record ages use the Mac's clock, which stamps them. A Claude CLI tile turns red when the last run's Claude stages failed (`claude -p`; the edition then ships without Claude's selection, editorial or deep dive) and shows the CLI's own error, usually a login or usage limit. It also shows when Claude Code's sign-in ends (`claudeauth.py`, 12-22: `claude auth status`, dates only, checked each evening into data/state/claude-auth.json): amber from 7 days before the earliest end date, red after it, and the evening check sends the "claude-signin" action-needed email from 2 days before. A `claude setup-token` token in the Keychain (CLAUDE_CODE_OAUTH_TOKEN) is passed to `claude -p` (`llm.py`). The Podcast tile shows the episode's minutes and turns red for a held episode or one under 2 minutes on a day with stories (with a Remaster button); a Deep dive tile shows whether the day's deep dive was published.
 - **Passages by meaning** (`semantic.py`; 12-20): for the deep dive's fact check, a local embedding model ranks source
   passages by closeness in meaning to each sentence, ahead of the words-based excerpts (`audit._excerpt`). Off until
   `factcheck.semantic.enabled`; falls back to words only if Ollama or the model is missing.
@@ -589,6 +589,7 @@ _Generated from each module's own description at build time._
 | `chartday.py` | Chart of the day |
 | `claimcheck.py` | The write-time claim check (experiments 2026-12-17 |
 | `clasp.py` | Deploy the mail script (scripts/apps-script/Code.gs) with Google's clasp CLI instead of copy and paste. |
+| `claudeauth.py` | When Claude Code's sign-in ends, watched ahead of time (Steven, 12-22 |
 | `clock.py` | The pipeline's clock |
 | `compare.py` | Staging against production for the same day |
 | `compute.py` | How much compute the pipeline uses, per day and per ISO week, for the project page's chart. |
