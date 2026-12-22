@@ -430,8 +430,12 @@ def item_block(it: dict, max_chars: int) -> str:
              f"title: {_clean(it.get('title', ''))}"]
     if it.get("description"):
         lines.append(f"description: {_clean(it['description'])[:400]}")
+    if it.get("interest"):                         # Slack channel engagement, counts only (slacksource.interest_line)
+        from .slacksource import interest_line
+        lines.append("internal interest (private signal of what practitioners found worth discussing; weigh it, never "
+                     f"mention it): {interest_line(it['interest'])}")
     if it.get("source_note"):
-        lines.append(f"about this source (Steven's note, not part of the item): {_clean(it['source_note'])[:400]}")
+        lines.append(f"about this source (Steven's note, not part of the item): {_clean(it['source_note'])[:700]}")
     try:
         from .profiles import describe
         lines.append(f"evidence type (source_profiles.yaml): {describe(it)}")
@@ -517,6 +521,8 @@ def protected_from_model_drop(it: dict, cfg: dict) -> str:
             return "a beat the briefing covers (filter_keep_sources)"
         if tier in keep_tiers:
             return f"{tier} publication"
+    if (it.get("interest") or {}).get("level") == "high":
+        return "high internal interest (shared by several members or widely discussed)"
     head = " ".join([it.get("title") or "", _clean(content_text(it))[:400]])
     if deal_with_amount(head):
         return "a deal with an amount"
@@ -726,6 +732,7 @@ def build_records(items, decisions, summaries, critiques, meta: dict) -> list:
              "source_label": it.get("source_label", ""), "source_url": it.get("source_url", ""),
              "tier": it.get("tier", ""), "scrutiny": bool(it.get("scrutiny")), "flags": it.get("flags", []),
              "source_kind": it.get("source_kind", ""), "published": it.get("published", ""),
+             **({"interest": it["interest"]} if it.get("interest") else {}),
              "first_seen_run": it.get("run_id", ""), "created": now, **meta,
              "keep": d.get("keep", True), "filter_reason": d.get("reason", "")}
         if d.get("rule"):

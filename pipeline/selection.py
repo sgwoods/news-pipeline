@@ -68,6 +68,9 @@ def flags_for(s: dict, cfg: dict) -> list:
     b = is_beat(s, cfg)
     if b:
         out.append(f"{b} source")
+    lv = [((r.get("interest") or {}).get("level")) for r in (s.get("records") or [s["lead"]])]
+    if "high" in lv or "some" in lv:              # Slack channel engagement (counts only); never mentioned in text
+        out.append(f"internal interest: {'high' if 'high' in lv else 'some'}")
     if (s["lead"].get("tag") or "") == "SUMMARY ONLY" and len(s.get("ids") or []) == 1:
         out.append("headline-only (full text not read)")
     return out

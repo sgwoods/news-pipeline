@@ -5,6 +5,11 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.82-beta · 2026-12-22
+- **What the internal AI discussion found worth talking about now counts** (Steven, 12-22). A link shared in the
+  discussion channel carries counts only (how many shared it, reactions, thread replies) as a private interest level
+  the ranker and story picker weigh; replies in busy threads are private cues. No poster or comment reaches any output.
+
 ## v0.2.81-beta · 2026-12-22
 - **The morning X read works with X's new page layout** (12-22: found when Steven logged in; posts have no
   time element any more, so a post is dated from its id, and long page reads were cut short). Steven's two new lists,

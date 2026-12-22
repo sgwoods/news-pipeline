@@ -252,6 +252,50 @@ def _cue(text: str) -> str:
     return " ".join(t.split())[:280]
 
 
+THREADS_MAX = 12                  # thread reads per channel per pull (conversations.replies), busiest first
+CUES_MAX = 3                      # reply cues kept per link
+
+
+def interest_level(sharers: int, reactions: int, replies: int) -> str:
+    """How much the channel engaged with a link (Steven, 12-22: "use their comments as an indicator of interest")."""
+    if sharers >= 2 or replies >= 5 or reactions >= 5:
+        return "high"
+    if replies or reactions:
+        return "some"
+    return "none"
+
+
+def interest_line(i: dict) -> str:
+    """The private ranking line for an item. Counts only: no names, no words."""
+    if not i:
+        return ""
+    return (f"{i.get('sharers', 1)} member(s) shared it, {i.get('reactions', 0)} reaction(s), {i.get('replies', 0)} "
+            f"thread repl(ies): {i.get('level', 'none')} interest")
+
+
+def _reactions(m: dict) -> int:
+    return sum(int(r.get("count") or 0) for r in (m.get("reactions") or []))
+
+
+def _thread_cues(client, tok: str, channel_id: str, ts: str) -> list:
+    """Replies in a link's thread, cut to private cues (mentions and links stripped). [] on any error."""
+    try:
+        d = client.get(f"{API}/conversations.replies", headers={"Authorization": f"Bearer {tok}"},
+                       params={"channel": channel_id, "ts": ts, "limit": 50}).json()
+    except Exception:  # noqa: BLE001 - a thread that can't be read never stops the pull
+        return []
+    if not d.get("ok"):
+        return []
+    out = []
+    for r in d.get("messages") or []:
+        if r.get("ts") == ts or r.get("bot_id") or not r.get("user"):
+            continue
+        c = _cue(r.get("text", ""))
+        if len(c.split()) >= 3:
+            out.append(c[:160])
+    return out
+
+
 SLACK_ARCHIVE = "data/slack"      # data/slack/<channel>/<YYYY-MM>.jsonl: private (repo data/, never exported)
 
 
@@ -385,6 +429,10 @@ def fetch_channels(root: Path, cfg: dict, run_id: str, log, lookback_hours: int 
                         and m.get("subtype") in (None, "thread_broadcast", "file_share")]
                 who = {str(a) for a in c.get("authors") or []}
                 found, take_rows, mine_n = [], [], 0
+                shared: dict = {}                 # url -> the member item and its interest (posters counted, never kept)
+                busy = sorted((m for m in msgs if m.get("reply_count") and m.get("user") not in who),
+                              key=lambda m: -int(m.get("reply_count") or 0))[:THREADS_MAX]
+                busy_ts = {m.get("ts") for m in busy}
                 for m in msgs:
                     when = dt.datetime.fromtimestamp(float(m.get("ts", "0")), UTC)
                     mine = m.get("user") in who
@@ -393,6 +441,8 @@ def fetch_channels(root: Path, cfg: dict, run_id: str, log, lookback_hours: int 
                     if takes_only:
                         continue
                     cue = _cue(m.get("text", ""))
+                    thread = (_thread_cues(client, tok, c["channel_id"], m["ts"])
+                              if m.get("ts") in busy_ts and not mine else [])
                     for url, title, preview, site in _links(m):
                         if private_link(url):
                             continue
@@ -402,7 +452,14 @@ def fetch_channels(root: Path, cfg: dict, run_id: str, log, lookback_hours: int 
                             mine_n += 1
                             items.append(_authored_item(url, title, preview, site, when, now, run_id))
                             continue
-                        items.append({
+                        if url in shared:            # the same link again: one item, more interest
+                            agg = shared[url]
+                            agg["users"].add(m.get("user"))
+                            agg["reactions"] += _reactions(m)
+                            agg["replies"] += int(m.get("reply_count") or 0)
+                            agg["cues"] += [x for x in ([cue] if cue else []) + thread if x not in agg["cues"]]
+                            continue
+                        it = {
                             "id": item_id(url), "url": url, "title": title or url, "author": site or "",
                             "published": iso(when), "text": text, "text_chars": len(text),
                             "person": "Shared internally", "tier": "follow", "flags": ["SHARED"], "scrutiny": False,
@@ -410,8 +467,21 @@ def fetch_channels(root: Path, cfg: dict, run_id: str, log, lookback_hours: int 
                             "source_note": ("Someone in an internal AI discussion shared this link. The article itself is "
                                             "the source: cite its publisher, never this note, never who shared it, and "
                                             "never mention where it was shared."
-                                            + (f" Private cue for relevance only, never quote or paraphrase it: {cue}" if cue else "")),
-                            "pulled_at": iso(now), "fetched_at": iso(now), "run_id": run_id})
+),
+                            "pulled_at": iso(now), "fetched_at": iso(now), "run_id": run_id}
+                        items.append(it)
+                        shared[url] = {"item": it, "users": {m.get("user")}, "reactions": _reactions(m),
+                                       "replies": int(m.get("reply_count") or 0),
+                                       "cues": ([cue] if cue else []) + thread}
+                for agg in shared.values():          # posters become a count; their words only private cues
+                    it = agg["item"]
+                    it["interest"] = {"sharers": len(agg["users"]), "reactions": agg["reactions"],
+                                      "replies": agg["replies"],
+                                      "level": interest_level(len(agg["users"]), agg["reactions"], agg["replies"])}
+                    cues = agg["cues"][:1 + CUES_MAX]
+                    if cues:
+                        it["source_note"] += (" Private cues from the discussion, for relevance only; never quote, "
+                                              "paraphrase or mention them: " + " | ".join(cues))
                 if c.get("archive") and root is not None:
                     kept = archive_posts(root, name, msgs, who)
                     if kept:
