@@ -46,22 +46,39 @@ HOURS_BACK = 30                      # stop scrolling a list once its posts are 
 TRIP = re.compile(r"unusual activity|rate limit|try again later|verify (?:you|it's you)|are you a robot|captcha|"
                   r"account (?:is )?(?:locked|suspended)|something went wrong", re.I)
 
-# The posts on screen, in the importer's format. Reads only; returns JSON text.
+# The posts on screen, in the importer's format. Reads only; returns JSON text. Two layouts: the one up to 12-21
+# (article[data-testid="tweet"], <time datetime>) and X's new one seen 12-22 (plain <article>, the time only as "16h"
+# on the post's /status/ link, author in [id$="-author"], text in [id$="-text"], a quoted post in an
+# embedded-tweet-frame). The new one has no datetime: the post id is a snowflake id, which carries its time.
 EXTRACT = r"""JSON.stringify((() => {
+  const when = (id) => { try { return new Date(Number((BigInt(id) >> 22n) + 1288834974657n)).toISOString(); }
+                         catch (e) { return ''; } };
   const out = [];
-  for (const art of document.querySelectorAll('article[data-testid="tweet"]')) {
-    const t = art.querySelector('time'); const a = t && t.closest('a');
-    if (!a) continue;
-    const texts = art.querySelectorAll('[data-testid="tweetText"]');
+  for (const art of document.querySelectorAll('article')) {
+    if (art.parentElement && art.parentElement.closest('article')) continue;   /* a quoted post inside a post */
+    const old = art.matches('[data-testid="tweet"]');
+    const frame = art.querySelector('[data-slot="embedded-tweet-frame"]');
+    const t = art.querySelector('time');
+    let a = old ? (t && t.closest('a')) : art.querySelector('a[id$="-time"]');
+    if (!a) a = [...art.querySelectorAll('a[href*="/status/"]')].find(x => !(frame && frame.contains(x)));
+    const m = a && a.href.match(/\/status\/(\d+)/);
+    if (!m) continue;
+    const textEl = old ? art.querySelector('[data-testid="tweetText"]') : art.querySelector('[id$="-text"]');
+    let quote = '';
+    if (old) { const tt = art.querySelectorAll('[data-testid="tweetText"]'); quote = tt[1] ? tt[1].innerText : ''; }
+    else if (frame) { const q = frame.querySelector('div[dir="auto"][lang]'); quote = q ? q.innerText : ''; }
+    const whoEl = old ? art.querySelector('[data-testid="User-Name"]') : art.querySelector('[id$="-author"]');
+    const ctxEl = old ? art.querySelector('[data-testid="socialContext"]') : art.querySelector('[id$="-social-context"]');
     const links = [];
-    for (const l of art.querySelectorAll('[data-testid="tweetText"] a, [data-testid="card.wrapper"] a')) {
+    for (const l of art.querySelectorAll('a')) {
+      if (frame && frame.contains(l)) continue;
       const s = (l.textContent || '').replace(/…$/, '').trim();
       if (/^https?:\/\//.test(s)) links.push(s);
+      else if (l.hostname === 't.co') links.push(l.href);
     }
-    out.push({url: a.href, at: t.getAttribute('datetime') || '',
-              who: ((art.querySelector('[data-testid="User-Name"]') || {}).innerText || '').replace(/\n/g, ' '),
-              context: ((art.querySelector('[data-testid="socialContext"]') || {}).innerText || ''),
-              text: texts[0] ? texts[0].innerText : '', quote: texts[1] ? texts[1].innerText : '', links});
+    out.push({url: a.href.split('?')[0], at: (t && t.getAttribute('datetime')) || when(m[1]),
+              who: ((whoEl || {}).innerText || '').replace(/\n/g, ' '), context: ((ctxEl || {}).innerText || ''),
+              text: textEl ? textEl.innerText : '', quote, links: [...new Set(links)]});
   }
   /* the page minus the posts: a post that says "rate limit" is no trip */
   let rest = document.body ? document.body.innerText : '';
@@ -151,7 +168,7 @@ def read_list(lst: dict, now: dt.datetime, budget: dict, sleep=time.sleep, run=a
     sleep(random.uniform(*SCROLL_PAUSE))
     seen, oldest = {}, None
     for _ in range(MAX_SCROLLS):
-        page = eval_json(run("eval", EXTRACT))
+        page = eval_json(run("eval", "--full", EXTRACT))       # --full: axi cuts long results otherwise
         check_page(page, url)
         for p in page.get("posts") or []:
             if p.get("url") and p["url"] not in seen:

@@ -5,6 +5,11 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.81-beta · 2026-12-22
+- **The morning X read works with X's new page layout** (12-22: found when Steven logged in; posts have no
+  time element any more, so a post is dated from its id, and long page reads were cut short). Steven's two new lists,
+  AI-Briefing-Discover and AI-Briefing-Build, are read first.
+
 ## v0.2.80-beta · 2026-12-21
 - **Subscribe buttons open a page in every browser** (12-21: Chrome no longer runs XSLT, so v0.2.78's feed page
   showed raw XML there). The site's subscribe buttons and footer links open `subscribe.html`: both shows, one-click

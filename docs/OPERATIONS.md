@@ -155,6 +155,8 @@ What reads X now (Steven, 12-21: "B, and A plus C"):
   never a click, a like or a typed key. It stops at once (and alerts, "The morning X list read stopped") if the page
   leaves the list (logged out, an account check), X shows a warning, or two lists come back empty; two stops in 7
   days turn it off for a week (data/state/x-browser.json). `./np x browser-read --test` reads one list now.
+  It reads both X page layouts (the new one from 12-22 has no post times on the page: a post is dated from its id),
+  and Steven's lists come from data/state/x-lists.json in that order (AI-Briefing-Discover and AI-Briefing-Build first).
 - **A, the manual capture:** `./np x bookmarklet` prints a bookmarklet; on an open list page (scroll first) it saves
   the posts on screen to ~/Downloads/x-pull-DAY-list.json. The next run (or `./np x pulls`) moves and imports it.
 - **C, the same people elsewhere:** Bluesky, Substack and blogs, and the weekly people sweep (`./np sources people`).
