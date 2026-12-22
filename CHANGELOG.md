@@ -5,6 +5,31 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.86-beta · 2026-12-22
+- **A public status page** (Steven, 12-22: "1 yes 2 yes 3 yes"): `status/` on the site, linked from every footer and
+  the project hub. The latest edition, podcast episode and deep dive; the last 30 days (editions published, on time
+  by 07:00 ET since the 06:30 send began on 12-18, deep dives, a strip of the days with misses and late days shown);
+  accuracy (claims checked before sending, lines rewritten, the spot check after sending, corrections); and the
+  running release. Never audience numbers, sources, the queue, alerts or settings.
+- **A deep dive that comes back without sources is asked for again** (12-22: two of four ship rehearsals stopped on
+  a writer answer with no sources; the next run was fine). The answer is kept privately for diagnosis.
+
+## v0.2.85-beta · 2026-12-22
+- **Following the podcast is promoted and explained** (Steven, 12-22: "promote that ... make sure there is a how-to
+  aspect that is simple on the website"). The Slack morning post ends with the one-tap subscribe page and the feed
+  address to paste; its deep-dive thread gives the deep-dive feed. The subscribe page opens with "How to listen, in
+  three steps", which every page's feed strip links to.
+- **The briefing and its deep dive point clearly at each other.** A deep-dive page opens with "Part of the AI Briefing
+  for <day>" and a button to that briefing; the briefing shows its deep dive in a box near the top.
+- A link check of the whole site: the deep-dive pages' "How we check" link went one folder short; fixed.
+
+## v0.2.84-beta · 2026-12-22
+- **The podcast feed address is at the top of every page** (Steven, 12-22: "I cannot find the actual XML that people
+  should use - this should be at the top of the pages for the briefing and deep dive"). The home page shows both feed
+  addresses, briefing pages the daily show's, deep-dive pages the deep dive's, each with a Copy button and a link to
+  one-tap subscribe. The project hub's "Podcast feed" button opens the subscribe page instead of the raw XML, and a
+  "Deep-dive feed" button joins it.
+
 ## v0.2.83-beta · 2026-12-22
 - **Claude Code's sign-in end date is watched ahead** (Steven, 12-22: "add the signin warning well in advance").
   The Home board's Claude CLI tile shows the earliest end date and turns amber 7 days ahead; 2 days ahead the

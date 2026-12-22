@@ -822,6 +822,21 @@ def scheduled_for(root: Path, day: str) -> dict | None:
     return next((x for x in load_queue(root) if x["status"] == "scheduled" and x.get("for_day") == day), None)
 
 
+def _has_sources(out) -> bool:
+    return isinstance(out, dict) and any(isinstance(x, dict) and str(x.get("url", "")).startswith("http")
+                                         for x in out.get("sources") or [])
+
+
+def _keep_raw(root: Path, day: str, out) -> None:
+    """The writer's answer when it carried no sources, for diagnosis (data/deepdives/raw/, private, local)."""
+    try:
+        d = root / "data" / "deepdives" / "raw"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{day}-{dt.datetime.now():%H%M%S}.json").write_text(json.dumps(out, indent=1, default=str)[:400000], "utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _backend(cfg: dict, web: bool):
     from . import llm as llmmod
     b = llmmod.for_stage(cfg, "deepdive")
@@ -1343,6 +1358,11 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
               .replace("{{material}}", mat or "(no archived text)"))
     llm_write = llm_write or _backend(cfg, bool(c["web"]))
     out = stages._ask(llm_write, system, user, 9000)
+    if not _has_sources(out):                    # 12-22: two of four rehearsals got a 19k-character answer with no
+        _keep_raw(root, day, out)                # sources and 530 usable words; the next run was fine. Keep it, ask again.
+        log("Deep dive: the answer carried no sources; asking once more")
+        out = stages._ask(llm_write, system, user, 9000)
+        rec["write_retried"] = True
     by_id = {s.get("id"): str(s.get("text", "")) for s in out.get("sections") or [] if isinstance(s, dict)}
     sections = [(sid, by_id[sid]) for sid in SECTIONS if by_id.get(sid)]
     if flag:                                     # turns, in section order: ("evidence~sceptic", text)

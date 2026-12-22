@@ -69,6 +69,15 @@ def _dd(root: Path, cfg: dict, day: str) -> tuple:
     return i["title"], i["line"], i["take"], i["url"]
 
 
+def podcast_line(base: str) -> str:
+    """Steven, 12-22: promote following the show in a podcast app by its feed address."""
+    from .site import via
+    if not base:
+        return ""
+    return (f":iphone: *Get every episode in your podcast app:* <{via(base + '/subscribe.html', 'slack')}|one tap>, "
+            f"or paste `{base}/podcast.xml` into Add by URL (<{via(base + '/subscribe.html#how', 'slack')}|how>)")
+
+
 def build(root: Path, cfg: dict, day: str) -> dict:
     """{"text": mrkdwn, "card": Path or None, "take": str}: what the post says, from the published edition."""
     from . import card
@@ -94,6 +103,7 @@ def build(root: Path, cfg: dict, day: str) -> dict:
         links.append(f":headphones: <{via(dd_url, 'slack')}|Listen to the deep dive>")
     links.append(f"<{base}/#email|Subscribe>")
     L.append("  ·  ".join(links))
+    L.append(podcast_line(base))
     out = {"text": "\n".join(L), "card": None, "take": take}
     try:
         out["card"] = card.render(root, day, md, notes, title, line, dd_take)
@@ -134,6 +144,11 @@ def build_dd(root: Path, cfg: dict, day: str) -> dict:
     if take:
         L.append(f"> _Steven's take:_ \u201c{take}\u201d")
     L.append(f"<{i['url']}|Read the deep dive>  ·  :headphones: <{i['url']}#listen|Listen>")
+    base = ((cfg.get("publish") or {}).get("site_url") or "").rstrip("/")
+    if base:
+        from .site import via
+        L.append(f":iphone: Deep dives only, in your podcast app: paste `{base}/deepdive.xml` "
+                 f"(<{via(base + '/subscribe.html#how', 'slack')}|how>)")
     out = {"text": "\n".join(L), "card": None}
     try:
         out["card"] = card.render_dd(root, day, i["title"], i["summary"], i["take"], i["minutes"])

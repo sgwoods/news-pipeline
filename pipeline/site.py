@@ -82,6 +82,12 @@ audio{width:100%;margin:10px 0;border-radius:999px}
 .sharebox{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0;padding:14px 16px;border-radius:16px;
 background:var(--soft);border:1px solid var(--soft-line)}
 .sharebox .lbl{font-weight:600;margin-right:4px}.sharebox .button{padding:8px 14px;font-size:14px}
+.feedstrip{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px;padding:10px 14px;border-radius:14px;
+background:var(--soft);border:1px solid var(--soft-line);font-size:14px}.feedstrip .lbl{font-weight:600}
+.feedstrip code{word-break:break-all;font-size:13px}.feedstrip .fr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.feedstrip.many .fr{flex-basis:100%}
+.xlink{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 14px;padding:10px 14px;border-radius:14px;
+border:1px solid var(--soft-line);font-size:15px}.xlink .button{padding:6px 12px;font-size:13px}.feedstrip .button{padding:6px 12px;font-size:13px}
 .stars{display:flex;gap:4px;align-items:center;flex-wrap:wrap}.stars a{font-size:34px;line-height:1;color:var(--gold);text-decoration:none;padding:0 2px}
 .stars a:hover,.stars a:focus{transform:scale(1.15)}.endbox{margin-top:34px;padding-top:6px;border-top:1px solid var(--line)}
 .baracts{margin-left:auto;display:inline-flex;gap:8px}.bar .button{padding:8px 14px}
@@ -118,7 +124,8 @@ footer .tagl{display:block;color:var(--teal);font-weight:600;margin-bottom:4px}
 def site_css(root: Path | None = None) -> str:
     """The site's style sheet: the brand's tokens (brand/brand.yaml) and the rules above."""
     from . import brand
-    return brand.css_tokens(root) + CSS
+    from .statuspage import CSS as STATUS_CSS
+    return brand.css_tokens(root) + CSS + STATUS_CSS
 
 
 def _card_image(root: Path, out: Path, day: str, suffix: str, base_url: str) -> str:
@@ -371,6 +378,28 @@ def _script_url(cfg: dict) -> str:
     return u if u.startswith("https://script.google.com/") else ""
 
 
+FEEDS = {"daily": ("podcast.xml", "daily-show", "The daily show"), "dive": ("deepdive.xml", "deep-dives", "Deep dives")}
+
+
+def _feed_strip(base_url: str, rel: str, which: tuple = ("daily",)) -> str:
+    """Top of the home, briefing and deep-dive pages (Steven, 12-22: "I cannot find the actual XML that people should
+    use - this should be at the top of the pages"): the feed address to paste into a podcast app, a Copy button, and
+    the subscribe page for one-tap apps. Never a link to the XML itself (a browser shows it raw)."""
+    from . import feedpage
+    e = htmllib.escape
+    base = base_url.rstrip("/") + "/" if base_url else ""
+    parts = []
+    for w in which:
+        f, anchor, label = FEEDS[w]
+        url = base + f if base else f
+        parts.append(f'<span class="fr"><span class="lbl">{e(label) if len(which) > 1 else "🎧 Podcast feed"}:</span>'
+                     f'<code>{e(url)}</code><a class="button" href="{rel}{feedpage.SUBSCRIBE}#{anchor}" data-copy '
+                     f'data-url="{e(url)}">Copy</a></span>')
+    many = " many" if len(which) > 1 else ""
+    return (f'<div class="feedstrip{many}">{"".join(parts)}<a class="button ghost" href="{rel}{feedpage.SUBSCRIBE}">'
+            'One-tap subscribe in your app</a><a class="button ghost" href="' + rel + feedpage.SUBSCRIBE + '#how">How to</a></div>')
+
+
 def _share_box(url: str, title: str, rel: str, cfg: dict, what: str = "this episode", subscribe: bool = True) -> str:
     """Share (phone share sheet, or copy), email it, and the way in: subscribe by email or add the podcast."""
     from urllib.parse import quote
@@ -530,6 +559,7 @@ def _version_links(rel: str, cfg: dict, sc: dict) -> str:
     return (f'<br><span class="small"><a href="{rel}releases/index.html">{htmllib.escape(short())}</a>'
             + f' · <a href="{rel}docs/index.html">Docs</a>'
             + f' · <a href="{rel}calls/index.html">Calls we made</a> · <a href="{rel}accuracy/index.html">Accuracy</a>'
+            + f' · <a href="{rel}status/index.html">Status</a>'
             + (f' · <a href="https://github.com/{htmllib.escape(code)}">Code</a>' if code else "")
             + (f' · <a href="{htmllib.escape(sc["home_url"])}">{htmllib.escape(sc["home_label"] or "All projects")}</a>'
                if sc.get("home_url") else "") + "</span>")
@@ -618,7 +648,7 @@ def _footnotes(root: Path, day: str, fixes: list, check: bool = True, kind: str 
                     f'{int(pc.get("checked") or 0)} of its factual claims were checked against their sources'
                     + (f"; {n} {unit}{'s' if n != 1 else ''} rewritten to match them" if n else "; no changes needed")
                     + (f" ({added} newly cited source{'s' if added != 1 else ''})" if added else "")
-                    + '. <a href="../accuracy/">How we check</a></li>')
+                    + f'. <a href="{"../../" if kind == "deepdive" else "../"}accuracy/">How we check</a></li>')
     return top, (f'<section id="notes" class="small muted" style="margin-top:28px;border-top:1px solid var(--line,#ddd);'
                  f'padding-top:10px"><b>Notes</b><ol style="margin:6px 0 0 18px;padding:0">{"".join(rows)}</ol></section>')
 
@@ -758,7 +788,7 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
         day_url = f"{base_url.rstrip('/')}/{day}/" if base_url else ""
         what = "this episode" if has_audio else "this briefing"
         bar = bar.replace('</span></div>', '</span>' + _bar_actions(day_url, title, "../", cfg) + '</div>', 1)
-        page = _page(title, f'{bar}<div id="brief">{body_html}</div>'
+        page = _page(title, f'{_feed_strip(base_url, "../")}{bar}<div id="brief">{body_html}</div>'
                      f'{_end_box(cfg, day, day_url, title, "../", what)}<script src="../listen.js"></script>'
                      + (f'<script src="../takes.js" data-takes data-script="{htmllib.escape(_script_url(cfg), quote=True)}" '
                         f'data-day="{day}"></script>' if _script_url(cfg) else ""), "../", cfg,
@@ -805,7 +835,11 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
             except Exception:  # noqa: BLE001
                 fixes = []
             fix_html, fix_foot = _footnotes(root, e["day"], fixes, kind="deepdive")
-            body = (fix_html + _md_to_html(head) + f'<div id="listen">{player}</div>{nav}'
+            day_label = dt.date.fromisoformat(e["day"]).strftime("%A, %B %-d")
+            back = (f'<div class="xlink">📰 <span><b>Part of the AI Briefing for {day_label}.</b> It follows that '
+                    'morning\'s briefing.</span><a class="button" href="../index.html">Read the daily briefing →</a></div>'
+                    if (out / e["day"] / "index.html").exists() else "")       # 12-22: each links clearly to the other
+            body = (_feed_strip(base_url, "../../", ("dive",)) + back + fix_html + _md_to_html(head) + f'<div id="listen">{player}</div>{nav}'
                     + (f'<section id="read" class="ddread">{_md_to_html(written)}</section>' if written else "")
                     + _md_to_html(_dd_sources(e["md"])) + fix_foot
                     + _share_box(dd_url, e["title"], "../../", cfg, "this deep dive"))
@@ -817,8 +851,9 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
             day_page = out / e["day"] / "index.html"
             if day_page.exists():
                 html = day_page.read_text("utf-8")
-                link = (f'<p class="small"><b>Deep dive today:</b> <a href="deep-dive/index.html">'
-                        f'{htmllib.escape(e["title"].removeprefix("Deep dive: "))}</a></p>')
+                link = (f'<div class="xlink">🎧 <span><b>Today\'s deep dive:</b> <a href="deep-dive/index.html">'   # 12-22
+                        f'{htmllib.escape(e["title"].removeprefix("Deep dive: "))}</a></span>'
+                        '<a class="button" href="deep-dive/index.html">Read or listen →</a></div>')
                 day_page.write_text(html.replace('<div id="brief">', link + '<div id="brief">', 1), "utf-8")
             e["link"] = f"{base_url.rstrip('/')}/{e['day']}/deep-dive/" if base_url else f"{e['day']}/deep-dive/index.html"
             e["notes_html"] = _md_to_html(e["md"])
@@ -872,6 +907,27 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
     for name, fn in (("calls", calls_page), ("accuracy", accuracy_page)):   # the public record of our calls and checks
         (out / name).mkdir(exist_ok=True)
         (out / name / "index.html").write_text(fn(root, cfg), "utf-8")
+    try:                                         # <site>/status/: public status (pipeline/statuspage.py, 12-22)
+        from . import statuspage
+
+        def _mins(name: str) -> str:
+            hms = _duration(out / "audio" / name) if (out / "audio" / name).exists() else ""
+            if not hms:
+                return ""
+            h, m, s_ = (int(x) for x in hms.split(":"))
+            return f"{(h * 3600 + m * 60 + s_) / 60:.1f}"
+        lt = dict(latest or {})
+        if lt.get("day"):
+            dd = dive_by_day.get(lt["day"])
+            lt["dd_title"] = dd["title"].removeprefix("Deep dive: ") if dd else ""
+            ep = next((f for f in (f"{lt['day']}-full.mp3", f"{lt['day']}.mp3") if (out / "audio" / f).exists()), "")
+            mins = {"episode": _mins(ep) if ep else None, "deep_dive": _mins(f"deepdive-{lt['day']}.mp3")}
+        else:
+            mins = {}
+        (out / "status").mkdir(exist_ok=True)
+        (out / "status" / "index.html").write_text(statuspage.page(root, cfg, lt or None, mins, _page), "utf-8")
+    except Exception as e:  # noqa: BLE001 - the status page never blocks a publish
+        print(f"status page skipped: {e}"[:200])
     try:                                         # <site>/docs/: the public documentation (pipeline/docs.py)
         from . import docs
         docs.build(root, cfg, out, _page)
@@ -919,7 +975,9 @@ def landing(cfg: dict, latest, rows: list, podcast_url: str, has_podcast: bool, 
          f'<div class="who"><img src="steven-woods.jpg" alt="{e(sc["name"])}" width="76" height="76"><h1>{e(title)}</h1></div>'
          f'<p class="lead">{e(sc["tagline"])}</p>'
          f'<p class="small muted">{e(brand.tagline("audience"))} · {e(brand.tagline("byline"))}</p>'
-         f'<div class="actions">{"".join(acts)}</div>{_wave("home", 70)}</section>']
+         f'<div class="actions">{"".join(acts)}</div>'
+         + (_feed_strip(base_url, "", ("daily", "dive") if dives else ("daily",)) if has_podcast else "")
+         + f'{_wave("home", 70)}</section>']
     if latest:
         clean = [re.sub(r"\s*\[\d+\]\(https?://[^)]+\)", "", t) for t in latest["top"][:4]]
         tops = "".join("<li>" + _md_to_html(t)[3:-4] + "</li>" for t in clean)
@@ -980,10 +1038,8 @@ def landing(cfg: dict, latest, rows: list, podcast_url: str, has_podcast: bool, 
                  f'<div class="feedrow"><code id="feed">{e(feed)}</code><button type="button" onclick="navigator.clipboard&amp;&amp;'
                  'navigator.clipboard.writeText(document.getElementById(\'feed\').innerText);this.innerText=\'Copied\'">Copy feed URL</button></div>'
                  '<div class="grid4 how" style="margin-top:14px">'
-                 '<div class="card"><b>Apple Podcasts</b><span>Library → ··· (top right) → Follow a Show by URL → paste</span></div>'
-                 '<div class="card"><b>Overcast</b><span>+ (top right) → Add URL → paste</span></div>'
-                 '<div class="card"><b>Pocket Casts</b><span>Search → paste the feed URL</span></div>'
-                 '<div class="card"><b>Other apps</b><span>look for “Add by URL” or “Add RSS feed”</span></div></div>'
+                 + "".join(f'<div class="card"><b>{e(a)}</b><span>{e(t)}</span></div>' for a, t in feedpage.APP_STEPS)
+                 + '</div>'
                  '<div class="actions" style="margin-top:14px">'
                  + (f'<a class="button primary" href="{e(apple)}">{apple_label}</a>' if apple else "")
                  + f'<a class="button" href="{feedpage.SUBSCRIBE}#daily-show">One-click subscribe</a><a class="button ghost" href="feed.xml">Text-only RSS</a></div>'

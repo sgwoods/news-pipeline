@@ -98,6 +98,23 @@ def build_xsl(root: Path | None = None) -> str:
 
 
 SUBSCRIBE = "subscribe.html"
+# How to add a feed by its address, per app (one wording for subscribe.html and the home page's Listen panel)
+APP_STEPS = [("Apple Podcasts", "Library → ··· (top right) → Follow a Show by URL → paste"),
+             ("Overcast", "+ (top right) → Add URL → paste"),
+             ("Pocket Casts", "Search → paste the feed address"),
+             ("Other apps", "look for “Add by URL” or “Add RSS feed”, then paste")]
+
+
+def how_to_html() -> str:
+    """The simple how-to (Steven, 12-22: "make sure there is a how-to aspect that is simple on the website")."""
+    import html
+    apps = "".join(f"<li><b>{html.escape(a)}:</b> {html.escape(t)}</li>" for a, t in APP_STEPS)
+    return ('<div class="panel" id="how"><h2>How to listen, in three steps</h2><ol>'
+            '<li><b>On your phone, tap your app\'s button below</b> (Apple Podcasts, Overcast or Pocket Casts). Done.</li>'
+            '<li><b>Or copy the feed address</b> with the "Copy feed URL" button: the daily show, or the deep dives on '
+            'their own.</li><li><b>Paste it into your podcast app:</b><ul>' + apps + '</ul></li></ol>'
+            '<p class="small muted">New episodes then arrive on their own every morning. The feed address is meant for '
+            'apps; opened in a browser it shows code.</p></div>')
 
 
 def subscribe_html(root: Path | None, base_url: str, shows: list) -> str:
@@ -128,6 +145,6 @@ def subscribe_html(root: Path | None, base_url: str, shows: list) -> str:
             f'<style>{brand.css_tokens(root)}{_PAGE_CSS}</style></head><body>'
             '<div class="mast"><div class="in"><div><h1>Subscribe to the podcast</h1>'
             '<a href="index.html">Back to the site</a></div></div></div><div class="shell">'
-            + "".join(panels)
+            + how_to_html() + "".join(panels)
             + '<p class="small muted">Prefer email? <a href="index.html#email">Get the briefing by email</a>.</p>'
             f'</div><script>{script}</script></body></html>\n')

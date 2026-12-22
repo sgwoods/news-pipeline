@@ -190,8 +190,10 @@ def page(m: dict, cfg: dict, root: Path) -> str:
     site = m["experience_url"] or ""
     lt = latest(root)
     links = [("Read today's edition", f"{site}{lt['day']}/index.html" if site and lt["day"] else site),
-             ("Podcast feed", site + "podcast.xml" if site else ""),
+             ("Podcast feed", site + "subscribe.html#daily-show" if site else ""),     # 12-22: not the raw XML
+             ("Deep-dive feed", site + "subscribe.html#deep-dives" if site else ""),
              ("Get it by email", site + "#email" if site else ""),
+             ("Status", site + "status/index.html" if site else ""),                 # 12-22: public status page
              ("Release notes", site + "releases/index.html" if site else ""),
              ("Public code", m["repo_url"]),
              ("Documentation", site + "docs/index.html" if site else m["repo_url"] + "/blob/main/docs/ARCHITECTURE.md")]
