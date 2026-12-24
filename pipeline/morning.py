@@ -223,7 +223,51 @@ def stop_run(pid, wait: float = 30.0, alive=pid_alive, is_ours=_is_pipeline, kil
     return not alive(pid)
 
 
-def close_run(root: Path, cfg: dict, verdict: dict) -> None:
+def overnight_deadline(cfg: dict, now: dt.datetime | None = None) -> dt.datetime | None:
+    """12-24: the overnight runs stop here (schedule.overnight_deadline, "04:30"; "off" = none), so the 05:00 edition
+    never waits behind one (12-23 23:30 run: the Mac slept on battery, the run was still going at 09:00). The next
+    time that clock reads the deadline, when `now` (the schedule's clock, naive) is overnight (22:00 to the deadline);
+    None for a run started in the daytime by hand."""
+    v = str(((cfg.get("schedule") or {}).get("overnight_deadline", "04:30"))).strip()
+    if not v or v.lower() == "off":
+        return None
+    from . import clock
+    now = now or clock.now(cfg)
+    t = dt.time.fromisoformat(v)
+    dl = dt.datetime.combine(now.date(), t)
+    if now.time() >= dt.time(22, 0):
+        return dl + dt.timedelta(days=1)
+    return dl if now < dl else None
+
+
+def stale_run(root: Path, cfg: dict, now: dt.datetime | None = None, alive=pid_alive, me: int = 0) -> dict | None:
+    """A run still going that started before today's first daily run time (05:00) while that time has passed: it holds
+    the model and the 05:00 run must not wait behind it. -> {"run_id", "pid", "kind", "minutes", "why"} or None."""
+    from . import clock, schedule
+    paths = cfg.get("paths") or {}
+    try:
+        cur = json.loads((root / paths.get("run_current", "data/run_current.json")).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    pid = cur.get("pid")
+    if not cur or cur.get("ended") or cur.get("status") != "running" or not pid or pid == me or not alive(pid):
+        return None
+    started = _when(cur.get("started"))
+    first = dt.time.fromisoformat((schedule.times(cfg, "daily") or ["05:00"])[0])
+    z = clock.zone(cfg)
+    now = (now or dt.datetime.now().astimezone())
+    local = now.astimezone(z) if z else now.astimezone()
+    cut = local.replace(hour=first.hour, minute=first.minute, second=0, microsecond=0)
+    if started is None or local < cut or started >= cut:
+        return None
+    mins = round((now - started).total_seconds() / 60)
+    kind = cur.get("kind") or "run"
+    return {"run_id": cur.get("run_id", ""), "pid": pid, "kind": kind, "minutes": mins,
+            "why": f"{kind} run {cur.get('run_id')} (started {started.strftime('%H:%M')}) was still going at "
+                   f"{local.strftime('%H:%M')} ({mins} min), holding the model"}
+
+
+def close_run(root: Path, cfg: dict, verdict: dict, who: str = "the 08:00 watchdog") -> None:
     """The stopped (or dead) run gets its record: status error, its stage marked, in data/runs.jsonl, and
     run_current.json no longer says running (the run queue waits on that)."""
     from .archive import Archive
@@ -235,7 +279,7 @@ def close_run(root: Path, cfg: dict, verdict: dict) -> None:
         return
     if cur.get("run_id") != verdict.get("run_id") or cur.get("ended"):
         return
-    note = f"stopped by the 08:00 watchdog: {verdict.get('why', '')}"[:300]
+    note = f"stopped by {who}: {verdict.get('why', '')}"[:300]
     for v in (cur.get("stages") or {}).values():
         if isinstance(v, dict) and v.get("status") == "running":
             v.update({"status": "error", "error": note})

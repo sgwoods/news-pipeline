@@ -170,7 +170,30 @@ def register(app, root, cfg, P, check_post, md_html, DAY_RE):
                                mentions=record.recent_mentions(root), own_html=md_html(own.read_text("utf-8")) if own.exists() else "",
                                own_meta=own_meta, own_applied=record.OWN_START in author, last=last,
                                n_manifest=len(record.manifest(root, cfg, refresh=False).get("sources", [])),
-                               watch=record.rcfg(live_cfg())["watch"])
+                               watch=record.rcfg(live_cfg())["watch"], **_guest_ctx())
+
+    def _guest_ctx() -> dict:                    # 12-23 guest sweep: finds Steven reviews first (pipeline/guests.py)
+        from pipeline import guests
+        q = guests.load_review(root)
+        st = guests._load(root, guests.STATE, {})
+        return {"g_pending": [r for r in q if r.get("status") == "pending"],
+                "g_accepted": [r for r in q if r.get("status") == "accepted"][-10:],
+                "g_status": st.get("status") or {},
+                "g_today": (guests._load(root, f"{guests.DIR}/{(st.get('status') or {}).get('day', '')}.json", {})
+                            .get("items") or [])}
+
+    @app.route("/api/guests/<fid>/<op>", methods=["POST"])
+    def guest_decide(fid, op):
+        check_post()
+        from pipeline import guests
+        if not re.match(r"^(yt|pe)-[A-Za-z0-9_ -]{1,60}$", fid) or op not in ("accept", "deny"):
+            abort(404)
+        try:
+            c = guests.decide(root, fid, "accepted" if op == "accept" else "denied", request.form.get("note", ""))
+        except KeyError:
+            abort(404)
+        commit(f"guests: {c['status']} {c['title'][:60]} (dashboard)", guests.REVIEW)
+        return redirect(url_for("record_page") + "#guests")
 
     @app.route("/api/record/<cid>/<op>", methods=["POST"])
     def record_decide(cid, op):

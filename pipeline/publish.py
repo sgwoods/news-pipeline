@@ -11,14 +11,30 @@ import re
 from pathlib import Path
 
 
+PREVIOUS_PUSH_TIMEOUT = 5 * 60   # the kept copy of the old site (12-24: this push hung 23 min with no timeout)
 PUSH_TIMEOUT = 35 * 60        # a push still going after this is cut and retried (11-18); legitimate pushes took 12-15 min on hotel Wi-Fi (11-19/20)
 
 
 def _run(args, cwd=None, check=True, timeout=None):
+    """Run a command; on timeout kill its whole process group (12-24: after a hung `git push` was killed, orphaned
+    `git remote-https` helpers kept the output pipe open and this process stayed blocked in poll() for good)."""
+    import os
+    import signal
+    p = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
     try:
-        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as e:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            p.kill()
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass                                  # a helper that left the group: do not wait on its pipe
         raise RuntimeError(f"{' '.join(args)} timed out after {timeout}s") from e
+    r = subprocess.CompletedProcess(args, p.returncode, out, err)
     if check and r.returncode != 0:
         raise RuntimeError(f"{' '.join(args)} failed: {(r.stderr or r.stdout).strip()[:400]}")
     return r
@@ -175,7 +191,10 @@ def push(root: Path, site: Path, repo: str, message: str, cfg: dict | None = Non
              timeout=PUSH_TIMEOUT)
     if not staging_site and _run(["git", "rev-parse", "-q", "--verify", "refs/heads/previous"], cwd=pub,
                                  check=False).returncode == 0:
-        _run(["git", "push", "-q", "-f", "origin", "previous"], cwd=pub, check=False)
+        try:                                     # 12-24: no timeout here hung the publish for 23 min
+            _run(["git", *stall, "push", "-q", "-f", "origin", "previous"], cwd=pub, check=False, timeout=PREVIOUS_PUSH_TIMEOUT)
+        except RuntimeError as e:                # the old site copy is a nice-to-have: never holds the publish
+            print(f"previous-site push skipped: {e}"[:200])
     # Enable Pages once (ignored if already on).
     if shutil.which("gh"):
         _run(["gh", "api", "-X", "POST", f"repos/{repo}/pages", "-f", "source[branch]=main", "-f", "source[path]=/"],
@@ -192,7 +211,7 @@ def restore(root: Path, cfg: dict | None = None) -> str:
     pub = root / ".publish"
     if _run(["git", "rev-parse", "-q", "--verify", "refs/heads/previous"], cwd=pub, check=False).returncode:
         raise RuntimeError("no previous site kept yet (it is kept from the next publish on)")
-    _run(["git", "push", "-q", "-f", "origin", "previous:main"], cwd=pub)
+    _run(["git", "push", "-q", "-f", "origin", "previous:main"], cwd=pub, timeout=PUSH_TIMEOUT)
     _run(["git", "checkout", "-q", "-B", "main", "previous"], cwd=pub)
     return "previous site restored: " + _run(["git", "log", "-1", "--format=%h %s"], cwd=pub).stdout.strip()
 
@@ -214,7 +233,7 @@ def backup_setup(root: Path, repo: str) -> str:
     remotes = _run(["git", "remote"], cwd=root).stdout.split()
     url = f"https://github.com/{repo}.git"
     _run(["git", "remote", "set-url" if "origin" in remotes else "add", "origin", url], cwd=root)
-    _run(["git", "push", "-q", "-u", "origin", "main"], cwd=root)
+    _run(["git", "push", "-q", "-u", "origin", "main"], cwd=root, timeout=PUSH_TIMEOUT)
     return f"private backup ready: {repo} (pushed main)"
 
 
@@ -230,7 +249,7 @@ def backup_push(root: Path, cfg: dict | None = None) -> str:
     if not view or view.returncode != 0 or view.stdout.strip().upper() != "PRIVATE":
         raise RuntimeError(f"refusing to push: could not confirm {repo} is PRIVATE (the archive, reader replies and the "
                            "private people list are in this repo)")
-    _run(["git", "push", "-q", "--follow-tags", "origin", "main"], cwd=root)     # release tags go with it
+    _run(["git", "push", "-q", "--follow-tags", "origin", "main"], cwd=root, timeout=PUSH_TIMEOUT)     # release tags go with it
     return "pushed to origin"
 
 
@@ -253,7 +272,8 @@ def backup_dev(root: Path, cfg: dict | None = None) -> str:
              if b != "main" and not b.startswith("backup/")]
     if not names:
         return "no unshipped branches to back up"
-    _run(["git", "push", "-q", "--force", "origin", *[f"{b}:refs/heads/backup/{b}" for b in names]], cwd=root)
+    _run(["git", "push", "-q", "--force", "origin", *[f"{b}:refs/heads/backup/{b}" for b in names]], cwd=root,
+         timeout=PUSH_TIMEOUT)
     return f"backed up {len(names)} branch(es) as backup/*: {', '.join(names)}"
 
 

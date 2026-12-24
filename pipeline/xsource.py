@@ -113,8 +113,10 @@ def probe(client, instance: str, handle: str) -> tuple:
     return True, parsed.entries
 
 
-def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, budget=None) -> dict:
-    """budget (fetchbudget.Budget): accounts not started once it is spent are skipped ("skipped"), not failed.
+def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = None, client=None, budget=None,
+          covered=frozenset()) -> dict:
+    """covered: lower-cased handles already read through X-Relay this run (members of a list read ok): not read again
+    one account at a time (12-23). budget (fetchbudget.Budget): accounts not started once it is spent are skipped ("skipped"), not failed.
     source_decisions.yaml (pipeline/sourcedecisions.py): an account not due today, list members included (by handle),
     is left out ("cadence_skipped", not a failure); a weekly or monthly one reads back to its last fetch."""
     from . import sourcedecisions
@@ -127,6 +129,11 @@ def fetch(root: Path, cfg: dict, run_id: str, log, lookback_hours: int | None = 
         if ok:
             window[a["handle"]] = h
     x["accounts"] = [a for a in x["accounts"] if a["handle"] in window][:x["cap"]]   # the cap after pauses
+    if covered:
+        n = len(x["accounts"])
+        x["accounts"] = [a for a in x["accounts"] if a["handle"].lower() not in covered]
+        if n - len(x["accounts"]):
+            log.info("  X: %d account(s) covered by X-Relay list reads", n - len(x["accounts"]))
     if plan.skipped:
         log.info("  X: %d account(s) not due today (source_decisions.yaml)", len(plan.skipped))
     if not x["accounts"] or not x["instances"]:

@@ -17,7 +17,7 @@ class BackupDev(unittest.TestCase):
     def run_with(self, branches, visibility="PRIVATE"):
         calls = []
 
-        def fake(cmd, cwd=None, check=True):
+        def fake(cmd, cwd=None, check=True, timeout=None):
             calls.append(cmd)
             if cmd[:3] == ["git", "remote", "get-url"]:
                 return done("https://github.com/example/private-repo.git\n")

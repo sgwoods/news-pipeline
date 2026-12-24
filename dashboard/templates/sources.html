@@ -85,6 +85,24 @@ form.add input[type=text]{padding:5px 8px;border:1px solid var(--line);border-ra
 {% if bl_counts %}<p class="small muted">Archived from lists so far: {% for p, c in bl_counts.most_common(12) %}{{ p }} ({{ c }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
 <p class="muted small">Add a person to the list in the Bluesky app and they are a source from the next run. Lists are set in <span class="mono">config.yaml bluesky</span>.</p>
 
+<h2 id="x-relay">X-Relay <span class="muted small">Steven's X lists, one request per list · pipeline/xrelay.py</span></h2>
+{% if xr.down %}<p class="s-error"><b>Action:</b> every list failed at the last read: {{ xr.down }}. Check status.d420.de, or save a list with the capture bookmarklet.</p>{% endif %}
+<p class="small">Last read (local time): {{ xr.last_run[:16].replace('T', ' ') or 'never' }} · posts today: {{ xr.posts_today }} · free list RSS $0{% if xr.socialdata %} · paid backup (SocialData): {{ xr.socialdata.posts_day }} post(s) today, ${{ '%.3f'|format(xr.socialdata.usd_month) }} this month{% endif %}
+· pool: {% for b in xr.pool %}<span class="mono">{{ b|replace('https://', '') }}</span>{{ ' · ' if not loop.last }}{% else %}<span class="s-error">empty</span>{% endfor %}</p>
+<p class="small muted">Seeded from status.d420.de {{ xr.seed_checked[:16].replace('T', ' ') or 'never' }}{% if xr.seed_error %} · <span class="s-error">{{ xr.seed_error }}</span>{% endif %}:
+{% for i in xr.seeded %}<span class="{{ 's-ok' if i.ok else 's-error' }}">{{ i.host }}</span>{% if not i.ok %} ({{ i.note }}){% endif %}{{ ' · ' if not loop.last }}{% endfor %}</p>
+{% set sd = xr.socialdata %}{% if sd and (sd.history or sd.checked) %}{% set rw = sd.runway %}
+<p class="small" id="socialdata">Paid backup balance (SocialData):
+{% if rw.usd is not none %}<b class="{{ 's-error' if rw.days_left is not none and rw.days_left <= sd.alert_days else '' }}">${{ '%.2f'|format(rw.usd) }}</b>{% else %}<span class="muted">not checked</span>{% endif %}
+{% if rw.per_day %} · spending ${{ '%.3f'|format(rw.per_day) }} a day over {{ rw.over }} day(s) · about {{ '%.0f'|format(rw.days_left) }} day(s) left (alert at {{ sd.alert_days }}){% else %} · no spending yet{% endif %}
+· checked {{ sd.checked[:16].replace('T', ' ') or 'never' }}{% if sd.error %} · <span class="s-error">{{ sd.error }}</span>{% endif %}</p>
+{% if sd.history %}<p class="small muted">Balance by day: {% for x in sd.history|reverse %}<span class="mono">{{ x.day[5:] }} ${{ '%.2f'|format(x.usd) }}</span>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}{% endif %}
+<table><tr><th>List</th><th>Members</th><th>Last read</th><th>Posts</th><th>Via</th><th>Note</th></tr>
+{% for l in xr.lists %}<tr><td><a href="https://x.com/i/lists/{{ l.id }}" target="_blank" rel="noopener">{{ l.name }}</a></td>
+<td class="small">{{ l.members }}{% if not l.complete %} <span class="muted">(incomplete)</span>{% endif %}{% if l.members_read %}<div class="muted">read {{ l.members_read }}</div>{% endif %}</td>
+<td class="small"><span class="{{ 's-ok' if l.ok else ('s-error' if l.ok == false else 'muted') }}">{{ l.at[:16].replace('T', ' ') or 'never' }}</span></td>
+<td>{{ l.posts if l.posts is not none else '' }}</td><td class="small mono">{{ l.instance|replace('https://', '') }}</td><td class="small muted">{{ l.note|short(100) }}</td></tr>{% endfor %}</table>
+
 <h2>X / Twitter <span class="muted small">via Nitter-style mirrors · {{ xs.accounts|length }} accounts in <span class="mono">x.yaml</span></span></h2>
 <p class="small">Mirrors: {% for i in xs.instances %}<span class="{{ 's-ok' if i.get('ok') else ('s-error' if 'ok' in i else 'muted') }}">{{ i.url|replace('https://', '') }}</span>{{ ' · ' if not loop.last }}{% endfor %}
 {% if xs.last_good %} · last good: {{ xs.last_good|replace('https://', '') }}{% endif %}{% if xs.last_fail %} · <span class="s-error">no mirror answered at {{ xs.last_fail[:16].replace('T', ' ') }}</span>{% endif %}</p>

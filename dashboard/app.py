@@ -300,6 +300,8 @@ def create_app(root: Path = ROOT) -> Flask:
         news = mailsource.status(root, live)
         from pipeline import xsource
         xs = xsource.status(root)
+        from pipeline import xrelay
+        xr = xrelay.status(root)
         bl = (live.get("bluesky") or {})
         bl_counts = Counter(r.get("person") for r in idx if r.get("source_kind") == "bluesky" and r.get("person") not in {s["person"] for s in rows})
         enriched = sorted(enriched, key=lambda r: 0 if (r.get("last") or {}).get("status") == "error" else 1)
@@ -313,7 +315,7 @@ def create_app(root: Path = ROOT) -> Flask:
                                     decisions=sourcedecisions.load(root))
         return render_template("sources.html", rows=enriched, failing=failing, health=health,
                                health_sum=sourcehealth.summary(health), verified_at=meta.get("verified_at", ""),
-                               q=q, removed=managed["removed"], news=news, bluesky=bl, bl_counts=bl_counts, xs=xs,
+                               q=q, removed=managed["removed"], news=news, bluesky=bl, bl_counts=bl_counts, xs=xs, xr=xr,
                                last_status=last_status, busy_suggest=bool((action_status() or {}).get("running")),
                                report_name=reports[0].name if reports else "",
                                failed_section=("## Failed" + failed_section) if failed_section else "")

@@ -52,6 +52,19 @@ KINDS = {
                  'otherwise tell Claude in the chat "today\'s edition is missing": it reads the run log and queues '
                  'what is needed',
                  'the run log is on the dashboard\'s Control page ({dash}control)']),
+    "late": ("Today's edition is late: a run is still going",
+             "The morning check found no edition for today and a run still working (details below). An earlier run "
+             "that holds the model is stopped at 05:00 and an overnight run stops itself at "
+             "schedule.overnight_deadline, so this means something else is slow or stuck. Nothing was sent twice or lost.",
+             ['Tell Claude in the chat "the edition is late": it reads the run log and the Mac\'s state and fixes the cause',
+              'the run and its log are on the dashboard\'s Control page ({dash}control)',
+              'do not approve or send anything by hand while the run is going: it sends when it finishes']),
+    "power": ("The Mac is on battery: tonight's overnight runs will crawl",
+              "The overnight run started with the Mac on battery power (details below). On battery macOS sleeps in "
+              "short maintenance wakes even with the run holding the Mac awake, so a 25 minute run takes hours "
+              "(12-24: 9 hours). The run stops itself at the overnight deadline and the 05:00 run does the rest.",
+              ['Plug the Mac in before tomorrow night (it only needs to be on its charger overnight)',
+               'or tell Claude in the chat "the Mac was on battery": it checks the night\'s run times']),
     "publish": ("The site and podcast were not published",
                 "The briefing was built but the publish step failed.",
                 ['Press "Send it now" under "Needs you" on the dashboard ({dash}): it retries the publish and then the email',
@@ -97,6 +110,26 @@ KINDS = {
           ['Tell Claude in the chat "X is down": it checks the morning list read and the reader, and switches to '
            'the fallback (docs/OPERATIONS.md, "X")',
            'or save a list by hand with the capture bookmarklet; the next run imports it']),
+    "x-relay": ("X-Relay could not read any X list",
+                "Every list feed failed on every instance in the pool and on the paid backup (details below). The edition goes out with "
+                "the X accounts read one at a time where a mirror answers, and without the lists otherwise. One "
+                "alert a day; it tries again at the next run.",
+                ['Tell Claude in the chat "X-Relay is down": it checks status.d420.de for healthy instances and the '
+                 'pool on the Sources page (docs/OPERATIONS.md, "X")',
+                 'or save a list by hand with the capture bookmarklet; the next run imports it']),
+    "socialdata-low": ("The X paid backup (SocialData) has about a week of balance left",
+                       "At the rate the balance has dropped over the last 30 days (details below), it runs out in a "
+                       "week or less. The free mirrors still come first; once the balance is gone, a day they are all "
+                       "down has no X lists. Repeats every 3 days while under a week.",
+                       ["Top up at socialdata.tools (dashboard, Billing); the Sources page on the dashboard ({dash}) "
+                        "shows the balance history",
+                        'or tell Claude in the chat "SocialData is low" to check why the backup was used so much']),
+    "guests": ("The guest sweep could not finish a pass",
+               "A part of the daily guest sweep failed (details below): YouTube's bot check after one retry, or a "
+               "service that did not answer. That pass is reported as failed, never as 'nothing found'; the edition "
+               "goes out with the sources read as usual.",
+               ['Tell Claude in the chat "guest sweep failed": it reruns the sweep outside the claude -p windows',
+                "or see the sweep's status on the Record page of the dashboard ({dash})"]),
     "x-browser": ("The morning X list read stopped",
                   "The reading Chrome stopped at a guardrail (details below) and read nothing more today. It never "
                   "retries the same day; two stops in 7 days turn it off for a week (data/state/x-browser.json).",

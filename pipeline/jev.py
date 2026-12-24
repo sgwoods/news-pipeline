@@ -84,7 +84,10 @@ def shadow(root: Path, cfg: dict, day: str, items: list, decisions: dict, log=pr
     b = _budget(root, day)
     rows, agree, unsettled, errors = [], 0, 0, 0
     judged = [it for it in items if it["id"] in decisions and not decisions[it["id"]].get("rule")][: int(c["max_items"])]
+    from . import stages
     for it in judged:
+        if stages.past_stop():
+            break
         if b["tokens"] >= int(c["daily_tokens"]):
             log(f"jev shadow: daily token budget reached ({b['tokens']}); stopping")
             break

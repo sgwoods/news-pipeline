@@ -28,6 +28,29 @@ VERDICTS = ("holds", "mixed", "overstated", "unsupported", "unverified")   # unv
 PROMPT_OVERRIDES: dict = {}
 
 
+STOP_AT: float | None = None     # epoch seconds; set by an overnight run (run.py cmd_overnight), None = no deadline
+STOPPED: list = []               # set once a loop stopped at the deadline (the run record says so)
+
+
+def set_stop_at(epoch: float | None) -> None:
+    global STOP_AT
+    STOP_AT = epoch
+    STOPPED.clear()
+
+
+def past_stop(log=None) -> bool:
+    """12-24: True once the overnight deadline has passed (wall clock: a Mac asleep counts). The loops below stop
+    there; what they did not reach has no record, so the 05:00 run takes it up (build_records writes nothing for an
+    unsummarized kept item)."""
+    if STOP_AT is None or time.time() < STOP_AT:
+        return False
+    if not STOPPED:
+        STOPPED.append(time.time())
+        if log is not None:
+            log.warning("overnight deadline reached: stopping here; the rest waits for the 05:00 run")
+    return True
+
+
 def prompt(name: str) -> tuple:
     text = PROMPT_OVERRIDES.get(name) or (PROMPTS / f"{name}.md").read_text("utf-8")
     return text, hashlib.sha1(text.encode()).hexdigest()[:8]
@@ -571,6 +594,8 @@ def run_filter(llm: Backend, items: list, system: str, cfg: dict, log) -> tuple:
         else:
             short.append(it)
     for i in range(0, len(short), batch):
+        if past_stop(log):
+            break
         decide(short[i:i + batch])
     for it in items:   # fail open: never lose an item because the model misbehaved
         decisions.setdefault(it["id"], {"keep": True, "reason": "no decision returned (kept by default)"})
@@ -633,6 +658,8 @@ def run_summarize(llm: Backend, items: list, system: str, cfg: dict, log) -> tup
     chars = cfg.get("summary_chars", 6000)
     out, errors = {}, []
     for n, it in enumerate(items, 1):
+        if past_stop(log):
+            break
         t0 = time.monotonic()
         try:
             s = _ask(llm, system, tmpl.replace("{{item}}", item_block(it, chars)), 900)
@@ -682,6 +709,8 @@ def run_critique(llm: Backend, items: list, summaries: dict, system: str, cfg: d
     chars = cfg.get("summary_chars", 6000)
     out, errors = {}, []
     for n, it in enumerate(items, 1):
+        if past_stop(log):
+            break
         t0 = time.monotonic()
         s = summaries[it["id"]]
         if it.get("thin") and not it.get("read_text"):      # only a headline: say so instead of judging it

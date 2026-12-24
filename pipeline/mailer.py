@@ -15,6 +15,7 @@ import html as htmllib
 import json
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import brand as _brand
@@ -686,6 +687,31 @@ def send_new(root: Path, cfg: dict, day: str) -> dict:
     return rec
 
 
+@contextmanager
+def send_lock(root: Path, wait: float = 1800.0):
+    """12-24: one send at a time, machine-wide. Two processes (the daily run and a release-check approve) both saw
+    "not sent yet" and started sending. An fcntl lock on data/state/email-send.lock around check-and-send: the second
+    process waits, then sees the day in sent_days and stops. The lock dies with its process."""
+    import fcntl
+    import time
+    p = root / "data" / "state" / "email-send.lock"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fh = p.open("a+")
+    end = time.time() + wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > end:
+                    raise MailError("another send has held the email lock for too long; not sending from here")
+                time.sleep(1)
+        yield
+    finally:
+        fh.close()
+
+
 def send_day(root: Path, cfg: dict, day: str, to: str = "", force: bool = False) -> dict:
     """Send DAY's briefing to every active subscriber (or only to `to`, as a test)."""
     from .episodes import hidden_days
@@ -695,22 +721,24 @@ def send_day(root: Path, cfg: dict, day: str, to: str = "", force: bool = False)
         raise MailError(f"no briefing for {day}")
     if not to and day in hidden_days(root):
         raise MailError(f"{day} is hidden from the public site; not emailing it")
-    if not to and day in sent_days(root) and not force:
-        return {"ok": True, "skipped": f"{day} already emailed"}
-    msg = render(day, md_file.read_text("utf-8"), cfg, (bdir / f"{day}.mp3").is_file(), deep_dive_for(root, cfg, day),
-                 day_takes(root, day), _chart(root, day), special_for(root, cfg, day))
-    bad = privacy_gate(msg, cfg)
-    if bad:
-        raise MailError("privacy gate blocked the email: " + "; ".join(bad))
-    out = call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=to, day=day, kind="test" if to else "edition")
-    rec = {"day": day, "at": dt.datetime.now().isoformat(timespec="seconds"), "ok": bool(out.get("ok")),
-           "sent": out.get("sent", 0), "failed": len(out.get("failed") or []), "quota_left": out.get("quota"),
-           "test": bool(to), "subject": msg["subject"]}
-    append_jsonl(root / LOG, [rec])
-    if rec["ok"] and not to:                       # the edition is now SHIPPED: it must not break (pipeline/shipped.py)
-        try:
-            from . import shipped
-            shipped.record(root, day)
-        except Exception as e:  # noqa: BLE001 - the send already happened
-            print(f"shipped record skipped: {e}"[:200])
+    import contextlib
+    with (contextlib.nullcontext() if to else send_lock(root)):
+        if not to and day in sent_days(root) and not force:   # checked under the lock: the second process stops here
+            return {"ok": True, "skipped": f"{day} already emailed"}
+        msg = render(day, md_file.read_text("utf-8"), cfg, (bdir / f"{day}.mp3").is_file(), deep_dive_for(root, cfg, day),
+                     day_takes(root, day), _chart(root, day), special_for(root, cfg, day))
+        bad = privacy_gate(msg, cfg)
+        if bad:
+            raise MailError("privacy gate blocked the email: " + "; ".join(bad))
+        out = call(cfg, "send", subject=msg["subject"], html=msg["html"], text=msg["text"], to=to, day=day, kind="test" if to else "edition")
+        rec = {"day": day, "at": dt.datetime.now().isoformat(timespec="seconds"), "ok": bool(out.get("ok")),
+               "sent": out.get("sent", 0), "failed": len(out.get("failed") or []), "quota_left": out.get("quota"),
+               "test": bool(to), "subject": msg["subject"]}
+        append_jsonl(root / LOG, [rec])
+        if rec["ok"] and not to:                       # the edition is now SHIPPED: it must not break (pipeline/shipped.py)
+            try:
+                from . import shipped
+                shipped.record(root, day)
+            except Exception as e:  # noqa: BLE001 - the send already happened
+                print(f"shipped record skipped: {e}"[:200])
     return rec

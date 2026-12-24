@@ -5,7 +5,7 @@
 |---|---|---|
 | Daily run (fetch → briefing → fact check → deep dive → audio → publish → email) | launchd agent `com.sgwoods.news-pipeline`, at `schedule.times` (05:00, retries 06:30, 07:30; with takes on, also 09:30, 10:30 and 12:00 to send a held edition, `schedule.after_takes`) | `./np service … daily` |
 | Evening preflight (is the release approval current? notifies if not; the reminder comes again at 23:00; first, a 15:30 deep-dive draft that failed on the network, usage limit or a timeout is redrafted once, docs/DEEP-DIVES.md) | launchd agent `com.sgwoods.news-pipeline.preflight`, at `schedule.preflight` (21:00, 23:00) | `./np service … preflight` |
-| Overnight analysis (fetch and judge new items, no edition; the last slot also checks the deep-dive draft) | launchd agent `com.sgwoods.news-pipeline.overnight`, at `schedule.overnight` (23:30, 01:30, 03:30); keeps the Mac awake until 05:45 | `./np service … overnight` |
+| Overnight analysis (fetch and judge new items, no edition; the last slot also checks the deep-dive draft) | launchd agent `com.sgwoods.news-pipeline.overnight`, at `schedule.overnight` (23:30, 01:30, 03:30); keeps the Mac awake until 05:45 (on AC power only: on battery macOS still sleeps in short wakes, so an alert asks for the charger). Stops itself at `schedule.overnight_deadline` (04:30; 12-24); what it did not reach waits for the 05:00 run. The 05:00 run and the morning check stop any older run still going and alert (`late`) | `./np service … overnight` |
 | Nightly rehearsal (dev code rebuilds the latest edition and is compared; a pass lets the next ship of that code skip its soak) | launchd agent `com.sgwoods.news-pipeline.rehearsal` queues a `rehearse` job at `schedule.rehearsal` (00:30) | `./np service … rehearsal` |
 | Morning check (08:00: first the missing-edition watchdog — no edition, or a stuck or dead run, means an alert and a rebuild from the archived items; then, while the edition is held for takes: light fetch, Claude decides, rebuild with the cutoff extended 20 min if news broke) | launchd agent `com.sgwoods.news-pipeline.morning`, at `schedule.morning` (its own agent: the daily agent is still holding the edition at 08:00); `morning:` in config.yaml (`enabled: false` turns it off) | `./np service install morning` once (Queue page: service-install, kind morning); `./np morning`; log `data/state/morning.jsonl` |
 | Dashboard (http://127.0.0.1:8775, ports 8770–8779; README "Local ports") | launchd agent `com.sgwoods.news-pipeline.dashboard`, always on, restarts on crash | `./np service … dashboard` |
@@ -147,8 +147,28 @@ Check: `curl "http://127.0.0.1:8787/?x=simonw&l=3"`. A failed account means the 
 whether the person posts (the four `skip:` accounts had never been read once). A way to read X with Steven's own
 session without risking his account: docs/research/x-reading-2026-12-21.md; X is never paid for.
 
-What reads X now (Steven, 12-21: "B, and A plus C"):
-- **B, the morning list read** (`pipeline/xbrowser.py`, service `xread`, `x_browser` in config.yaml): at the 04:00
+**X-Relay (v0.2.87, 12-23; Steven: "2. yes on list feeds first. 3. backup current yes"; brief
+docs/plans/x-relay-brief.md).** Steven's lists are the source of truth. Every fetch reads each of his lists (all of
+data/state/x-lists.json, or `x_relay.lists`) as one list-RSS request to a public Nitter instance
+(`{instance}/i/lists/<id>/rss`): no account, no cookies, free. Each list is read at most every 3 hours, the first
+read keeps 36 hours of posts and later reads only what is newer, 600 posts a day at most (times on the Sources page are local). The pool is x.yaml
+`instances` (Steven's) plus the instances status.d420.de shows healthy with RSS that answer our own test request
+(data/state/x-instances.json, once a day). Lists are spread over the pool and a failing instance falls through to the
+next. Reads land in data/raw/x-pulls/DAY-list-relay-HHMM.json and are imported like a capture; the members of a list
+read this way are not read again one account at a time. Health: data/state/x-relay.json, the X-Relay block on the
+Sources page. Every list failing sends one "X-Relay could not read any X list" alert a day. `./np x relay [--force]`
+reads now. 12-23 trial: 6 lists, 365 posts in 36 hours, over 4 instances. Paid backup (Steven, 12-23: "1 yes"):
+SocialData (api.socialdata.tools, $0.0002 a post, failed requests free; key SOCIALDATA_API_KEY in the Keychain, $10
+balance 12-23). A list goes to it only after every free instance failed for that list, at most once per 12 hours, up to 3
+pages of 20; caps in config.yaml `x_relay.socialdata` (300 posts a day, $1.50 a month). The Sources page shows today's
+paid posts and the month's cost; the run log says "paid backup" when it was used. The balance is checked once a day
+(free call; again after a backup read) into data/state/socialdata.json and shown on the Sources page with its history.
+At a week or less left at the last 30 days' rate, the "socialdata-low" alert goes out, every 3 days while it lasts
+(Steven, 12-23: "send an alert if we get down to a week left based on historical"). Top up at socialdata.tools.
+
+Before X-Relay (Steven, 12-21: "B, and A plus C"):
+- **B, the morning list read (off from 12-23, `x_browser.enabled: false`; how to turn it back on safely:
+  docs/plans/x-browser-fix.md)** (`pipeline/xbrowser.py`, service `xread`, `x_browser` in config.yaml): at the 04:00
   tick, after a random wait of up to 20 minutes, a dedicated Chrome profile that Steven logged in to (`./np x login`)
   opens each of his lists in one tab, scrolls with 3-8 s pauses and 45-120 s between lists, and saves the posts on
   screen to data/raw/x-pulls/DAY-list.json. At most 6 page loads and 400 posts a day, stop at 04:45, once a day,
@@ -210,3 +230,9 @@ changes only how a word is spoken; the lint and the listen check catch it. Keepi
   the next voicing; it does not re-voice). Config: `pronunciation: {auto, research, research_max}` (defaults in code).
 - `speech.pronounce` leaves text inside `[word](/phonemes/)` markup alone, so a shorter entry never nests inside a
   longer one's markup (12-14: "Marietje Schaake" / "Schaake").
+
+## Late runs and double sends (12-24)
+- 12-23 23:30 overnight run: the Mac was on battery (42% to 10%), so caffeinate -s held nothing and macOS ran it in 21 s dark wakes every ~16 min (the summarize log gaps match `pmset -g log` DarkWakes). 9.5 h instead of 25 min; the 05:00 run waited behind it for the model.
+- Overnight runs stop at `schedule.overnight_deadline` (04:30; "off" = none): filter, summarize, critique and the Jev shadow stop at the next item. The 05:00 run (and the 06:00 morning check) stops an older run still going (SIGTERM, then SIGKILL; its record is closed as error) and sends the `late` alert. The morning check also sends `late` when a run is still going and no edition exists. An overnight run on battery sends the `power` alert.
+- The subscriber send runs under `data/state/email-send.lock` (fcntl): a second process waits, then sees "already emailed". `./np release-check approve` records the approval but sends nothing while a daily run process is alive.
+- Git pushes (the site, `previous`, backups) time out and kill their whole process group.

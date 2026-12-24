@@ -88,6 +88,22 @@ def cmd_sources(cfg: dict, argv: list) -> int:
     if sub == "yield":                           # read-only: what each source gave the editions (ingestion part 3)
         from pipeline import yieldreport
         return yieldreport.main(rest, ROOT)
+    if sub == "guests":                          # 12-23: the guest sweep (pipeline/guests.py, docs/plans/guest-sweep.md)
+        from pipeline import guests
+        what = rest[0] if rest else "status"
+        if what == "daily":                      # run the day's sweep now (also: the first overnight slot after midnight)
+            r = guests.daily(ROOT, cfg, weekly=True if "--weekly" in rest else None)
+            print(guests.render(ROOT))
+            return 1 if r["failed"] else 0
+        if what == "transcript" and len(rest) > 1:   # one Pod Engine transcript a week, for a Full read / deep dive
+            print(guests.transcript(ROOT, cfg, rest[1]))
+            return 0
+        if what in ("accept", "deny") and len(rest) > 1:
+            r = guests.decide(ROOT, rest[1], "accepted" if what == "accept" else "denied", " ".join(rest[2:]))
+            print(f"{r['status']}: {r['title']}")
+            return 0
+        print(guests.render(ROOT))
+        return 0
     if sub == "people":                          # 12-21: tracked people we don't read, and where else they write
         from pipeline import peoplesources
         print(peoplesources.render(peoplesources.sweep(ROOT)))
@@ -266,6 +282,18 @@ def cmd_x(cfg: dict, argv: list) -> int:
     import logging
     from pipeline import xdigest, xsource
     sub = argv[0] if argv else "status"
+    if sub == "relay":                       # 12-23 X-Relay: ./np x relay [--force]: read Steven's lists now
+        from pipeline import xrelay
+        r = xrelay.run(ROOT, cfg, xsource.load_x(ROOT)["instances"], force="--force" in argv)
+        print(f"X-Relay: {len(r['lists'])} list(s) read, {sum(l['posts'] for l in r['lists'])} post(s), "
+              f"{len(r['covered'])} member account(s) covered" + (f"; DOWN: {r['down']}" if r["down"] else "")
+              + (f"; paid backup: {len(r['backup'])} list(s), ${sum(b['usd'] for b in r['backup']):.4f}" if r["backup"] else ""))
+        for f in r["files"]:
+            print(f"  {f.relative_to(ROOT)}")
+        bal = xrelay.balance(ROOT, cfg, refresh=True)
+        if bal:
+            print("SocialData: " + xrelay.runway_text(bal))
+        return 1 if r["down"] else 0
     if sub in ("browser-read", "login", "pulls", "bookmarklet"):  # 12-21: Steven's X lists in the reading Chrome (pipeline/xbrowser.py)
         return cmd_x_browser(cfg, sub, argv[1:])
     if sub == "digest":
@@ -1431,7 +1459,10 @@ def cmd_release_check(cfg: dict, argv: list) -> int:
             built = any(r.get("day") == today and not r.get("experiment")
                         and (r.get("stages", {}).get("write") or {}).get("status") == "ok"
                         for r in read_jsonl(ROOT / cfg["paths"]["runs"]))
-            if built:
+            if built and _daily_pids():          # 12-24: a second publish and email beside the daily run
+                print("Today's daily run is still going (it publishes and emails when it finishes): "
+                      "the approval is recorded; nothing is sent from here.")
+            elif built:
                 print("Today's edition is built; sending anything the gate held back...")
                 _retry_outbound(cfg, today)
         return 0 if rec["passed"] else 1
@@ -3243,8 +3274,31 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                         st["shared_channels"] = {"new": len(cres["items"])}
                 if (ROOT / "x.yaml").exists() and (cfg.get("x") or {}).get("enabled", True):
                     from pipeline import xsource
+                    covered = set()
+                    try:                                # 12-23 X-Relay: Steven's lists, one request per list
+                        from pipeline import xrelay
+                        rel = xrelay.run(ROOT, cfg, xsource.load_x(ROOT)["instances"], log=run.log.info)
+                        covered = rel["covered"]
+                        st["x_relay"] = {"lists": len(rel["lists"]), "posts": sum(l["posts"] for l in rel["lists"])}
+                        if rel["backup"]:               # the paid backup read lists the free mirrors could not
+                            st["x_relay"]["backup_usd"] = round(sum(b["usd"] for b in rel["backup"]), 4)
+                            run.log.warning("  X-Relay: paid backup (SocialData) read %d list(s), $%.4f",
+                                            len(rel["backup"]), st["x_relay"]["backup_usd"])
+                        bal = xrelay.balance(ROOT, cfg, refresh=bool(rel["backup"]), log=run.log.info)
+                        if bal and bal["usd"] is not None:
+                            st["x_relay"]["socialdata_usd"] = bal["usd"]
+                            if bal["alert"] and not analyze_only:     # Steven, 12-23: a week left, at the past rate
+                                _alert(cfg, "socialdata-low", day=run.day, detail=xrelay.runway_text(bal))
+                        if rel["down"]:
+                            st["x_relay"]["down"] = rel["down"]
+                            run.log.warning("  FAIL X-Relay: %s", rel["down"])
+                            if not analyze_only and xrelay.should_alert(ROOT):
+                                _alert(cfg, "x-relay", day=run.day, detail=rel["down"])
+                    except Exception as e:  # noqa: BLE001 - never blocks the briefing
+                        run.log.warning("X-Relay not read: %s", e)
                     xres = _fetch_more(run, budget, res, {"person": "X", "kind": "x", "url": "x"},
-                                       lambda: xsource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours, budget=budget))
+                                       lambda: xsource.fetch(ROOT, cfg, run.run_id, run.log, lookback_hours, budget=budget,
+                                                             covered=covered))
                     if xres is not None:
                         st["x"] = {"new": len(xres["items"]), "mirror": xres["instance"]}
                         if xres.get("down"):            # 12-21: a stale reader is an alert, not three silent days
@@ -3258,15 +3312,21 @@ def cmd_run(cfg: dict, lookback_hours=None, commit=True, no_llm=False, stages_on
                             res["items"] += got
                             pulled += len(got)
                         if pulls:
-                            res["sources"].append({"person": "X lists (browser)", "kind": "x", "url": "https://x.com/i/lists",
+                            res["sources"].append({"person": "X lists", "kind": "x", "url": "https://x.com/i/lists",
                                                    "status": "ok", "new": pulled, "entries": pulled})
                             st["x_lists"] = {"files": len(pulls), "posts": pulled}
                             xbrowser.mark_imported(ROOT, [f.name for f in pulls])
-                            run.log.info("  X lists (browser): %d file(s), %d post(s)", len(pulls), pulled)
+                            run.log.info("  X lists (relay or capture): %d file(s), %d post(s)", len(pulls), pulled)
                     except Exception as e:  # noqa: BLE001 - never blocks the briefing
                         run.log.warning("X list pulls not imported: %s", e)
                     if xres is not None and xres.get("down") and not pulled and not analyze_only:
                         _alert(cfg, "x", day=run.day, detail=xres["down"])
+                if (cfg.get("guests") or {}).get("enabled") and (ROOT / "perspective.md").exists():
+                    from pipeline import guests         # 12-23: tracked voices on vetted channels + Steven's picks
+                    gres = _fetch_more(run, budget, res, {"person": "Guest sweep", "kind": "guests", "url": "guests"},
+                                       lambda: guests.fetch(ROOT, cfg, run.run_id, run.log))
+                    if gres is not None:
+                        st["guests"] = {"new": len(gres["items"])}
                 if res.get("cadence_skipped"):          # not due today: never a failure, never "partial"
                     st["cadence"] = {"skipped": len(res["cadence_skipped"]), "sources": res["cadence_skipped"][:200]}
                     run.log.info("not due today (source_decisions.yaml): %d source(s)", len(res["cadence_skipped"]))
@@ -3729,7 +3789,27 @@ def cmd_overnight(cfg: dict, slot: str = "") -> int:
     night's items as they arrive (filter, rank, critical pass), so the 05:00 run only reads the last hour and writes.
     The last slot also checks the day's deep-dive draft sentence by sentence, while there is time to fix it."""
     from pipeline import schedule
-    code = cmd_run(cfg, analyze_only=True)
+    try:                                        # 12-23 guest sweep: once a day, the first overnight slot after midnight,
+        from pipeline import guests             # so the 03:30 and 05:00 fetches read its finds (never blocks the run)
+        if guests.due(ROOT, cfg):
+            r = guests.daily(ROOT, cfg)
+            if r["failed"]:
+                _alert(cfg, "guests", day=r["day"], detail="guest sweep failed: " + ", ".join(r["failed"]))
+    except Exception as e:  # noqa: BLE001
+        print(f"guest sweep skipped: {e}")
+    import time
+    from pipeline import clock, morning, stages
+    if _on_battery():                           # 12-24: on battery macOS sleeps in short wakes, the run crawled for 9 h
+        print("The Mac is on battery: this overnight run may crawl (caffeinate -s only holds it awake on AC).")
+        _alert(cfg, "power", day=dt.date.today().isoformat(), detail="pmset reports Battery Power at the start of the run.")
+    dl = morning.overnight_deadline(cfg)
+    if dl:                                      # 12-24: stop before the 05:00 run needs the model
+        stages.set_stop_at(time.time() + (dl - clock.now(cfg)).total_seconds())
+        print(f"Overnight deadline {dl.strftime('%H:%M')}: the run stops there; the rest waits for the 05:00 run")
+    try:
+        code = cmd_run(cfg, analyze_only=True)
+    finally:
+        stages.set_stop_at(None)
     last = (schedule.times(cfg, "overnight") or [""])[-1]
     if slot and slot == last:
         from pipeline import deepdive
@@ -3748,6 +3828,47 @@ def _rebuild_net(why: str) -> dict:
     return {"ok": False, "note": why, "skip_reason": why, "limited": f"built from archive: {why}"}
 
 
+def _daily_pids() -> list:
+    """Processes of a daily run (run.py --daily) other than this one; tests never look at the real machine."""
+    import os
+    import subprocess
+    if os.environ.get("NP_TESTING"):
+        return []
+    r = subprocess.run(["pgrep", "-f", "run.py --daily"], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+
+def _on_battery() -> bool:
+    """True when the Mac runs on battery (12-24: caffeinate -s holds the Mac awake on AC only)."""
+    import os
+    import subprocess
+    if os.environ.get("NP_TESTING") or sys.platform != "darwin":
+        return False
+    try:
+        out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "Battery Power" in out
+
+
+def _stop_stale_run(cfg: dict, who: str) -> dict | None:
+    """12-24: an older run still alive at the first daily time holds the model (Ollama): stop it, close its record,
+    tell Steven, rather than wait behind it. -> the stale run's description, or None."""
+    import os
+    from pipeline import morning
+    v = morning.stale_run(ROOT, cfg, me=os.getpid())
+    if not v:
+        return None
+    print(f"{who}: {v['why']}; stopping it")
+    stopped = morning.stop_run(v["pid"])
+    if stopped:
+        morning.close_run(ROOT, cfg, v, who=who)
+    detail = f"{v['why']}. " + ("It was stopped so today's edition is not held up." if stopped
+                                else "It could not be stopped from here.")
+    _alert(cfg, "late", day=dt.date.today().isoformat(), detail=detail)
+    return {**v, "stopped": stopped}
+
+
 def _edition_watchdog(cfg: dict, today: str) -> int | None:
     """The 08:00 check's first question (quality push 1): was today's edition built? 12-08 the 05:00 run hung on a
     Gmail read for 13 hours and this check said "nothing to do". If the edition is missing, or the run that should
@@ -3763,20 +3884,14 @@ def _edition_watchdog(cfg: dict, today: str) -> int | None:
     if clock.now(cfg).strftime("%H:%M") < first:
         return None                                    # before today's first run (a forced check at night)
 
-    def daily_pids() -> list:
-        import os
-        import subprocess
-        if os.environ.get("NP_TESTING"):               # tests never look at the machine's real processes
-            return []
-        r = subprocess.run(["pgrep", "-f", "run.py --daily"], capture_output=True, text=True)
-        return [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
-
-    v = morning.watchdog(ROOT, cfg, today, daily_pids=daily_pids)
+    _stop_stale_run(cfg, "the morning check")      # 12-24: an overnight run still going holds the model
+    v = morning.watchdog(ROOT, cfg, today, daily_pids=_daily_pids)
     if v["state"] == "built":
         return None
     print(f"watchdog: {v['why']}")
     if v["state"] == "running":
         morning.record(ROOT, today, {"watchdog": "running", "why": v["why"]})
+        _alert(cfg, "late", day=today, detail=f"No edition yet at {clock.now(cfg).strftime('%H:%M')}: {v['why']}")
         return None
     if v["state"] == "stuck" and not (v.get("pid") and morning.stop_run(v["pid"])):
         detail = f"{v['why']}. It could not be stopped from here, so no rebuild was started."
@@ -4104,6 +4219,8 @@ def cmd_daily(cfg: dict, rebuild: str = "") -> int:
     if done:
         print(f"Today's briefing already produced by run {done[-1]['run_id']}.")
         return _retry_outbound(cfg, today)
+    if not rebuild:
+        _stop_stale_run(cfg, "the 05:00 run")      # 12-24: never wait behind an older run that holds the model
     from pipeline import netcheck                # 12-01 → 12-08: no DNS on five mornings. Wait for it until
     net = (_rebuild_net(rebuild) if rebuild       # network.wait_until (07:30), then write from the archive
            else netcheck.wait(cfg, until_deadline=True))

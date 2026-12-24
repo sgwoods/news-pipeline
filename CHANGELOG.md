@@ -5,6 +5,49 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.89-beta · 2026-12-24
+- **Late runs never block the morning edition** (12-24 incident: the 23:30 run ran 9.5 h and the edition went out at
+  11:25). Cause: the Mac was on battery overnight (42%→10%), and `caffeinate -s` only holds it awake on AC, so work
+  ran in ~20 s DarkWakes every ~16 min. Now: overnight runs stop at `schedule.overnight_deadline` (04:30; unreached
+  items are left for the 05:00 run); the 05:00 run stops a leftover run from before its start and alerts ("late");
+  the morning check alerts when a run is still going and no edition exists; an overnight run that starts on battery
+  alerts ("power"). docs/SETUP.md: keep the Mac on its charger overnight (Steven, 12-24: "5 yes").
+- **No double email**: the send takes a machine-wide lock around its "already sent?" check, and
+  `./np release-check approve` no longer starts a held-edition publish and send while today's daily run is still going
+  (12-24: an approve during the daily publish started a second publish and send).
+- **Push timeouts that end**: every site and backup push has a timeout and kills its whole process group (12-24: the
+  `previous` push hung 23 min and its orphaned git helpers held the run another 5).
+- The guest-sweep tests skip without perspective.md, so the public code export passes (0.2.88's export was refused).
+
+## v0.2.88-beta · 2026-12-23
+- **Guest sweep** (Steven, 12-22: "for Karpathy we should search regularly for other sources he is quoted or talks";
+  plan and OKs docs/plans/guest-sweep.md): where tracked voices speak on others' shows. Daily at the first overnight
+  slot after midnight: the RSS of 24 scan-list YouTube channels (a tracked person named in full; on a host's own
+  channel only guest-form titles), Steven's AI Podcasts playlist (new entries are his picks, credited to the channel),
+  and a YouTube search by name for the voices whose perspective.md "Where" says guest appearances or interviews.
+  Sundays: Pod Engine's free tier, five voices in rotation, links taken from the show's own feed and checked live.
+  Vetted finds enter the day's items with captions as text; the rest wait on the Record page ("Guest appearances")
+  until accepted. Namesakes need AI context; YouTube's bot check is retried once and reported as a failed pass (alert
+  "guests"). `./np sources guests`.
+- **X-Relay follow-ups**: the public code export skips the X-Relay fixture tests (the 0.2.87 public push was
+  refused); cap 600 posts a day; local times on the Sources page.
+- **SocialData as X-Relay's paid backup** (Steven, 12-23: "1 yes"; $10 balance): used for a list only after every free
+  instance failed, at most 300 posts a day, $1.50 a month, each list once per 12 hours; the daily balance on the
+  Sources page and an alert at a week left at the 30-day rate.
+
+## v0.2.87-beta · 2026-12-23
+- **X-Relay** (Steven, 12-23: "2. yes on list feeds first. 3. backup current yes", "we are going to fix twitter access
+  TODAY"; brief docs/plans/x-relay-brief.md): every fetch reads Steven's X lists, one list-RSS request per list, from
+  a pool of public Nitter instances (x.yaml `instances` plus those status.d420.de shows healthy with RSS and that
+  answer our own test, refreshed daily). Lists are spread over the pool and fall through a failing instance; each list
+  at most every 3 hours, 36 hours on a first read, 400 posts a day at most. Reads are pull files the fetch already
+  imports; their members are not read again one account at a time. X-Relay block on the Sources page (pool, lists,
+  last read, posts, failures); one "X-Relay could not read any X list" alert a day when every list fails;
+  `./np x relay`. Trial: 6 lists, 365 posts, 4 instances. At 05:00 that day every configured mirror was dead.
+- **The 04:00 Chrome list read is off** (brief stage 0, Steven "2 yes"): `x_browser.enabled: false`, service `xread`
+  removed; the importer and the bookmarklet stay. Its fix plan is kept: docs/plans/x-browser-fix.md.
+- x.yaml mirrors (production, 12-23, Steven "1 yes"): xcopy.uk and ruf.st replace five dead ones.
+
 ## v0.2.86-beta · 2026-12-22
 - **A public status page** (Steven, 12-22: "1 yes 2 yes 3 yes"): `status/` on the site, linked from every footer and
   the project hub. The latest edition, podcast episode and deep dive; the last 30 days (editions published, on time

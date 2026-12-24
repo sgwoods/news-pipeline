@@ -22,6 +22,20 @@
 {% if accepted %}<p class="small">{{ accepted|length }} accepted · <a href="/record/manifest-candidates.json">download manifest-candidates.json</a> to merge into the archive (status "candidate").</p>{% endif %}
 {% if denied %}<details class="small"><summary>Denied ({{ denied|length }})</summary><ul>{% for c in denied %}<li>{{ c.title }} <span class="muted">{{ c.note }}</span></li>{% endfor %}</ul></details>{% endif %}
 
+<h2 id="guests">Guest appearances <span class="muted small">tracked voices on others' shows: {{ g_pending|length }} to review</span></h2>
+<p class="small muted">{% if g_status.at %}last sweep {{ g_status.at[:16].replace('T', ' ') }} UTC{% for k in ['channels', 'playlist', 'search', 'details', 'podengine'] %}{% if g_status[k] %} · {{ k }}: {% if g_status[k].status in ['bot-check', 'error'] %}<b>{{ g_status[k].status }}</b>{% elif k == 'channels' %}{{ g_status[k].ok }}/{{ g_status[k].of }} read, {{ g_status[k].found }} found{% else %}{{ g_status[k].status }}{% endif %}{% endif %}{% endfor %}{% else %}never swept{% endif %} · daily before the 05:00 run (Pod Engine on Sundays) · <span class="mono">./np sources guests daily</span></p>
+{% if g_today %}<details class="small"><summary>Into today's items without review ({{ g_today|length }}: vetted channels and your playlist)</summary><ul>{% for f in g_today %}<li>{{ f.person or 'your pick' }} · {{ f.channel }} · <a href="{{ f.url|safe_href }}" target="_blank" rel="noopener">{{ f.title|short(90) }}</a>{% if f.captions_kind %} <span class="muted">({{ f.captions_kind }})</span>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+{% if not g_pending %}<p class="muted">Nothing waiting.</p>{% endif %}
+<div class="q" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px">
+{% for c in g_pending %}<div class="card"><div class="k">{{ c.person }} · {{ c.via }} · {{ (c.published or '')[:10] or 'undated' }}{% if c.minutes %} · {{ c.minutes }} min{% endif %}</div>
+<h3 style="margin:4px 0;font-size:15px">{% if c.url %}<a href="{{ c.url|safe_href }}" target="_blank" rel="noopener">{{ c.title }}</a>{% else %}{{ c.title }} <span class="muted small">({{ c.link }})</span>{% endif %}</h3>
+<div class="small muted">{{ c.channel }}</div>
+{% if c.description %}<p class="small">{{ c.description|short(220) }}</p>{% endif %}
+{% if c.url %}<form class="inline" method="post" action="/api/guests/{{ c.id }}/accept"><input type="hidden" name="csrf" value="{{ csrf }}"><button title="Read by the next fetch as an item">Accept</button></form>{% endif %}
+<form class="inline" method="post" action="/api/guests/{{ c.id }}/deny"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="text" name="note" placeholder="why not (e.g. a clip channel)" maxlength="300"><button>Deny</button></form>
+</div>{% endfor %}</div>
+{% if g_accepted %}<p class="small muted">Recently accepted: {% for c in g_accepted %}{{ c.title|short(50) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+
 <h2>In my own words <span class="muted small">proposed section for About you</span></h2>
 {% if own_html %}<p class="small muted">{{ own_meta.views }} views from {{ own_meta.with_text }}/{{ own_meta.sources }} sources with text · {{ (own_meta.at or '')[:16].replace('T', ' ') }}{% if own_applied %} · a version is already in About you (adding replaces it){% endif %}</p>
 <div class="md card">{{ own_html|safe }}</div>

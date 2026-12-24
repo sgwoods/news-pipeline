@@ -584,6 +584,11 @@ sources:
     standards: cites
     stance: neutral
     tests: true
+  All In podcast:
+    kind: opinion
+    standards: none
+    stance: AGI-forward
+    interests: hosts invest across tech and AI; one has served as a US government AI adviser
   WIRED:
     kind: reporting
     standards: cites-and-corrects
@@ -606,6 +611,11 @@ sources:
     kind: reporting
     standards: cites-and-corrects
     stance: neutral
+  Cohere / Cohere Labs:
+    kind: primary
+    standards: cites
+    stance: neutral
+    interests: Cohere; reports on its own products
   Gary Marcus:
     kind: opinion
     standards: cites
@@ -625,6 +635,10 @@ sources:
     standards: cites
     stance: neutral
     interests: works at Ai2 (open models)
+  Yoshua Bengio:
+    kind: opinion
+    standards: cites
+    stance: safety
   Jack Clark:
     kind: analysis
     standards: cites
@@ -640,6 +654,11 @@ sources:
     standards: none
     stance: AGI-forward
     interests: OpenAI CEO
+  Marc Andreessen + Valley VCs:
+    kind: opinion
+    standards: none
+    stance: AGI-forward
+    interests: investors across AI
   a16z (Substack):
     kind: opinion
     standards: mixed
