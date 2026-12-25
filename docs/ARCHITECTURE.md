@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.89-beta (2026-12-24)
+- **Release:** v0.2.90-beta (2026-12-24)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 131 in `pipeline/`
+- **Modules:** 132 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -298,6 +298,7 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   diversity and leads citing an original over 7 days (`quality.py`); `./np diversity report | replay` reads an
   archive without changing it.
 - **Tighten** (`tighten.py`): splits long sentences and varies over-used phrases after writing; every rewrite is checked by code to keep numbers, citations, quotations and names.
+- **Holiday** (`holiday.py`): config-driven holiday greetings (`holidays:` in config.yaml, month-day keys). On a match the email and site page carry one greeting line, the podcast opens with synthesised bells (`sonic.py`) and the host's spoken line; plain text insertion, no model call.
 - **Sonic** (`sonic.py`): the audio branding (sound logo, stings, close), synthesised locally; the style is chosen on the dashboard.
 - **Intros** (`intros.py`): "Who they are" lines: an intro the first time a company is named, a short reminder when it returns after two weeks, built on earlier lines kept in data/state/companies.json.
 - **Fact-check options** (`factopts.py`): the checks' findings at the bottom of the takes email as F1, F2 ... with A/B/C options and a recommendation, applied before publishing.
@@ -633,6 +634,7 @@ _Generated from each module's own description at build time._
 | `headcheck.py` | Headline and summary match the verdict (quality push 12-15, item 5; weekly critic of 12-12, suggestion 3). |
 | `headless.py` | A local headless browser as the last try for a page the plain fetch couldn't read (Steven, 2026-11-04). |
 | `health.py` | The system status board (Steven, 2026-11-11 |
+| `holiday.py` | Holiday greetings (Steven, 2026-12-24 |
 | `home.py` | The dashboard's home screen (Steven, 2026-11-01 |
 | `houseviews.py` | Read-only parser for house_views.md, and the positions ledger (Steven, 2026-10-27). |
 | `hub.py` | AI Briefing on Steven's public project hub (sgwoods.github.io/public) |

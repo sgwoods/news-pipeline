@@ -852,6 +852,8 @@ def render_mp3(engine, parts: list, out_mp3: Path, title: str = "", bitrate: str
                         bits.append(g)
                 _join_wavs(bits, w)
             m = marks[i] if marks else None
+            if i == 0 and brand and brand.get("holiday"):             # the holiday bells come first, before the logo
+                files += [Path(brand["holiday"]), short]
             if m and brand.get(m):
                 files += [Path(brand[m]), short]
             files += [w, turn if is_turn_change(parts, i) else pause]

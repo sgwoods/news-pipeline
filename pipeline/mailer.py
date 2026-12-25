@@ -434,6 +434,11 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
              f'<div style="font-size:12px;color:{C["brand_ink"]};opacity:.85;margin:4px 0 0">Curated by '
              f'{htmllib.escape(who)} · for early-stage investors</div></td></tr></table></td></tr>'
              f'<tr><td style="height:12px"></td></tr>')
+    from .holiday import greeting as _greeting
+    hg = _greeting(cfg, day)
+    if hg:                                       # config holidays: one greeting line above the first section
+        H.append(f'<tr><td style="padding:2px 8px 12px;color:{C["text"]};font-size:16px;line-height:1.5">'
+                 f'<b>{htmllib.escape(hg)}</b></td></tr>')
     # header
     H.append(f'<tr><td {cell}>'
              f'<div style="display:inline-block;padding:6px 12px;border-radius:999px;background:{C["brand_deep"]};color:#ffffff;'
@@ -584,7 +589,7 @@ def render(day: str, md: str, cfg: dict, has_audio: bool = False, deep: dict | N
             + "</body></html>")
     from .takes import LABEL
     tk_line = lambda k: [f"   {LABEL}: {defuse(takes[k])}"] if takes.get(k) else []  # noqa: E731
-    text = "\n".join([f"AI Briefing · {e.get('tagline') or TAGLINE}", b["title"], "", _strip_md(b["brief"])] + (["", f"{LABEL}: {defuse(takes['overall'])}"]
+    text = "\n".join([f"AI Briefing · {e.get('tagline') or TAGLINE}", b["title"], ""] + ([hg, ""] if hg else []) + [_strip_md(b["brief"])] + (["", f"{LABEL}: {defuse(takes['overall'])}"]
                       if takes.get("overall") else []) + ["", "TOP OF MIND"] + [f"- {_strip_md(t)}" for t in b["top"]]
                      + tk_line("top")
                      + ["", "MUST READ"] + [x for n, s in enumerate(b["must"], 1)

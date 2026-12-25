@@ -144,6 +144,43 @@ def placement(parts: list) -> list:
     return out
 
 
+# "Jingle Bells" (James Lord Pierpont, 1857, public domain): the opening phrase, "jingle bells, jingle bells,
+# jingle all the way" as (note, beats). One beat is 0.3 s.
+JINGLE = [("E5", 1), ("E5", 1), ("E5", 2), ("E5", 1), ("E5", 1), ("E5", 2), ("E5", 1), ("G5", 1), ("C5", 1.5),
+          ("D5", 0.5), ("E5", 3)]
+
+
+def holiday_bells():
+    """The festive motif played before the sound logo on a holiday (pipeline/holiday.py): the opening phrase of
+    Jingle Bells on bell tones with a light sleigh-bell shimmer (decaying noise bursts from a fixed seed), ~4 s."""
+    np = _np()
+    beat, t, events = 0.3, 0.0, []
+    for n, b in JINGLE:
+        events.append((t, _tone(NOTE[n], 1.2 if b >= 2 else 0.8, "bell", 0.5)))
+        t += b * beat
+    rng = np.random.default_rng(1224)
+    k = 0.0
+    while k < t:                                            # sleigh bells: short high bursts on every half beat
+        n = int(0.07 * RATE)
+        burst = rng.standard_normal(n) * np.exp(-np.arange(n) / (0.015 * RATE))
+        tt = np.arange(n) / RATE
+        events.append((k, 0.07 * burst * np.sin(2 * math.pi * 6200 * tt)))
+        k += beat / 2
+    return _mix(t + 0.9, events)
+
+
+def holiday_sound(root: Path, name: str) -> Path | None:
+    """The cached wav for a holiday sound ("bells"); None for a name we have no design for."""
+    from .audio import _write_wav
+    if name != "bells":
+        return None
+    p = Path(root) / DIR / "holiday" / "bells-v1.wav"
+    if not p.exists():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _write_wav(p, holiday_bells(), RATE)
+    return p
+
+
 def demo(root: Path, style: str, out: Path) -> Path:
     """logo, a beat of silence, a sting, a beat, the close: what the style sounds like, for the dashboard."""
     import numpy as np
@@ -154,12 +191,22 @@ def demo(root: Path, style: str, out: Path) -> Path:
     return out
 
 
-def for_audio(root: Path) -> dict | None:
-    """The chosen style's sounds for render_mp3, or None (no branding chosen, or numpy missing)."""
+def for_audio(root: Path, cfg: dict | None = None, day: str = "") -> dict | None:
+    """The chosen style's sounds for render_mp3, or None (no branding chosen, or numpy missing). On a configured
+    holiday (pipeline/holiday.py) the dict also has "holiday": the bells, played before the logo."""
     style = chosen(root)
-    if not style:
-        return None
+    out = {}
     try:
-        return {k: str(v) for k, v in sounds(root, style).items()}
+        if style:
+            out = {k: str(v) for k, v in sounds(root, style).items()}
     except Exception:  # noqa: BLE001 - branding never stops an episode
-        return None
+        out = {}
+    if cfg and day:
+        try:
+            from .holiday import sound
+            p = holiday_sound(root, sound(cfg, day))
+            if p:
+                out["holiday"] = str(p)
+        except Exception:  # noqa: BLE001
+            pass
+    return out or None

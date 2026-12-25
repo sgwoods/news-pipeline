@@ -5,6 +5,15 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.90-beta · 2026-12-24
+- **Holiday greetings** (Steven, 12-24: "tomorrow is christmas - we should probably have a bit of a jingle or something
+  at the top of the newsletter, podcast and what not"): `holidays:` in config.yaml, keyed by month-day so it recurs
+  ("12-25" for now). On the day the daily briefing's audio opens with a short bell motif (the opening phrase of
+  "Jingle Bells", Pierpont 1857, public domain, synthesised in pipeline/sonic.py) before the sound logo, and the host
+  says one greeting line before the usual intro; the email and the edition's web page carry one greeting line at the
+  top. The text is inserted as written (no model call). The deep dive is unchanged, so the combined episode greets
+  once. Any other day is byte-for-byte as before. docs/OPERATIONS.md: how to add a holiday.
+
 ## v0.2.89-beta · 2026-12-24
 - **Late runs never block the morning edition** (12-24 incident: the 23:30 run ran 9.5 h and the edition went out at
   11:25). Cause: the Mac was on battery overnight (42%→10%), and `caffeinate -s` only holds it awake on AC, so work

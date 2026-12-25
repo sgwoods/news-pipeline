@@ -1150,6 +1150,8 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
                     cold = ""
                 if cold:                                 # the show is named in the first seconds (Steven, 10-27)
                     parts.insert(0, ("Cold open", f"On today's AI Briefing. {cold}"))
+            from pipeline import holiday
+            parts = holiday.prefix_parts(parts, cfg, day)    # the spoken greeting, on a configured holiday
             title = audio.parse_briefing(md)["title"]
             voice = f"{eng.name}:{getattr(eng, 'voice', '')}"
             script = audio.script_markdown(title, parts, {"script_model": backend.label, "voice": voice})
@@ -1168,7 +1170,7 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
             (bdir / f"{stem}.spoken.txt").write_text("\n\n".join(f"[{n}]\n{t}" for n, t in said) + "\n", "utf-8")
             mp3 = bdir / f"{stem}.mp3"
             from pipeline import sonic
-            minutes = audio.render_mp3(eng, said, mp3, title, acfg.get("bitrate", "64k"), brand=sonic.for_audio(ROOT))
+            minutes = audio.render_mp3(eng, said, mp3, title, acfg.get("bitrate", "64k"), brand=sonic.for_audio(ROOT, cfg, day))
             if not experiment:
                 from pipeline import episodes as eps
                 v = eps.rebuilt(ROOT, day)

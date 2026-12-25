@@ -784,7 +784,8 @@ def build(root: Path, cfg: dict, out: Path | None = None, base_url: str = "", au
         except Exception:  # noqa: BLE001
             fixes = []
         top, foot = _footnotes(root, day, fixes)
-        body_html = top + body_html + foot
+        from .holiday import greeting_html
+        body_html = greeting_html(cfg, day) + top + body_html + foot
         day_url = f"{base_url.rstrip('/')}/{day}/" if base_url else ""
         what = "this episode" if has_audio else "this briefing"
         bar = bar.replace('</span></div>', '</span>' + _bar_actions(day_url, title, "../", cfg) + '</div>', 1)

@@ -236,3 +236,15 @@ changes only how a word is spoken; the lint and the listen check catch it. Keepi
 - Overnight runs stop at `schedule.overnight_deadline` (04:30; "off" = none): filter, summarize, critique and the Jev shadow stop at the next item. The 05:00 run (and the 06:00 morning check) stops an older run still going (SIGTERM, then SIGKILL; its record is closed as error) and sends the `late` alert. The morning check also sends `late` when a run is still going and no edition exists. An overnight run on battery sends the `power` alert.
 - The subscriber send runs under `data/state/email-send.lock` (fcntl): a second process waits, then sees "already emailed". `./np release-check approve` records the approval but sends nothing while a daily run process is alive.
 - Git pushes (the site, `previous`, backups) time out and kill their whole process group.
+
+## Holidays (Steven, 12-24)
+A holiday is one block in config.yaml, keyed by month-day so it recurs every year:
+
+    holidays:
+      "12-25": {name: Christmas, greeting: "...", spoken: "...", sound: bells}
+
+On that day: `greeting` is the first line of the email (text and HTML) and the edition's site page; `spoken` is
+said by the host before the usual opening of the briefing and the deep dive; `sound: bells` plays a short bell
+motif (opening phrase of Jingle Bells, public domain, synthesised in pipeline/sonic.py, cached in data/sonic/holiday/)
+before the sound logo. To add a holiday, add a block like the one above (config.yaml is protected: change it on dev
+and ship). With no block for the day, every output is unchanged. Code: pipeline/holiday.py.
