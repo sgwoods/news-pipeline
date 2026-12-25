@@ -38,6 +38,8 @@ DIRECTIVE = re.compile(r"(?:^|[.!?:]\s+)(Ask|Stop|Treat|Don't|Do not|Require|Dem
                        r"Refuse|Reject|Press|Make|Check|Verify|Watch for|Wait for)\b")
 VERDICT = re.compile(r"\*\*(?:Evidence check|Critical pass):\*\* (Holds|Mixed|Overstated|Unsupported|Unverified|Too early|Reported|Self-reported|Single source)\b")
 
+MIN_MINUTES, MAX_MINUTES = 6.4, 10.0       # the spec's window for the briefing episode (weekly review 12-25, #4)
+
 # (key, label, target text, test)
 TARGETS = [
     ("privacy", "Privacy gate", "pass", lambda v: v == "pass"),
@@ -53,7 +55,7 @@ TARGETS = [
     ("aggregator_link_share", "Links to aggregators/social", "≤30%", lambda v: v is None or v <= 0.30),
     ("quotes_removed", "Quotes not found in sources (left in the sent edition)", "0", lambda v: v in (None, 0)),
     ("directive", "Directive phrasing (Ask…, Stop…, Treat…)", "0", lambda v: v in (None, 0)),
-    ("minutes", "Episode length", "≈10 min (cap 12)", lambda v: v is None or 7 <= v <= 12),
+    ("minutes", "Episode length", "6.4–10 min", lambda v: v is None or MIN_MINUTES <= v <= MAX_MINUTES),
     ("script_problems", "Script sections rewritten/left out", "0", lambda v: v in (None, 0)),
     ("number_issues", "Numbers that don't add up (pipeline/numbers.py)", "0", lambda v: v in (None, 0)),
     ("untraced", "Figures in no source (left in the sent edition)", "0", lambda v: v in (None, 0)),
@@ -208,6 +210,60 @@ def privacy_check(root: Path, cfg: dict, texts: list) -> tuple:
     return ("fail" if details else "pass"), sorted(set(details))[:10]
 
 
+def mp3_minutes(path: Path):
+    """The real length of an MP3 in minutes (ffprobe), or None when the file or the tool is missing."""
+    import subprocess
+    try:
+        if not Path(path).is_file():
+            return None
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True, timeout=30)
+        return round(float(r.stdout.strip()) / 60, 1)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def episode_minutes(root: Path, cfg: dict, day: str, runs: list | None = None):
+    """The briefing episode's minutes: the MP3's own duration first (the run record's figure is null on days whose
+    last audio record is a 'pending' remaster, 12-25 review #4), else the latest run record that has one."""
+    bdir = Path(root) / (cfg.get("paths") or {}).get("briefings", "briefings")
+    m = mp3_minutes(bdir / f"{day}.mp3")
+    if m is not None:
+        return m
+    for r in reversed(runs or []):
+        v = ((r.get("stages") or {}).get("audio") or {}).get("minutes")
+        if v:
+            return v
+    return None
+
+
+def length_problem(minutes) -> str:
+    """'' when the episode is inside the window (or unknown), else a sentence saying how far outside."""
+    if minutes is None:
+        return ""
+    if minutes < MIN_MINUTES:
+        return f"the episode runs {minutes:g} minutes, under the {MIN_MINUTES:g}-minute floor"
+    if minutes > MAX_MINUTES:
+        return f"the episode runs {minutes:g} minutes, over the {MAX_MINUTES:g}-minute cap"
+    return ""
+
+
+def alert_length(cfg: dict, day: str, minutes, notify=None, log=print) -> str:
+    """Tell Steven's phone when the episode is outside 6.4-10 minutes. Never blocks the send. -> the problem text."""
+    why = length_problem(minutes)
+    if not why:
+        return ""
+    log(f"length: {day}: {why}")
+    try:
+        if notify is None:
+            from . import ntfy
+            notify = lambda title, text: ntfy.notify(cfg, title, text)   # noqa: E731
+        notify(f"AI Briefing {day} length", why[0].upper() + why[1:])
+    except Exception:  # noqa: BLE001 - an alert never stops the edition
+        pass
+    return why
+
+
 def score_day(root: Path, cfg: dict, day: str) -> dict | None:
     from .profiles import profile, host
     bdir = root / cfg.get("paths", {}).get("briefings", "briefings")
@@ -254,7 +310,7 @@ def score_day(root: Path, cfg: dict, day: str) -> dict | None:
         "opportunity_share": opportunity_share(md),
         "aggregator_link_share": (weak / len(urls)) if urls else None,
         "directive": directive,
-        "minutes": audio.get("minutes"), "script_problems": len(errs) if audio else None,
+        "minutes": episode_minutes(root, cfg, day, runs) or audio.get("minutes"), "script_problems": len(errs) if audio else None,
         "number_issues": _number_issues(md),
         "same_edition": _same_edition(md),
         **_link_hygiene(root, cfg, md, day),

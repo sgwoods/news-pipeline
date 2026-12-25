@@ -13,10 +13,10 @@ This page describes the design as of **v0.2 beta**. Release notes: `CHANGELOG.md
 ## Current facts
 _Generated at build time._
 
-- **Release:** v0.2.90-beta (2026-12-24)
+- **Release:** v0.2.91-beta (2026-12-25)
 - **Schedule:** daily at 05:00, 06:30, 07:30 (local time; later times are retries)
 - **Local model:** qwen3:30b
-- **Modules:** 132 in `pipeline/`
+- **Modules:** 135 in `pipeline/`
 
 ## Contents
 - Design principles
@@ -177,7 +177,12 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   Must read's headline or summary line states what its own Evidence check calls overstated, or what its body
   contradicts, rewrites the line (deterministically where it can), checks it again and logs to
   `data/audit/DAY-headcheck.json`. Neither blocks the send. The scorecard shows what each left. Details:
-  [Fact checking](FACT-CHECKING.md) 4g and 4h.
+  [Fact checking](FACT-CHECKING.md) 4g and 4h. Before the model, two deterministic passes (weekly review 12-25):
+  `verdicts.py` sets each Must read's Evidence check verdict word from its evidence type (claimant-only ->
+  Self-reported, headline-only -> Unverified and `demote` in the record; a repeated verdict word is dropped; the
+  render step's `editorial.critical_line` uses the same rule), and `headcheck.check_figures` holds every figure in a
+  Must read headline or a Worth knowing / Money bold lead to the item's own text (swap, drop, "a reported", or a
+  local-model rewrite; what is left is logged).
 - **Cross-day ledger** (`ledger.py`; quality push item 6): every sent edition's checkable claims (money, percentages,
   counts, ratings, dates, status, "first"/"largest"), each with its entity, a normalised predicate and value, source
   URLs, outlet, source date and the sentence as published, in `data/ledger/claims.jsonl` (append-only; a re-sent
@@ -233,6 +238,26 @@ A run records every stage's status, counts and timings (`runlog.py`). A short re
   Engine episodes wait on the Record page (data/guests/review.json) and enter once accepted. YouTube's bot check is
   retried once and reported as a failed pass (alert "guests"), never as nothing found. One Pod Engine transcript a
   week, by hand: `./np sources guests transcript EPISODE_ID`.
+- **Modelled guests, trials only** (`modelguest.py`, `guestspeakers.py`, prompt `prompts/modelguest.md`; Steven,
+  12-23/12-24; docs/plans/guest-sweep.md): a short segment on what a tracked voice argued in a published appearance
+  the guest sweep found, told by a fictional fan (one per voice, names in config.yaml `modelguest.fans`, never an
+  anagram of the real name) in the third person; the real person never speaks and has no synthetic voice. Eligible
+  only with a tracked voice, a dated, linked appearance from the last 14 days and captions; at most one per episode;
+  inside the deep dive by default (60-90 s, the opener counted), weekly (2-3 min) as an option. Who said what
+  (`guestspeakers.py`): host and guest named from the introduction (title, description, channel, the captions'
+  opening); a transcript that names its speakers when the description links one, else caption passages split by
+  question and answer and labelled by one model pass with a confidence. Quotations only from passages attributed to
+  the guest with high confidence; the rest is summary. Code writes the short opener (the fan is fictional, a summary
+  of a dated published appearance, show and date) and the close; the model's turns keep only verbatim, attributed
+  quotations, fan turns traced to the guest's passages, the full name only in the opener, the length budget. Private
+  files in data/trials/modelguest/ (`python -m pipeline.modelguest trial ...`, `--dry-run` calls no model). In the
+  deep dive (`deepdive.py` calls `modelguest.for_dive`; Steven 12-24 "go ahead", staging only): only in a staging
+  checkout with config.yaml `modelguest.enabled` (`modelguest.gate`; production never, and `modelguest.public: false`
+  is a hard no honoured nowhere as a yes); the dive's topic must fit a tracked voice's find (data/guests/DAY.json,
+  accepted review finds, data/guests/staging-finds.json via `stage-find`), at most one segment, placed after the
+  readings and before our read, its words counted in the dive's budget; parts modelguest~host / modelguest~fan, the
+  fan in its own stock voice (`_TwoVoices`); `staging_ignore_window` allows older appearances and stamps the script
+  TRIAL; DAY.modelguest.md keeps the segment's attribution and checks.
 - **The daily mini-critic** (`minicritic.py`; 12-15): the weekly critic's ten characteristics and weights, scored for
   one edition in about a minute on the local model (qwen3:30b, reasoning on, 10-minute budget, no `claude -p`), blended
   per characteristic with what code can measure (send time, format spec, `craft.py` metrics, the pre-send audit). Morning:
@@ -631,6 +656,7 @@ _Generated from each module's own description at build time._
 | `fetchbudget.py` | Wall clocks for the fetch stage (quality push item 2; the 12-08 hang). |
 | `fidelity.py` | The fidelity gate (quality push 12-15, item 4) |
 | `guests.py` | Guest sweep |
+| `guestspeakers.py` | Who said it |
 | `headcheck.py` | Headline and summary match the verdict (quality push 12-15, item 5; weekly critic of 12-12, suggestion 3). |
 | `headless.py` | A local headless browser as the last try for a page the plain fetch couldn't read (Steven, 2026-11-04). |
 | `health.py` | The system status board (Steven, 2026-11-11 |
@@ -654,6 +680,7 @@ _Generated from each module's own description at build time._
 | `mailguard.py` | The only way the pipeline talks to Gmail |
 | `mailsource.py` | Newsletters as a source |
 | `minicritic.py` | The daily mini-critic |
+| `modelguest.py` | Modelled guests |
 | `morning.py` | The 08:00 check while the edition is held for Steven's takes (selection review 2026-11-13, R4). |
 | `netcheck.py` | Network outages (12-01 → 12-08 |
 | `netguard.py` | Requests to URLs that came from content (links in posts, newsletters, model output) may only reach the public internet |
@@ -711,6 +738,7 @@ _Generated from each module's own description at build time._
 | `trends.py` | Running trend charts (Steven, 2026-10-31) |
 | `tuning.py` | Tuning profiles |
 | `vault.py` | Secrets |
+| `verdicts.py` | The Evidence check's verdict word follows the evidence type, in code (weekly review 12-25, problem 2). |
 | `version.py` | The running version |
 | `watchgate.py` | The watchlist news gate (Steven, 12-14) |
 | `watchlist.py` | Company watchlist |

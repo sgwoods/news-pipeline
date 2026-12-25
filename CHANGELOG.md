@@ -5,6 +5,37 @@ a PATCH release fixes problems. Changes are built and tested on a development br
 together as a release (docs/plans/release-process.md).
 
 
+## v0.2.91-beta · 2026-12-25
+- **Modelled guests, staging only** (Steven, 12-23 "1 yes" to the form; 12-24 "1 yes 2 yes 3 yes 4 yes 5 yes",
+  "Call him Rowan", "go ahead"): a 60-90 s deep-dive segment, after the readings, where a recurring fictional fan of a
+  tracked voice sums up a recent published appearance (pipeline/modelguest.py, pipeline/guestspeakers.py,
+  prompts/modelguest.md). Host and guest are identified from the title, the description and the introduction;
+  quotes come only from passages attributed to the guest with high confidence, each checked verbatim against the
+  source. The host says every time that the fan is fictional and names the show and date. The fan has a stock voice
+  of its own (Rowan, am_fenrir, for Andrej Karpathy). config `modelguest` (`public: false`): production never makes
+  a segment; staging trials only, until Steven OKs a public version.
+- **Quality push, weekly review 12-25 problems 1-5** (Steven, 12-25: "one goal for this week is a massive move on
+  quality as well to get comparable to the top 2-4 alternatives"; replayed over the 12-15..12-25 editions):
+  - Headline figures checked against the item's own body in Must read, Worth knowing and Money
+    (`headcheck.check_figures`): the body's figure is swapped in, the clause dropped, or "a reported $X"; else one
+    local-model rewrite; else logged. 6 fixed and 4 logged in the replay (12-23 "$70B" -> "$58.1B"; 12-24 "for $550M"
+    -> "for a reported $550M").
+  - Verdict from evidence type (`pipeline/verdicts.py`): claimant-only -> Self-reported, headline-only -> Unverified
+    (flagged for demotion); a repeated verdict word is dropped. 8 verdicts changed in the replay.
+  - Link and pipeline debris out of public copy (`links.py`, `written.lint_debris`, `chartday.py`): tracking
+    parameters (rcm, utm_*...) stripped; LinkedIn posts and "Shared internally" links never published; template,
+    column and signup slugs dropped; "(House view: ...)" and "The item is ..." removed; bylines at most 4 outlets;
+    Chart of the day only for a real chart. Replay: 5 private links, 9 junk slugs, 32 House view tags, 3 fake charts.
+  - Structure (`selection.py`): at least 1 Must read (2 when eligible; 12-25 had none); a Must read needs a primary
+    source, report or hands-on test, and a What happened and Sources line (repaired or demoted); sources older than
+    48 hours are dated; a day-2+ story with no new record goes to In brief as "No change".
+  - Podcast: episode minutes read from the MP3 and an alert outside 6.4-10 min (never blocks); Techmeme credits
+    resolved to the underlying outlet aloud; the intro ends with the day's diligence question, and the close drops a
+    question about a story that was never spoken.
+- **Word cap keeps at least 2 Worth knowing items** (Steven, 12-24 "go ahead"; tests "1. yes"): the cap's floor now
+  matches editorial.fit, and long Must reads lose their optional lines instead. On 12-24 five long Must reads left
+  Worth knowing empty, which stopped two ships at the staging compare.
+
 ## v0.2.90-beta · 2026-12-24
 - **Holiday greetings** (Steven, 12-24: "tomorrow is christmas - we should probably have a bit of a jingle or something
   at the top of the newsletter, podcast and what not"): `holidays:` in config.yaml, keyed by month-day so it recurs

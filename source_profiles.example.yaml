@@ -703,6 +703,11 @@ sources:
     standards: cites
     stance: AGI-forward
     interests: OpenAI; reports on its own products
+  Google DeepMind (blog):
+    kind: primary
+    standards: cites
+    stance: AGI-forward
+    interests: Google's lab; reports on its own work
   Microsoft (Source, AI):
     kind: primary
     standards: cites

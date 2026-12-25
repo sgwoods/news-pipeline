@@ -265,3 +265,166 @@ def teaser_problem(text: str) -> str:
     if m:
         return f"teaser gives a verdict ('{m.group(0)}')"
     return ""
+
+
+# ---------- aggregator credits aloud (weekly review 12-25, #4) ----------
+# "According to Techmeme", "Techmeme carried the details", "TechCrunch and Techmeme both report" credit a link
+# roundup, not the outlet that did the reporting. The written edition already knows the outlet ("bloomberg.com via
+# Techmeme"); the spoken script names that outlet instead.
+
+AGGREGATORS = ("Techmeme", "Memeorandum", "Google News", "Hacker News")
+OUTLET_NAMES = {
+    "bloomberg.com": "Bloomberg", "reuters.com": "Reuters", "cnbc.com": "CNBC", "nytimes.com": "The New York Times",
+    "ft.com": "the Financial Times", "wsj.com": "The Wall Street Journal", "techcrunch.com": "TechCrunch",
+    "axios.com": "Axios", "semafor.com": "Semafor", "wired.com": "Wired", "forbes.com": "Forbes",
+    "fortune.com": "Fortune", "theverge.com": "The Verge", "arstechnica.com": "Ars Technica",
+    "businessinsider.com": "Business Insider", "theinformation.com": "The Information", "thein.fo": "The Information",
+    "cyberscoop.com": "CyberScoop", "theguardian.com": "The Guardian", "cbsnews.com": "CBS News",
+    "fastcompany.com": "Fast Company", "calcalistech.com": "Calcalist", "asia.nikkei.com": "Nikkei Asia",
+    "quantamagazine.org": "Quanta Magazine", "fiercebiotech.com": "Fierce Biotech", "freightwaves.com": "FreightWaves",
+    "betakit.com": "BetaKit", "technode.com": "TechNode", "washingtonpost.com": "The Washington Post",
+    "theatlantic.com": "The Atlantic", "technologyreview.com": "MIT Technology Review", "venturebeat.com": "VentureBeat",
+    "artificialanalysis.ai": "Artificial Analysis", "bbc.com": "the BBC", "bbc.co.uk": "the BBC", "politico.com": "Politico", "theregister.com": "The Register",
+}
+_VIA = re.compile(r"\[(?P<dom>[a-z0-9][a-z0-9.-]*\.[a-z]{2,}) via (?P<agg>" + "|".join(AGGREGATORS) +
+                  r")(?:: (?P<head>[^\]]*))?\]\(")
+_STOPW = {"the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "with", "at", "by", "from", "as", "is", "its",
+          "new", "says", "after", "over", "into", "about", "ai", "that", "this", "has", "have", "was", "are", "will"}
+
+
+def outlet_name(domain: str) -> str:
+    d = (domain or "").lower().removeprefix("www.")
+    while d:
+        if d in OUTLET_NAMES:
+            return OUTLET_NAMES[d]
+        d = d.split(".", 1)[1] if "." in d else ""
+    return ""
+
+
+def _words(s: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9$%.]{3,}", (s or "").lower()) if w not in _STOPW}
+
+
+def aggregator_items(md: str) -> list:
+    """Items of the edition cited as 'outlet via aggregator': [{outlet, agg, words}], where words come from the line the
+    citation sits on (the headline and sentence beside it) so a spoken sentence can be matched to its item."""
+    out = []
+    for ln in (md or "").splitlines():
+        for m in _VIA.finditer(ln):
+            name = outlet_name(m.group("dom"))      # '' for an outlet we can't name: it still competes in the match
+            out.append({"outlet": name, "agg": m.group("agg"), "words": _words(re.sub(r"\]\([^)]*\)", " ", ln))})
+    return out
+
+
+def resolve_aggregators(text: str, items: list) -> tuple:
+    """Spoken TEXT with each aggregator credit replaced by the outlet of the item that sentence is about (best word
+    overlap with the sentence and the one before it; never a guess from a lone outlet). A credit it
+    can't place is left alone. -> (text, [(aggregator, outlet)])."""
+    if not text or not items or not any(a in text for a in AGGREGATORS):
+        return text, []
+    sents = re.split(r"(?<=[.!?])\s+", text)
+    fixed = []
+    for k, sent in enumerate(sents):
+        for agg in AGGREGATORS:
+            if agg not in sent:
+                continue
+            ctx = _words(sent) | (_words(sents[k - 1]) if k else set())
+            scored = sorted(((len(ctx & i["words"]), i["outlet"]) for i in items if i["agg"] == agg), reverse=True)
+            best = None
+            if scored and scored[0][0] >= 2 and (len(scored) == 1 or scored[0][0] > scored[1][0]
+                                                 or scored[0][1] == scored[1][1]):
+                best = scored[0][1]               # a lone mapped outlet is NOT assumed: 12-22's credit was another site
+            if not best or best.lower() in sent.lower():
+                continue                                  # "Techmeme linked to Bloomberg's report": leave it
+            sent = re.sub(rf"\b{re.escape(agg)}\b", best, sent)
+            fixed.append((agg, best))
+        sents[k] = sent
+    out = " ".join(sents)
+    out = re.sub(r"\b(\w[\w .'-]*?) and \1 both report\b", r"\1 reports", out)
+    return out, fixed
+
+
+# ---------- the diligence question in the spoken episode (weekly review 12-25, #4) ----------
+
+DILIGENCE_LEAD = "A question worth asking in diligence this week:"
+
+
+_GENERIC = {"model", "models", "product", "products", "company", "companies", "tomorrow", "week", "break", "breaks",
+            "best", "worth", "asking", "diligence", "what", "your", "their", "would", "could", "does", "have", "more",
+            "than", "when", "which", "where", "whose", "being", "other", "stack", "agent", "agents"}
+
+
+def _stem(w: str) -> str:
+    for suf in ("ing", "ed", "es", "s", "d", "e"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            return w[: -len(suf)]
+    return w
+
+
+def bare_question(q: str) -> str:
+    """The diligence question without its written lead ('A question worth asking in diligence this week:')."""
+    return re.sub(r"^\W*(?:a|the)?\s*(?:one )?question worth asking in diligence(?: this week)?\s*[:.\-]*\s*", "",
+                  (q or "").strip(), flags=re.I).strip()
+
+
+def _content(s: str) -> set:
+    """Stems of the content words of S (generic words out), for matching a question to what was said."""
+    return {_stem(w) for w in re.findall(r"[a-z0-9$%]{3,}", (s or "").lower()) if w not in _STOPW and w not in _GENERIC}
+
+
+def question_ties(question: str, texts: list, need: int = 2) -> bool:
+    """True when the question shares at least NEED content words with one spoken story or quick-hit text, i.e. it
+    refers to something the episode actually said (12-25: the close asked about a provider gating its best model; the
+    episode never reached that story)."""
+    q = _content(question)
+    return bool(q) and any(len(q & _content(t)) >= min(need, len(q)) for t in texts)
+
+
+def prefer_tied(items: list, question: str, keep: int) -> list:
+    """ITEMS (quick-hit lines), at most KEEP, in their own order, but with the ones the question refers to (two or more
+    shared content words) taking the places first, so the episode reaches the story its close asks about."""
+    q = _content(question)
+    score = [len(q & _content(t)) if len(q & _content(t)) >= 2 else 0 for t in items]
+    chosen = sorted(sorted(range(len(items)), key=lambda i: (-score[i], i))[:keep])
+    return [items[i] for i in chosen]
+
+
+def drop_question(text: str, question: str) -> str:
+    """TEXT without the sentences that restate QUESTION (used when the question refers to a story not spoken)."""
+    q = _content(question)
+    keep = [s for s in re.split(r"(?<=[.!?])\s+", text or "") if len(q & _content(s)) < max(2, int(len(q) * 0.6))]
+    return " ".join(keep).strip()
+
+
+_DATE_RE = re.compile(r"^(?P<wd>Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]* (?P<mon>[A-Z][a-z]{2}) (?P<d>\d{1,2})(?:, (?P<y>\d{4}))?$")
+_WD = {"Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday", "Thu": "Thursday", "Fri": "Friday", "Sat": "Saturday",
+       "Sun": "Sunday"}
+_MON = {"Jan": "January", "Feb": "February", "Mar": "March", "Apr": "April", "May": "May", "Jun": "June",
+        "Jul": "July", "Aug": "August", "Sep": "September", "Oct": "October", "Nov": "November", "Dec": "December"}
+
+
+def spoken_date(stamp: str) -> str:
+    """'Fri Dec 18' -> 'Friday, December 18' ('Mon Sep 14, 2026' -> 'Monday, September 14, 2026'); '' if not a stamp."""
+    m = _DATE_RE.match((stamp or "").strip())
+    if not m or m.group("mon") not in _MON:
+        return ""
+    return f"{_WD[m.group('wd')]}, {_MON[m.group('mon')]} {m.group('d')}" + (f", {m.group('y')}" if m.group("y") else "")
+
+
+def ensure_date(text: str, stamp: str) -> str:
+    """A story whose source is 48+ hours old says so aloud (12-20 ran a September piece undated). Left alone when the
+    section already gives the date (month and day, or the weekday of the stamp); otherwise one plain sentence goes in
+    after the second sentence (the first is the signpost)."""
+    when = spoken_date(stamp)
+    if not text or not when:
+        return text
+    wd, md_ = when.split(", ", 1)[0], when.split(", ", 1)[1].split(",")[0]
+    mon, day = md_.rsplit(" ", 1)
+    if re.search(rf"\b(?:{mon[:3]}\w*\.? {day}\b|{day} {mon[:3]}\w*)", text, re.I) or \
+            re.search(rf"\b(?:last|on|this past) {wd}\b", text, re.I):
+        return text
+    sents = sentences(text)
+    off = 0
+    for sent in sents[:min(2, len(sents))]:
+        off = text.index(sent, off) + len(sent)
+    return f"{text[:off]} That source is from {when}.{text[off:]}"

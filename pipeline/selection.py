@@ -312,3 +312,222 @@ def day_view(root, paths: dict, day: str) -> dict:
             rescued.append(row)
     return {"sel": sel, "fallback": fallback, "protected": protected, "rescued": rescued, "dropped": dropped,
             "model_drops": sum(1 for d in dropped if not d["rule"]), "rule_drops": sum(1 for d in dropped if d["rule"])}
+
+
+# ---------- structure (weekly review 12-25, problems #4 and #5): Must read floor and integrity, freshness ----------
+
+MIN_MUST = 1                     # a day always has at least one Must read (12-25 ran "0 must, 5 worth": no Our read)
+AIM_MUST = 2                     # two when enough eligible stories exist
+STAMP_DAYS = 2                   # a source 48 hours or more old is dated in print and in the script
+
+
+def basis(s: dict) -> int:
+    """How many primary sources, reports or hands-on tests stand behind the story (the unprofiled-source loophole in
+    evidence()['grounded'] does not count: 12-23 #2 rested a Must read on The Neuron's summary)."""
+    ev = s.get("evidence")
+    if ev is None:
+        from . import profiles
+        ev = profiles.evidence(s.get("records") or [s["lead"]])
+    return int(ev.get("primary", 0)) + int(ev.get("reports", 0)) + int(ev.get("tested", 0))
+
+
+def must_problem(s: dict) -> str:
+    """Why a story can't stand as a Must read ('' if it can): a weak or post-only lead, commentary only, or no
+    primary source, report or hands-on test behind it (a summary only)."""
+    if s.get("weak_lead") or weak_lead(s):
+        return "weak lead"
+    if post_only(s):
+        return "post-only lead"
+    if not (s.get("evidence") or {}).get("grounded", True):
+        return "not grounded (commentary only)"
+    if basis(s) < 1:
+        return "no primary source, report or hands-on test (a summary only)"
+    return ""
+
+
+def _headline_only(s: dict) -> bool:
+    return (s["lead"].get("tag") or "") == "SUMMARY ONLY" and len(s.get("ids") or []) <= 1
+
+
+def _tier(s: dict) -> int:
+    """0 best .. 3 last resort, for choosing a Must read from what the picks left behind."""
+    if weak_lead(s):
+        return 3
+    ok = (s.get("evidence") or {}).get("grounded", True) and not post_only(s)
+    if ok and basis(s) >= 1:
+        return 1 if _headline_only(s) else 0
+    return 2 if ok else 3
+
+
+def _parse_day(x):
+    import datetime as dt
+    try:
+        return dt.date.fromisoformat(str(x or "")[:10])
+    except ValueError:
+        return None
+
+
+def stamp_old(stories: list, day: str, days: int = STAMP_DAYS) -> list:
+    """Items whose source is `days` or more old get s['stale_from'] (the date), which the written render prints as
+    'from Fri Dec 18' and the script is told to say. Never overwrites a date linkhygiene already set. -> headlines."""
+    d = _parse_day(day)
+    out = []
+    for s in stories:
+        if s.get("stale_from") or not d:
+            continue
+        p = _parse_day(s.get("published") or (s.get("lead") or {}).get("published"))
+        if p and (d - p).days >= days:
+            s["stale_from"] = p.isoformat()
+            out.append(s.get("headline") or "")
+    return out
+
+
+def no_change(s: dict, prior: list) -> bool:
+    """A story that ran in an earlier edition and brings no record that edition did not already have."""
+    ids = set(s.get("ids") or [])
+    seen, hit = set(), False
+    for rec in prior:
+        for x in rec.get("stories", []):
+            xi = set(x.get("ids") or [])
+            if xi & ids:
+                hit = True
+                seen |= xi
+    return bool(ids) and hit and ids <= seen
+
+
+def _hold(s: dict, sel: dict, max_worth: int, why: str) -> None:
+    s["fate"] = "worth"
+    s["pick_reason"] = f"{s.get('pick_reason', '')} (held at Worth knowing: {why})".strip()
+    sel["worth"].insert(0, s)
+    while len(sel["worth"]) > max_worth:
+        o = sel["worth"].pop()
+        o["fate"] = "brief"
+        sel["brief"].insert(0, o)
+
+
+def enforce(sel: dict, stories: list, cfg: dict, log=None, stories_dir=None, day: str = "") -> dict:
+    """The structure rules, after the picks (model or mechanical) and before the editorial writes:
+    1. a day-2+ story with no new record goes to In brief as 'No change: ...';
+    2. a Must read with no primary source, report or hands-on test is held at Worth knowing;
+    3. the Must read floor: at least MIN_MUST (aim AIM_MUST), taken from what the picks left, best evidence first;
+    4. sources 48 hours or more old are date-stamped.
+    -> what it did (also kept in sel['structure'])."""
+    acfg = cfg.get("analysis") or cfg
+    max_must, max_worth = int(acfg.get("max_must_read", 5)), int(acfg.get("max_worth_knowing", 5))
+    floor = int(acfg.get("min_must_read", MIN_MUST))
+    aim = max(floor, int(acfg.get("aim_must_read", AIM_MUST)))
+    say = log.info if log else (lambda *a: None)
+    did = {"no_change": [], "held": [], "floor": [], "stamped": []}
+    for k in ("must", "worth", "brief", "money"):
+        sel.setdefault(k, [])
+    if stories_dir and day:
+        from . import editorial
+        prior = editorial.latest_story_records(stories_dir, day, int(acfg.get("thread_days", 7)))
+        for k in ("must", "worth"):
+            for s in list(sel[k]):
+                if no_change(s, prior):
+                    sel[k].remove(s)
+                    s["headline"] = "No change: " + re.sub(r"^No change: ", "", s.get("headline") or headline_of(s["lead"]))
+                    s["fate"], s["no_change"] = "brief", True
+                    sel["brief"].insert(0, s)
+                    did["no_change"].append(s["headline"])
+                    say("structure: %s (no new record since an earlier edition)", s["headline"][:70])
+    for s in list(sel["must"]):
+        why = must_problem(s)
+        if why:
+            sel["must"].remove(s)
+            _hold(s, sel, max_worth, why)
+            did["held"].append({"headline": s.get("headline", ""), "why": why})
+            say("structure: %s held at Worth knowing: %s", (s.get("headline") or "")[:60], why)
+    if len(sel["must"]) < aim:
+        pool = [(0, i, s, "worth") for i, s in enumerate(sel["worth"])]
+        pool += [(1, i, s, k) for k in ("money", "brief") for i, s in enumerate(sel[k])]
+        placed = {id(s) for _, _, s, _ in pool} | {id(s) for s in sel["must"]}
+        pool += [(2, i, s, "more") for i, s in enumerate(stories) if id(s) not in placed]
+        pool = [p for p in pool if not p[2].get("no_change")]
+        ranked = sorted(pool, key=lambda p: (_tier(p[2]), bool(p[2].get("left_out_reason")), p[0], p[1]))
+        good = [p for p in ranked if _tier(p[2]) <= 1 and (p[2]["lead"].get("importance") or 0) >= 3]
+        want = floor - len(sel["must"])
+        if len(sel["must"]) + len(good) >= aim:
+            want = aim - len(sel["must"])
+        for _, _, s, k in ranked:
+            if want <= 0 or len(sel["must"]) >= max_must:
+                break
+            if k in sel and s in sel[k]:
+                sel[k].remove(s)
+            s["fate"], s["must_floor"] = "must", True
+            s["pick_reason"] = (s.get("pick_reason", "") + " (Must read floor: best-evidenced story left)").strip()
+            sel["must"].append(s)
+            want -= 1
+            did["floor"].append(s.get("headline") or "")
+            say("structure: Must read floor took %s", (s.get("headline") or "")[:70])
+    did["stamped"] = stamp_old(sel["must"] + sel["worth"] + sel["money"] + sel["brief"], day)
+    sel["structure"] = did
+    return did
+
+
+_MUST_SEC = re.compile(r"(?ms)^## Must read\n(.*?)(?=^## |^---\s*$|\Z)")
+_BLOCK = re.compile(r"(?ms)^### (\d+)\. (.*?)(?=^### |\Z)")
+
+
+def repair_must(md: str, sel: dict) -> tuple:
+    """The safety net on the written edition (12-19 #1 had no What happened; 12-19 #2 and 12-23 #1 had no Sources
+    line). Every Must read block gets both lines, rebuilt from the story it came from; a block that can't be repaired
+    (no text to say what happened, no link to cite) moves to Worth knowing as one line, keeping its number.
+    -> (md, {"repaired": [...], "demoted": [...]})."""
+    from . import editorial
+    out = {"repaired": [], "demoted": []}
+    m = _MUST_SEC.search(md or "")
+    if not m:
+        return md, out
+    must = sel.get("must") or []
+    demoted_lines, blocks = [], []
+    for b in _BLOCK.finditer(m.group(1)):
+        n = int(b.group(1))
+        text = b.group(0)
+        s = must[n - 1] if 0 < n <= len(must) else None
+        head = b.group(2).splitlines()[0].strip()
+        has_what = "- **What happened:**" in text
+        has_src = "- **Sources:**" in text
+        if has_what and has_src:
+            blocks.append(text)
+            continue
+        what = ""
+        links = ""
+        if s:
+            what = editorial._md(s.get("what_happened") or editorial.claim_of(s["lead"]) or "")
+            recs = s.get("records") or [s["lead"]]
+            shown = [x for x in recs if editorial._cite_url(x)][:4]
+            links = " · ".join(editorial._link(x, f"{editorial._cite_label(x)}: {editorial._words(headline_of(x), 8)}")
+                               for x in shown)
+        if not has_what and not what:
+            what = ""
+        if (not has_what and not what) or (not has_src and not links):
+            line = f"- **{n}. {head if head[-1:] in '.?!' else head + '.'}** " + (what or "") + \
+                   (f" ({links})" if links else "")
+            demoted_lines.append(line.rstrip())
+            out["demoted"].append(head)
+            continue
+        lines = text.rstrip("\n").split("\n")
+        if not has_what:
+            at = next((i for i, ln in enumerate(lines) if ln.startswith("- **")), len(lines))
+            lines.insert(at, f"- **What happened:** {what}")
+            out["repaired"].append(f"{head}: What happened")
+        if not has_src:
+            lines.append(f"- **Sources:** {links}")
+            out["repaired"].append(f"{head}: Sources")
+        blocks.append("\n".join(lines) + "\n\n")
+    if not out["repaired"] and not out["demoted"]:
+        return md, out
+    body = "".join(x if x.endswith("\n\n") else x.rstrip("\n") + "\n\n" for x in blocks)
+    new_must = f"## Must read\n\n{body}" if blocks else ""
+    md = md[:m.start()] + new_must + md[m.end():]
+    if demoted_lines:
+        w = re.search(r"(?ms)^## Worth knowing\n\n(.*?)(?=^## |^---\s*$|\Z)", md)
+        if w:
+            md = md[:w.start(1)] + "\n".join(demoted_lines) + "\n" + md[w.start(1):]
+        else:
+            anchor = re.search(r"(?m)^## (?:Recommended reading|Money|In brief|Open questions)|^---\s*$", md)
+            at = anchor.start() if anchor else len(md)
+            md = md[:at] + "## Worth knowing\n\n" + "\n".join(demoted_lines) + "\n\n" + md[at:]
+    return md, out

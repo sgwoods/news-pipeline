@@ -20,7 +20,7 @@ from .textutil import clean_url
 
 CACHE = "data/state/link-fixes.json"
 SHORTENERS = {"trib.al", "bit.ly", "t.co", "buff.ly", "ow.ly", "dlvr.it", "lnkd.in", "tinyurl.com", "goo.gl", "shorturl.at",
-              "rebrand.ly", "flip.it", "wp.me", "apple.news", "spr.ly", "ift.tt", "zpr.io", "stocks.apple.com"}
+              "rebrand.ly", "flip.it", "wp.me", "apple.news", "spr.ly", "ift.tt", "zpr.io", "stocks.apple.com", "thein.fo"}
 # Newsletter click-trackers: each link is personal to the subscriber (Steven), so it must never be cited.
 TRACKER_RE = re.compile(r"^https?://(?:[^/]*\.)?(?:link\.mail\.beehiiv\.com|mail\.beehiiv\.com|links\.[a-z0-9-]+\.com/(?:ls|e)/|"
                         r"tracking\.tldrnewsletter\.com|[a-z0-9-]+\.list-manage\.com/track/|click\.convertkit-mail\d*\.com|"
@@ -332,3 +332,68 @@ def _no_trackers(entries: list) -> None:
             r["linked_url"] = ""
         if is_tracker(r.get("url") or "") and pub:
             r["url"] = pub
+
+
+# ---------- link debris in public copy (weekly review 12-25, problem 3) ----------
+from urllib.parse import parse_qsl, urlencode, urlunparse   # noqa: E402
+
+# Beyond textutil's list: the LinkedIn share token (rcm) may identify the person who shared the post.
+_TRACK_EXTRA = re.compile(r"^(?:rcm|ref_src|ref_url|utm_[a-z_]*|mc_cid|mc_eid|fbclid|gclid|gbraid|wbraid|dclid|msclkid|"
+                          r"igshid|twclid|yclid|_hsenc|_hsmi|mkt_tok|trk|trkid|trackingid|ncid|s_cid|sr_share|"
+                          r"oly_[a-z_]*|vero_[a-z_]*|__s|_bhlid)$", re.I)
+SOCIAL_HOSTS = ("x.com", "twitter.com", "bsky.app", "linkedin.com", "threads.net", "facebook.com", "instagram.com",
+                "mastodon.social")
+
+
+def strip_tracking(url: str) -> str:
+    """The URL without tracking parameters (rcm, utm_*, mc_cid, mc_eid, ref_src, fbclid, gclid ...). Keeps the fragment."""
+    from .textutil import _TRACKING
+    u = urlparse((url or "").strip())
+    if not u.query:
+        return (url or "").strip()
+    host = _host(url)
+    q = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
+         if not (_TRACKING.match(k) or _TRACK_EXTRA.match(k) or (k == "t" and host in ("x.com", "twitter.com")))]
+    return urlunparse((u.scheme, u.netloc, u.path, u.params, urlencode(q), u.fragment))
+
+
+def is_social(url: str) -> bool:
+    h = _host(url)
+    return any(h == d or h.endswith("." + d) for d in SOCIAL_HOSTS)
+
+
+def private_link(url: str, label: str = "") -> str:
+    """Why a link must never be in public copy, or ''. LinkedIn posts (the share token may identify the sharer) and
+    anything credited 'Shared internally' (a Slack share from the private network)."""
+    if re.match(r"\s*shared (?:internally|by steven)", label or "", re.I):
+        return "shared internally"
+    h = _host(url)
+    if h == "linkedin.com" or h.endswith(".linkedin.com") or h == "lnkd.in":
+        if re.search(r"linkedin\.com/(?:pulse|news)/", url or "", re.I):
+            return ""                                  # a published LinkedIn article, not a person's post
+        return "a LinkedIn post"
+    return ""
+
+
+# Column and template slugs that are never the story they are cited under (12-22: a BetaKit column,
+# "whats-in-your-digital-go-bag", cited under a Cohere story).
+JUNK_SLUG = re.compile(r"(?:^|[-_/])(?:whats-in-your-[a-z-]*|[a-z-]*go-bag|newsletter-signup|sign-?up-now|sponsor-?(?:ed)?-?content|"
+                       r"advertise-with-us|job-board|welcome-to-[a-z-]*newsletter)(?:[-_/]|$)", re.I)
+
+
+def junk_slug(url: str) -> str:
+    """Why the URL's slug is a template or column page, not the story, or ''. (linkhygiene.junk covers the
+    newsletter-template slugs; this adds column and signup slugs.)"""
+    from .linkhygiene import junk
+    why = junk(url)
+    if why.startswith("a newsletter template"):
+        return why
+    if JUNK_SLUG.search(urlparse(url or "").path):
+        return "a column or signup page, not the story"
+    return ""
+
+
+def expand_known(url: str, known: dict | None) -> str:
+    """A shortener's target when it is already known (the link-fixes cache), else ''."""
+    t = (known or {}).get(url) or ""
+    return t if t and _host(t) not in SHORTENERS and not is_tracker(t) else ""

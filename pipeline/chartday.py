@@ -460,6 +460,15 @@ def apply(root: Path, cfg: dict, day: str, md: str, stories: list, log=print, cl
                  "top": [{"score": r["score"], "src": r["c"]["src"], "source": r["source"], "story": label(r["target"]),
                           "parts": r["parts"]} for r in rows[:5]]})
     best = rows[0] if rows and rows[0]["score"] >= float(cc["min_score"]) else None
+    if best:                                        # a stock or promo image never stands in for a chart
+        def _real(r):
+            t_ = r["target"]
+            allowed_ = "\n".join(stages.source_texts(root, t_["ids"]))
+            return not real_chart(parse(section(r["c"], t_, r["source"], r["credit"], allowed_)) or {})
+        real = [r for r in rows if r["score"] >= float(cc["min_score"]) and _real(r)]
+        if not real or real[0] is not best:
+            info["rejected"] = {"src": best["c"]["src"]}
+        best = real[0] if real else None
     if best:
         t = best["target"]
         allowed = "\n".join(stages.source_texts(root, t["ids"]))
@@ -480,6 +489,56 @@ def apply(root: Path, cfg: dict, day: str, md: str, stories: list, log=print, cl
     except OSError:
         pass
     return md, info
+
+
+# ---------- is it a real chart? (weekly review 12-25, problem 3) ----------
+# 12-21 ("A chart from TechCrunch", a Getty photo), 12-23 (a LawNext podcast image), 12-24 (a Getty photo) ran as the
+# chart of the day, and the podcast then said "There's a chart on this". A chart needs a data-bearing caption.
+_STOCK_SRC = re.compile(r"gettyimages|getty[-_]?images?|shutterstock|istock|alamy|depositphotos|unsplash|pexels|"
+                        r"podcast|headshot|portrait|avatar|logo|thumbnail|og[-_]image|social[-_]share|"
+                        r"/(?:author|authors|people|team)/", re.I)
+_FALLBACK_ALT = re.compile(r"^\s*a chart from\b", re.I)
+_DATA_NUM = re.compile(r"(?<![\w.])(?!(?:19|20)\d\d\b)\d[\d,.]*\s*(?:%|x\b|[kKmMbB]\b|percent|billion|million|of \d)|[$€£]\s?\d|\b\d+ of \d+\b")
+_DATA_WORDS = re.compile(r"\b(?:chart|graph|plot|plotted|axis|y-axis|x-axis|results?|scores?|benchmark|cumulative|"
+                         r"distribution|breakdown|share of|growth|trend|revenue|index|survey|rates?|runs?|percent)\b", re.I)
+
+
+def real_chart(c: dict) -> str:
+    """Why a chart-of-the-day pick is not a real chart, or ''. `c` is parse()'s dict ("alt", "src", "what") or a
+    candidate ("alt", "src", "caption", "context"). Needs a data-bearing caption and an image that is not stock art,
+    a podcast cover or a headshot."""
+    src = c.get("src") or ""
+    if _STOCK_SRC.search(src):
+        return "a stock photo or podcast image"
+    alt = (c.get("alt") or c.get("caption") or "").strip()
+    what = (c.get("what") or "").strip()
+    if _FALLBACK_ALT.match(alt) or re.match(r"^see the source\b", what, re.I):
+        return "no caption saying what the chart shows"
+    text = " ".join(x for x in (alt, c.get("caption") or "", what) if x)
+    if PHOTO_WORDS.search(alt):
+        return "a photo caption"
+    if not (_DATA_NUM.search(text) or _DATA_WORDS.search(text)):
+        return "a caption with no data"
+    return ""
+
+
+def section_ok(md: str) -> bool:
+    """True only when the edition has a chart-of-the-day section that is a real chart. The audio code asks this before
+    it says 'There's a chart on this' (it reads chart_story from the section, so dropping the section silences it)."""
+    c = parse(md)
+    return bool(c and c.get("src") and not real_chart(c))
+
+
+def drop_unreal(md: str) -> tuple:
+    """Remove a chart-of-the-day section that is not a real chart -> (md, reason or '')."""
+    c = parse(md)
+    if not c:
+        return md, ""
+    why = real_chart(c)
+    if not why:
+        return md, ""
+    out = re.sub(rf"(?ms)^## {HEADING}\n.*?(?=^## |^---|\Z)", "", md, count=1)
+    return re.sub(r"\n{3,}", "\n\n", out), why
 
 
 def load(root: Path, day: str) -> dict | None:

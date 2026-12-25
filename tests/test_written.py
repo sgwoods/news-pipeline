@@ -52,9 +52,9 @@ OQ = ("- **Does Nscale close Monarch financing?** It tests whether neocloud buil
 FOOT = "*142 items analyzed from 51 sources · 7 filtered as off-topic · 126 more stories in the dashboard.*"
 
 
-def edition(must=4, brief=3, money=2, oq=2):
+def edition(must=4, brief=3, money=2, oq=2, worth6=1):
     L = ["# AI Briefing · Friday, December 11, 2026", "", "## Today in 30 seconds", "", TOP, "", "## Must read", ""]
-    L += [MUST] * must + ["", "## Worth knowing", "", WORTH6, WORTH7, "", "## Money", ""] + [ROGO] * money
+    L += [MUST] * must + ["", "## Worth knowing", ""] + [WORTH6] * worth6 + [WORTH7, "", "## Money", ""] + [ROGO] * money
     L += ["", "## In brief", ""] + [BRIEF] * brief + ["", "## Open questions", ""] + [OQ] * oq + ["", "---", FOOT, ""]
     return "\n".join(L)
 
@@ -135,7 +135,7 @@ class Cap(unittest.TestCase):
         self.assertIn(TOP, out)
 
     def test_worth_lowest_first_and_not_one_the_top_cites(self):
-        md = edition(brief=0)
+        md = edition(brief=0, worth6=2)                              # 3 items: the cap keeps at least 2 (12-24)
         out, st = written.enforce_cap(md, len(md.split()) - 15)       # item 7 is about 20 words
         self.assertNotIn("## In brief", out)
         self.assertNotIn(WORTH7, out)
@@ -146,8 +146,8 @@ class Cap(unittest.TestCase):
     def test_money_and_questions_only_when_that_reaches_the_cap(self):
         md = edition(brief=0, money=3, oq=3)
         n = len(md.split())
-        out, st = written.enforce_cap(md, n - 150)                    # reachable: Money, then questions
-        self.assertLessEqual(len(out.split()), n - 150)
+        out, st = written.enforce_cap(md, n - 120)                    # reachable: Money, then questions (Worth keeps 2)
+        self.assertLessEqual(len(out.split()), n - 120)
         self.assertGreaterEqual(out.count(ROGO), 1)
         self.assertGreaterEqual(out.count(OQ), 1)
         out, st = written.enforce_cap(md, 150)                        # unreachable: In brief and Worth only

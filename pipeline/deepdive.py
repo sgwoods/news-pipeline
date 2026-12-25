@@ -205,18 +205,24 @@ def dive_opener(day: str, title: str, cfg: dict, flag: bool, parts: list) -> str
 
 
 class _TwoVoices:
-    """An engine that voices each part with the host or the sceptic, by the part's name ('...~sceptic')."""
-    def __init__(self, host, sceptic, names):
-        self.host, self.sceptic, self.names, self.i = host, sceptic, list(names), 0
-        self.name, self.voice = host.name, f"{getattr(host, 'voice', '')}+{getattr(sceptic, 'voice', '')}"
+    """An engine that voices each part with the host or the sceptic, by the part's name ('...~sceptic'); a modelled
+    guest's fictional fan ('modelguest~fan', staging only) gets a stock voice of its own."""
+    def __init__(self, host, sceptic, names, fan=None):
+        self.host, self.sceptic, self.fan, self.names, self.i = host, sceptic, fan, list(names), 0
+        self.name = host.name
+        self.voice = "+".join(str(getattr(e, "voice", "")) for e in (host, sceptic, fan) if e is not None)
 
     def check(self):
         self.host.check()
         self.sceptic.check()
+        if self.fan is not None:
+            self.fan.check()
 
     def synth(self, text, path):
         n = self.names[self.i] if self.i < len(self.names) else ""
         self.i += 1
+        if n.endswith("~fan") and self.fan is not None:
+            return self.fan.synth(text, path)
         return (self.sceptic if n.endswith("~sceptic") else self.host).synth(text, path)
 
 
@@ -1266,7 +1272,7 @@ def retry_advance(root: Path, cfg: dict, log=print) -> dict:
 
 def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool = False,
         llm_pick=None, llm_write=None, tts=True, draft: bool = False, notes: str = "", previous: str = "",
-        llm_check=None, judge=None, finder=None, qid: str = "") -> dict:
+        llm_check=None, judge=None, finder=None, qid: str = "", llm_guest=None, guest_client=None) -> dict:
     """Write (and voice) DAY's deep dive: the scheduled queue item, or plan one now. draft: written the day before
     for Steven's review (recorded as such). notes/previous: Steven's "Notes for the editor" and the draft they are
     about: the writer revises the draft following the notes (v0.2.31)."""
@@ -1411,7 +1417,17 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         append_jsonl(root / LOG, [rec])
         log(f"Deep dive: not published, {rec['reason']}")
         return rec
-    cap = max_words
+    seg = None                                   # a modelled guest (staging only: modelguest.gate; Steven, 12-24)
+    if not flag and EDITION != "special":
+        try:
+            from . import modelguest
+            seg = modelguest.for_dive(root, cfg, day, pick["topic"], pick.get("angle", ""), llm=llm_guest,
+                                      client=guest_client, log=log)
+        except Exception as e:  # noqa: BLE001 - a segment never stops the dive
+            log(f"Deep dive: modelled guest skipped ({type(e).__name__}: {e})")
+            seg = None
+    seg_words = sum(len(t.split()) for _, t in seg["parts"]) if seg else 0
+    cap = max_words - seg_words
     while sum(len(t.split()) for _, t in sections) > cap and len({base_section(s) for s, _ in sections}) > 4:
         drop = "readings" if any(base_section(s) == "readings" for s, _ in sections) else base_section(sections[-2][0])
         sections = [(s, t) for s, t in sections if base_section(s) != drop]
@@ -1419,7 +1435,7 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     budget = int((fc.get("max_spoken_words") if flag else c.get("max_spoken_words")) or 0)   # ~10 min (critic 12-19 #4)
     if budget and EDITION != "special":          # a special edition keeps its own length
         t0 = re.sub(r"\s+", " ", str(out.get("title") or pick["topic"])).strip()[:90]
-        fixed = len(dive_opener(day, t0, cfg, flag, sections).split()) + len(outro().split())
+        fixed = len(dive_opener(day, t0, cfg, flag, sections).split()) + len(outro().split()) + seg_words
         sections, tnote = budget_trim(sections, budget, fixed, log)
         if tnote:
             notes.append(tnote)
@@ -1453,7 +1469,15 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     first = dive_opener(day, title, cfg, flag, sections)
     if not flag and any(n.endswith("~sceptic") for n, _ in sections):   # the listener is told who breaks in
         rec["interjections"] = sum(1 for n, _ in sections if n.endswith("~sceptic"))
-    parts = [("Opener", first)] + sections + ([tk] if tk else []) + [("Outro", outro())]
+    body = sections
+    if seg:
+        from .modelguest import place
+        body = place(sections, seg["parts"])
+        rec["modelguest"] = {"person": seg["person"], "fan": seg["fan"], "fan_voice": seg["fan_voice"],
+                             "url": seg["source"]["url"], "channel": seg["source"]["channel"],
+                             "published": str(seg["source"]["published"])[:10], "words": seg_words,
+                             "trial": seg.get("trial", False), "staging": True}
+    parts = [("Opener", first)] + body + ([tk] if tk else []) + [("Outro", outro())]
     from .scriptcraft import split_parts
     parts = split_parts(parts)                   # ~90-word spoken paragraphs, beats first (critic 12-12 #7)
     if flag:
@@ -1469,10 +1493,17 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         + ("the weekly flagship, two voices · " if flag else "")
         + ("special edition" if EDITION == "special" else "follows today's briefing") + " · written and read by AI from public sources*\n\n"
         f"{summary}\n\n" + (f"*Suggested by {item.get('suggested_by')}.*\n\n" if item.get("suggested_by") else "")
-        + (f"**Why today.** {why_line}\n\n" if why_line else "") + f"## Sources\n\n{src_md}\n", cfg)
+        + (f"**Why today.** {why_line}\n\n" if why_line else "") + f"## Sources\n\n{src_md}\n"
+        + (f"\n## Modelled guest\n\n- [{seg['source']['title']}]({seg['source']['url']}) · {seg['source']['channel']}, "
+           f"{str(seg['source']['published'])[:10]}: summarised by {seg['fan']}, a fictional fan of {seg['person']}"
+           + (" (TRIAL: " + seg["eligibility"] + ")" if seg.get("trial") else "") + "\n" if seg else ""), cfg)
     (d / f"{day}.md").write_text(notes_md, "utf-8")
     from .audio import script_markdown
-    (d / f"{day}.script.md").write_text(script_markdown(f"Deep dive: {title}", parts, {"script_model": getattr(llm_write, "label", ""),
+    if seg:                                      # the segment's attribution and checks, for review (staging)
+        from .modelguest import script_md
+        (d / f"{day}.modelguest.md").write_text(script_md(seg), "utf-8")
+    stamp = f" [TRIAL: modelled guest, {seg['eligibility']}]" if seg and seg.get("trial") else ""
+    (d / f"{day}.script.md").write_text(script_markdown(f"Deep dive: {title}{stamp}", parts, {"script_model": getattr(llm_write, "label", ""),
                                                                                          "prompt": wv}), "utf-8")
     rec.update(status="written", title=title, kind=pick.get("kind"), sources=[s["url"] for s in srcs_live],
                words=sum(len(t.split()) for _, t in parts), file=f"{DIR}/{day}.md", prompt_write=wv)
@@ -1480,9 +1511,10 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
         rec["draft"] = True
     if notes:
         rec["revised_from_notes"] = True
-    (d / f"{day}.parts.json").write_text(json.dumps({"title": title, "parts": parts}, ensure_ascii=False), "utf-8")
+    (d / f"{day}.parts.json").write_text(json.dumps({"title": title, "parts": parts, **(
+        {"fan_voice": seg["fan_voice"]} if seg else {})}, ensure_ascii=False), "utf-8")
     if tts:
-        rec["minutes"] = _render(root, cfg, day, title, parts)
+        rec["minutes"] = _render(root, cfg, day, title, parts, seg["fan_voice"] if seg else None)
         rec["voice"] = c.get("voice") or (cfg.get("audio") or {}).get("deepdive_voice") or "af_bella"
         rec["status"] = "published"
     set_status(root, item["id"], "done", done_day=day, title=title)
@@ -1492,15 +1524,20 @@ def run(root: Path, cfg: dict, day: str, log=print, topic: str = "", force: bool
     return rec
 
 
-def _render(root: Path, cfg: dict, day: str, title: str, parts: list) -> float:
+def _render(root: Path, cfg: dict, day: str, title: str, parts: list, fan_voice: str | None = None) -> float:
     from . import audio
     from .episodes import rebuilt
     c = dcfg(cfg)
     d = root / DIR
     dsp = float((cfg.get("audio") or {}).get("deepdive_speed", 1.0))   # dives already run ~155 wpm (12-15)
     eng = audio.engine_from(cfg, c.get("voice") or (cfg.get("audio") or {}).get("deepdive_voice") or None, dsp)
-    if any(n.endswith("~sceptic") for n, _ in parts):
-        eng = _TwoVoices(eng, audio.engine_from(cfg, fcfg(cfg)["sceptic_voice"], dsp), [n for n, _ in parts])
+    has_fan = any(n.endswith("~fan") for n, _ in parts)
+    if any(n.endswith("~sceptic") for n, _ in parts) or has_fan:
+        from .modelguest import FAN_VOICE
+        sceptic = audio.engine_from(cfg, fcfg(cfg)["sceptic_voice"], dsp) if any(
+            n.endswith("~sceptic") for n, _ in parts) else eng
+        fan = audio.engine_from(cfg, fan_voice or FAN_VOICE, dsp) if has_fan else None
+        eng = _TwoVoices(eng, sceptic, [n for n, _ in parts], fan)
     eng.check()
     from . import pronauto                       # words the voice would say wrong, fixed and verified before voicing
     said, _auto = pronauto.finalize(root, cfg, parts, day, log=print, label="deep dive")
@@ -1607,7 +1644,7 @@ def voice(root: Path, cfg: dict, day: str, log=print) -> dict | None:
     p = root / DIR / f"{day}.parts.json"
     data = json.loads(p.read_text("utf-8"))
     out = {**rec, "at": dt.datetime.now().isoformat(timespec="seconds"), "status": "published",
-           "minutes": _render(root, cfg, day, data["title"], [tuple(x) for x in data["parts"]]),
+           "minutes": _render(root, cfg, day, data["title"], [tuple(x) for x in data["parts"]], data.get("fan_voice")),
            "voice": (dcfg(cfg).get("voice") or (cfg.get("audio") or {}).get("deepdive_voice") or "af_bella"),
            "words": sum(len(str(t).split()) for _, t in data["parts"])}     # voice_wpm() learns from these
     append_jsonl(root / LOG, [out])

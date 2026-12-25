@@ -193,6 +193,30 @@ local model is down, the edition goes out unchecked and the record says so. Save
 `analysis.headline_check: false` turns it off; `analysis.headline_check_think` (default true) lets the model reason
 first, which it needs to split "A and B" headlines (about 1-2 minutes a story).
 
+**Figures against the item's own body, and verdicts from evidence type (weekly review 12-25, problems 1 and 2).** The
+headline check's model step missed 12-24 #2 "Palo Alto Networks acquires Terra Security for $550M" over "for an
+undisclosed sum; Calcalist reported $550M" (its record even listed "$550M" as disputed). Two deterministic passes now
+run first, on the finished draft:
+
+- `verdicts.fix_md` (`pipeline/verdicts.py`): a Must read whose Evidence check or case against says the numbers are
+  the claimant's own ("self-reported", "self-measured", "Every number is OpenAI's own") is labelled Self-reported; one
+  that is a bare headline or teaser ("bare headline teaser", "appears only as a linked headline", "one-sentence item")
+  is labelled Unverified and listed in the record's `demote` (the selection decides the demotion). Overstated,
+  Unsupported and Too early stay. A repeated verdict word goes ("Self-reported. Self-reported incident ..."). The
+  render step applies the same rule (`editorial.critical_line`) and archives `evidence_type` and `demote` per story.
+- `headcheck.check_figures`: every figure (money, %, multiples, counts, GW) in a Must read headline or a Worth knowing
+  or Money bold lead must be in that item's own text (body, byline, sources and their links' URL words), normalised
+  ($58.1B = 58.1 billion). A miss is fixed by swapping in the body's figure when it has exactly one of the same kind
+  and scale, else by dropping the figure's clause where safe ("for $X", "at a $X valuation"), else by one
+  local-model rewrite checked by the same rules (no new figure or name, hedges kept). A money figure the body calls
+  undisclosed or only reported becomes "a reported $X". A figure the body gives as planned or committed ("committed
+  capacity at ~34GW"), and a headline stating what the body calls untested ("Jet-engine use remains untested"), go
+  to the rewrite. What is left is logged for Steven. A lead-only Money or Worth knowing bullet (the outlet's own
+  headline, nothing else) is skipped. `analysis.headline_figures: false` turns it off.
+
+The model step also uses its "disputed" answer whatever the verdict: a headline that states as fact a claim the body
+labels untested, undisclosed, unconfirmed or only reported fails when the disputed claim is in the headline.
+
 ## 4h2. The write-time claim check (experiment 12-17; on since Steven, 12-18)
 
 Every line it changes (rewritten, narrowed or a sentence dropped) is saved in `data/audit/DAY-claimcheck.json` and

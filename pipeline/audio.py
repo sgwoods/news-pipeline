@@ -74,6 +74,10 @@ def parse_briefing(md: str) -> dict:
         head = re.sub(r"^\d+\.\s*", "", lines[0]).strip()
         who = re.sub(r"\[[^\]]*\]\([^)]*\)", "", lines[1] if len(lines) > 1 else "").replace("**", "").strip(" ·")
         fields = {}
+        dm = re.search(r"\bfrom ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]* [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?)",
+                       lines[1] if len(lines) > 1 else "")
+        if dm:                                   # a source 48+ hours old is dated in print; say it aloud too
+            fields["Source date"] = dm.group(1)
         for ln in lines[2:]:
             if ln.startswith("*Developing story"):
                 fields["Developing"] = ln.strip("* ")
@@ -230,7 +234,9 @@ def _plan_spec(b: dict, cfg: dict) -> list:
     question and names one open question -> fixed sign-off. In brief is never read."""
     acfg = cfg.get("audio", {})
     stories = b["stories"][: int(acfg.get("max_stories", 4))]
-    hits = b["worth"][: int(acfg.get("max_quick_hits", 3))]
+    from . import scriptcraft
+    q = scriptcraft.bare_question(diligence_question(b["day_in_brief"]))
+    hits = scriptcraft.prefer_tied(b["worth"], q, int(acfg.get("max_quick_hits", 3)))   # reach the story the close asks about
     n, h = len(stories), len(hits)
     words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
     heads = "\n".join(f"- {st['headline']}" for st in stories)
@@ -256,6 +262,9 @@ def _plan_spec(b: dict, cfg: dict) -> list:
         last = " This is the last of the main stories; say so." if i == n and n > 1 else ""
         if b.get("chart_story") == i:            # chart of the day (pipeline/chartday.py): mentioned, never read
             last = CHART_NOTE + last
+        if st.get("Source date"):
+            last = (f" The source is dated {st['Source date']}, more than two days before this edition: say so in plain "
+                    f"words (for example 'a report from last Friday').") + last
         dev = re.search(r"day (\d+)", st.get("Developing", ""))
         if st.get("Today's deep dive"):          # the deep dive tells it: no story twice in one episode
             plan.append((f"Story {i}", body, "About 50 words, never more than 70.",
@@ -280,7 +289,6 @@ def _plan_spec(b: dict, cfg: dict) -> list:
         plan.append(("Quick hits", "\n".join(hits), f"At most {hit_words * h + 15} words.",
                      f"{words.get(h, h).capitalize()} quick hits. Introduce them once in a few words, then each in at "
                      f"most {hit_words} words ending with why it matters. Name at most one outlet each."))
-    q = diligence_question(b["day_in_brief"])
     oq = (b["questions"] or [""])[0]
     if q or oq:
         plan.append(("Close", f"The diligence question: {q}\nOne open question to watch: {oq}", "At most 60 words.",
@@ -488,6 +496,7 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
         except Exception as e:  # noqa: BLE001
             log.warning("script episode call failed: %s; writing section by section", e)
             errors.append(f"script episode: {type(e).__name__}: {e}"[:200])
+    agg_items = scriptcraft.aggregator_items(md)
     heads = "\n".join(f"Elsewhere today: {st['headline']}" for st in b["stories"])
     everything = "\n".join(src for _, src, _, _ in plan if src)
     out = []
@@ -521,15 +530,38 @@ def build_script(llm, md: str, system: str, cfg: dict, log) -> tuple:
                     continue
                 text = b["day_in_brief"]                    # the intro falls back to the day in brief as written
                 errors.append(f"script {name}: used the day in brief as written ({problem})"[:300])
-        if name == "Intro":
-            text = opener(b["title"], acfg) + " " + text
         from .links import strip_disclosures
         text = strip_disclosures(text)[0]                   # board seats are private context, never spoken
+        text, _credits = scriptcraft.resolve_aggregators(text, agg_items)   # "According to Techmeme" -> the outlet
+        for a_, o_ in _credits:
+            log.info("  script: %s credited to %s", a_, o_)
+        mst = re.fullmatch(r"Story (\d+)", name)
+        if mst and 0 < int(mst.group(1)) <= len(b["stories"]):
+            text = scriptcraft.ensure_date(text, b["stories"][int(mst.group(1)) - 1].get("Source date", ""))
+        if name == "Intro":
+            text = opener(b["title"], acfg) + " " + text
+            dq = scriptcraft.bare_question(diligence_question(b["day_in_brief"]))
+            if dq and dq.lower()[:40] not in text.lower():   # the day's diligence question ends the intro, by code
+                text = f"{text.rstrip()} {scriptcraft.DILIGENCE_LEAD} {dq}"
         out.append((name, text))
     if acfg.get("format") == "spec":
         out, dropped = _trim_to_cap(out, int(float(acfg.get("max_minutes", 12)) * voice_wpm(acfg.get("voice", ""))), log)
         if dropped:
             errors.append(f"script: over the {acfg.get('max_minutes', 10)}-minute cap, left out {', '.join(dropped)}")
+    dq = scriptcraft.bare_question(diligence_question(b["day_in_brief"]))
+    if dq:                                              # the close asks only what a spoken story supports (12-25)
+        spoken = [t for n, t in out if n.startswith("Story ") or n == "Quick hits"]
+        if not scriptcraft.question_ties(dq, spoken):
+            kept = []
+            for n, t in out:
+                if n == "Close":
+                    t = scriptcraft.drop_question(t, dq)
+                    if not t:
+                        continue
+                kept.append((n, t))
+            if len(kept) != len(out) or any(a != b_ for a, b_ in zip(kept, out)):
+                log.warning("script: diligence question left out of the close (no spoken story ties to it)")
+            out = kept
     _TEASERS.pop(_md_key(md), None)
     if teaser:                                          # the cold open: a teaser, checked like any section
         everything_md = everything + "\n" + md

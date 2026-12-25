@@ -812,9 +812,24 @@ def critical_line(s: dict, r: dict) -> str:
     m = _LABEL_RE.match(crit)
     if m:
         rest = crit[m.end():].strip()
-        return refine_unverified(label_fits(VERDICT_LABEL[m.group(1).lower()], rest), s) + ". " + rest
+        return _by_evidence(refine_unverified(label_fits(VERDICT_LABEL[m.group(1).lower()], rest), s), rest, s)
     v = verdict_of(r)
-    return f"{refine_unverified(label_fits(VERDICT_LABEL[v], crit), s)}. {crit}" if v in VERDICT_LABEL else crit
+    if v in VERDICT_LABEL:
+        return _by_evidence(refine_unverified(label_fits(VERDICT_LABEL[v], crit), s), crit, s)
+    from .verdicts import _LABEL_AT
+    m = _LABEL_AT.match(crit)               # "Self-reported. ...", "Reported. ...": the pass already gave its word
+    return _by_evidence(m.group(1), crit[m.end():].strip(), s) if m and m.group(0).rstrip()[-1:] in ".:" else crit
+
+
+def _by_evidence(label: str, rest: str, s: dict) -> str:
+    """The verdict word follows the evidence type (pipeline/verdicts.py; weekly review 12-25, problem 2): claimant-only
+    -> Self-reported, headline-only -> Unverified (and the story is marked for demotion); no repeated verdict word."""
+    from . import verdicts
+    et = verdicts.evidence_type(" ".join((rest, ((s.get("lead_case") or {}).get("against") or ""),
+                                          s.get("what_happened") or "")))
+    s["evidence_type"], s["demote"] = et or "other", et == "headline-only"
+    new, r = verdicts.line(label, rest, et)
+    return f"{new}. {r}"
 
 
 def _agenda(r: dict) -> str:
@@ -972,7 +987,8 @@ def story_records(sel: dict, run_id: str, day: str) -> dict:
                 "editor_view": s.get("editor_view", ""), "early_stage": s.get("early_stage", ""),
                 "house_view": s.get("house_view", 0), "lead_case": s.get("lead_case") or {},
                 "other_lens": s.get("other_lens") or {}, "thread": s.get("thread") or s["key"],
-                "continues": s.get("continues", ""), "thread_day": s.get("thread_day", 1)}
+                "continues": s.get("continues", ""), "thread_day": s.get("thread_day", 1),
+                "evidence_type": s.get("evidence_type", ""), "demote": bool(s.get("demote"))}
     stories = [pack(s, "must", n) for n, s in enumerate(sel["must"], 1)]
     stories += [pack(s, "worth", n) for n, s in enumerate(sel["worth"], len(sel["must"]) + 1)]
     stories += [pack(s, "brief", None) for s in sel["brief"]]

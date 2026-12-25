@@ -843,6 +843,13 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
                          len(sel["money"]), " (mechanical fallback)" if selection_rec.get("fallback") else "")
         else:
             sel = editorial.select(stories, acfg)
+        try:                                     # structure (review 12-25 #4/#5): Must read floor + integrity, freshness
+            from pipeline import selection as _sx
+            _did = _sx.enforce(sel, stories, acfg, run.log, stories_dir, day)
+            if selection_rec:
+                selection_rec["structure"] = _did
+        except Exception as e:  # noqa: BLE001 - never stops the edition
+            run.log.warning("structure rules skipped: %s", e)
         try:                                     # story fatigue: the same lead two days running needs something new
             why = editorial.stale_lead(sel, stories_dir, day)
             if why:
@@ -1030,6 +1037,14 @@ def write_v2(run, cfg, backends, system, entries, day, dropped, meta, briefings_
             order = written.prune(order, srec, sel, st["cap"]["trimmed"])
         except Exception as e:  # noqa: BLE001 - never stops the edition
             run.log.warning("word cap skipped: %s", e)
+        try:                                     # a Must read missing What happened or Sources is repaired or demoted
+            from pipeline import selection as _sx
+            md, st["must_integrity"] = _sx.repair_must(md, sel)
+            for k_ in ("repaired", "demoted"):
+                for x_ in st["must_integrity"][k_]:
+                    run.log.info("must integrity: %s: %s", k_, x_)
+        except Exception as e:  # noqa: BLE001 - never stops the edition
+            run.log.warning("must integrity skipped: %s", e)
         try:                                     # chart of the day: a published chart on a top story (12-15)
             from pipeline import chartday
             md, st["chart_of_day"] = chartday.apply(ROOT, cfg, day, md, srec.get("stories", []), run.log.info)
@@ -1180,6 +1195,11 @@ def make_audio(run, cfg: dict, day: str, experiment=None) -> None:
             st.update({"minutes": round(minutes, 1), "words": sum(len(t.split()) for _, t in parts),
                        "voice": voice, "model": backend.label, "script_prompt": sv,
                        "mp3": str(mp3.relative_to(ROOT)), "delivered": delivered, "errors": errs[:10]})
+            try:                             # 6.4-10 minutes: report and alert outside it, never block the send
+                from pipeline import quality as _q
+                st["length"] = _q.alert_length(cfg, day, round(minutes, 1), log=run.log.warning) or "ok"
+            except Exception as e:  # noqa: BLE001
+                run.log.warning("length check skipped: %s", e)
             if auto:
                 st["pronunciation"] = [{"word": e["word"], "said": e["said"], "how": e["how"]} for e in auto]
             if errs or delivered.startswith("folder missing"):

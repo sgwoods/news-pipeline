@@ -24,7 +24,7 @@ import re
 LONG = 35                     # craft.LONG_SENT
 MIN_PART = 8                  # a split leaves at least this many words on each side
 TRIM = ("brief", "worth", "money", "open_questions")
-FLOOR = {"brief": 0, "worth": 0, "money": 1, "open_questions": 1}
+FLOOR = {"brief": 0, "worth": 2, "money": 1, "open_questions": 1}   # worth 2: as editorial.fit keeps (Steven, 12-24 "go ahead")
 SECTION = {"brief": "In brief", "worth": "Worth knowing", "money": "Money", "open_questions": "Open questions"}
 TOP = ("Today in 30 seconds", "Top of mind")
 
@@ -262,6 +262,162 @@ def link_problems(md: str) -> int:
     return len(lint_links(md)[1])
 
 
+# ---------- debris: tracking, private links, shorteners, junk slugs, pipeline phrases, bylines (review 12-25 #3) ----------
+
+_HOUSE_TAG = re.compile(r"[ \t]*\*?\((?:The )?house view:[^)\n]*\)\*?", re.I)
+_BYLINE = re.compile(r"^\*\*([^*]+)\*\*(.*)$")
+BYLINE_MAX = 4
+BRIEF_PER_OUTLET = 2
+
+
+def _link_bad(text: str, url: str, known: dict) -> tuple:
+    """-> (new_url or None to remove the link, rule or '')."""
+    from . import links
+    if links.private_link(url, text):
+        return None, "private"
+    if links._host(url) in links.SHORTENERS:
+        t = links.expand_known(url, known)
+        return (t, "shortener") if t else (None, "shortener")
+    if links.junk_slug(url):
+        return None, "slug"
+    return url, ""
+
+
+def _drop_marks(line: str) -> str:
+    line = re.sub(r"[ \t]*\(\s*\x01\s*\)", "", line)
+    line = re.sub(r",[ \t]*\x01", "", line)
+    line = re.sub(r"\x01[ \t]*,[ \t]*", "", line)
+    line = re.sub(r"[ \t]*·[ \t]*\x01", "", line)
+    line = re.sub(r"\x01[ \t]*·[ \t]*", "", line)
+    return re.sub(r"[ \t]*\x01", "", line)
+
+
+def _known_fixes() -> dict:
+    """Shortener targets already resolved by links.enrich (data/state/link-fixes.json); {} when none."""
+    try:
+        from pathlib import Path
+        from .links import _load
+        return _load(Path(__file__).resolve().parent.parent)
+    except Exception:  # noqa: BLE001 - the lint never fails the edition
+        return {}
+
+
+def lint_debris(md: str, known: dict | None = None) -> tuple:
+    """The deterministic debris pass, no model, no network -> (md, counts per rule).
+    tracking   rcm, utm_*, mc_cid, mc_eid, ref_src, fbclid, gclid ... stripped from every link
+    private    LinkedIn post links and links credited "Shared internally" removed (replaced, in a Must read byline,
+               by the story's next good source link)
+    shortener  thein.fo, bit.ly ... -> the target when known (data/state/link-fixes.json), else the citation goes
+    slug       template or duplicate slugs and column or signup slugs (links.junk_slug)
+    house_view "(House view: ...)" tags and "The item is ..." sentences
+    byline     a Must read byline is outlets only (no @handles, no sharers named in the Sources line), at most 4
+    brief_cap  at most 2 In brief bullets per outlet
+    chart      a Chart of the day that is no real chart is dropped (chartday.real_chart)"""
+    from . import links, chartday
+    c = dict.fromkeys(("tracking", "private", "shortener", "shortener_kept", "slug", "house_view", "item_is", "byline", "brief_cap", "chart"), 0)
+    lines = md.splitlines()
+    secs = _sections(lines)
+    out, head, block_links, social = [], "", {}, {}
+    cur = None
+    for i, ln in enumerate(lines):            # per Must read block: its good links, and who shared on social
+        if ln.startswith("### "):
+            cur = i
+            block_links[cur], social[cur] = [], set()
+        elif ln.startswith("## "):
+            cur = None
+        if cur is not None:
+            for t, u in _LINK.findall(ln):
+                if links.is_social(u):
+                    social[cur].add(t.split(":", 1)[0].strip().lower())
+                elif not links.private_link(u, t) and not links.is_tracker(u) and not links.ACCOUNT_RE.search(u):
+                    block_links[cur].append((t, u))
+    cur, brief_seen = None, {}
+    for i, (ln, sec) in enumerate(zip(lines, secs)):
+        if ln.startswith("### "):
+            cur, head = i, ln[4:]
+        elif ln.startswith("## "):
+            cur, head = None, ""
+        new = _HOUSE_TAG.sub("", ln)
+        c["house_view"] += new != ln
+        ln = new
+        m = _PREFIX.match(ln)                  # "The item is ..." sentences: pipeline talk, never the story
+        if "The item is " in ln and m:
+            body = ln[m.end():]
+            parts = _SENT.split(body)
+            keep = [p for p in parts if not p.startswith("The item is ")]
+            if keep and len(keep) < len(parts):
+                ln = ln[:m.end()] + " ".join(keep)
+                c["item_is"] += 1
+        bm = _BYLINE.match(ln) if cur is not None and sec == "Must read" and ln.startswith("**") else None
+        if bm:
+            names = [n.strip() for n in bm.group(1).split(" · ")]
+            kept = [n for n in names if not n.startswith("@") and not n.lower().startswith("shared internally")
+                    and n.lower() not in social.get(cur, set())] or names[:1]
+            kept = kept[:BYLINE_MAX]
+            rest = bm.group(2)
+            rest2 = re.sub(r" · \[via [^\]]*\]\((https?://[^)\s]+)\)", lambda x: "" if links.is_social(x.group(1)) else x.group(0), rest)
+            if kept != names or rest2 != rest:
+                ln = f"**{' · '.join(kept)}**{rest2}"
+                c["byline"] += 1
+        if "](" in ln:
+            alts = [(t, u) for t, u in block_links.get(cur, [])] if cur is not None else []
+
+            def verdicts(line):
+                res = []
+                for mm in _LINK.finditer(line):
+                    t, u = mm.group(1), mm.group(2)
+                    nu = links.strip_tracking(u)
+                    new, rule = _link_bad(t, nu, known or {})
+                    res.append((mm, nu, new, rule))
+                return res
+            vs = verdicts(ln)
+            survivors = sum(1 for _, _, new, rule in vs if new is not None)
+
+            def fix(mm):
+                for m2, nu, new, rule in vs:
+                    if m2.start() == mm.start():
+                        break
+                t, u = mm.group(1), mm.group(2)
+                if ln[max(0, mm.start() - 1):mm.start()] == "!":      # an image: only the chart check judges it
+                    return f"[{t}]({nu})"
+                if nu != u:
+                    c["tracking"] += 1
+                t2 = re.sub(r"\s*\bvia Shared internally today\b", "", t)
+                if t2 != t and rule == "":
+                    t = t2
+                if rule and new is not None:
+                    c[rule] += 1
+                    return f"[{t}]({new})"
+                if rule == "shortener" and survivors == 0 and not any(
+                        a_ for a_ in alts if not _link_bad(a_[0], a_[1], known or {})[1]):
+                    c["shortener_kept"] += 1
+                    return f"[{t}]({nu})"                      # the only source there is: kept, reported
+                if rule:
+                    c[rule] += 1
+                    if t == "source" and cur is not None and sec == "Must read" and ln.startswith("**"):
+                        for at, au in alts:
+                            if au != u and not _link_bad(at, au, known or {})[1] and au not in ln:
+                                return f"[{t}]({au})"
+                    if ln[max(0, mm.start() - 2):mm.start()] == "**" and ln[mm.end():mm.end() + 2] == "**":
+                        return t                                # a bold headline link keeps its words
+                    return "\x01"
+                return f"[{t}]({nu})"
+            ln = _drop_marks(_LINK.sub(fix, ln))
+        if sec == "In brief" and ln.startswith("- "):
+            mo = re.search(r"\(\[([^\]]+)\]\([^)]*\)\)\s*$", ln)
+            if mo:
+                k = mo.group(1).strip().lower()
+                brief_seen[k] = brief_seen.get(k, 0) + 1
+                if brief_seen[k] > BRIEF_PER_OUTLET:
+                    c["brief_cap"] += 1
+                    continue
+        out.append(ln)
+    md2 = "\n".join(out) + ("\n" if md.endswith("\n") else "")
+    md2, why = chartday.drop_unreal(md2)
+    c["chart"] += bool(why)
+    return md2, c
+
+
 # ---------- the word cap ----------
 
 def _tidy(md: str) -> str:
@@ -465,6 +621,15 @@ def finish(md: str, cap: int, log=print, must_words: int = MUST_WORDS) -> tuple:
     md, diet = must_diet(md, must_words)
     for d in diet:
         log(f"must read diet: #{d['n']} left out {d['label']} ({d['why']}): {d['text'][:60]}")
+    md, debris = lint_debris(md, _known_fixes())      # after the diet, so the diet's word counts are unchanged
+    for k, v in debris.items():
+        if v:
+            log(f"debris: {k} x{v}")
+    if any(debris[k] for k in ("private", "shortener", "slug", "brief_cap")):
+        md, more = lint_links(md)                     # an In brief bullet left with no link goes
+        notes += more
+        for n in more:
+            log(f"links: {n}")
     md, st = enforce_cap(md, cap)
     st["diet"] = diet
     for t in st["trimmed"]:
@@ -473,6 +638,7 @@ def finish(md: str, cap: int, log=print, must_words: int = MUST_WORDS) -> tuple:
         log(f"word cap: {st['words_before']} -> {st['words']} words (cap {cap})"
             + (f"; still {st['over_by']} over, Must read and the top section are never trimmed" if st["over_by"] else ""))
     st["links"] = notes[:20]
+    st["debris"] = debris
     return md, st
 
 
